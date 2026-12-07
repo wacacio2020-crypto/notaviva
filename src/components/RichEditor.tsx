@@ -13,7 +13,9 @@ import {
   Link2,
   List,
   ListOrdered,
+  Lock,
   Minus,
+  Pencil,
   Plus,
   Quote,
   Redo2,
@@ -40,6 +42,8 @@ interface RichEditorProps {
   note: Note | null;
   notebooks: Notebook[];
   saveState: 'saved' | 'saving' | 'offline';
+  isEditing: boolean;
+  onSetEditing: (editing: boolean) => void;
   onUpdateNote: (id: string, patch: Partial<Note>) => void;
   onMoveToTrash: (id: string) => void;
   onRestoreFromTrash: (id: string) => void;
@@ -52,6 +56,8 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   note,
   notebooks,
   saveState,
+  isEditing,
+  onSetEditing,
   onUpdateNote,
   onMoveToTrash,
   onRestoreFromTrash,
@@ -120,6 +126,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     );
   }
 
+  const canEdit = isEditing && !note.isTrashed;
   const currentNotebook = notebooks.find((nb) => nb.id === note.notebookId);
   const words = countWords(note.contentText);
   const chars = note.contentText.length;
@@ -127,7 +134,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
 
   function emitContentChange() {
     const el = editorRef.current;
-    if (!el || !note) return;
+    if (!el || !note || !canEdit) return;
 
     // Ensure checkbox DOM attributes match live checked property so innerHTML persists state
     const checkboxes = el.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
@@ -157,7 +164,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
 
   function runCommand(command: string, value?: string) {
     const el = editorRef.current;
-    if (!el || note?.isTrashed) return;
+    if (!el || !canEdit) return;
     el.focus();
     document.execCommand(command, false, value);
     emitContentChange();
@@ -165,7 +172,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
 
   function insertChecklistItem() {
     const el = editorRef.current;
-    if (!el || note?.isTrashed) return;
+    if (!el || !canEdit) return;
     el.focus();
     const html =
       '<div class="nv-todo" data-checked="false"><input type="checkbox" /> <span class="nv-todo-text">Nova tarefa</span></div><p><br></p>';
@@ -175,7 +182,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
 
   function insertCodeBlock() {
     const el = editorRef.current;
-    if (!el || note?.isTrashed) return;
+    if (!el || !canEdit) return;
     el.focus();
     const html = '<pre><code>// bloco de código</code></pre><p><br></p>';
     document.execCommand('insertHTML', false, html);
@@ -185,6 +192,10 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   function handleEditorClick(e: React.MouseEvent<HTMLDivElement>) {
     const target = e.target as HTMLElement;
     if (target.tagName === 'INPUT' && (target as HTMLInputElement).type === 'checkbox') {
+      if (!canEdit) {
+        e.preventDefault();
+        return;
+      }
       // Let browser toggle checked state, then persist attribute & save
       requestAnimationFrame(() => emitContentChange());
     }
@@ -411,10 +422,10 @@ ${sanitizeHtml(note.contentHtml)}
 
           <select
             value={note.notebookId}
-            disabled={note.isTrashed}
+            disabled={!canEdit}
             onChange={(e) => onUpdateNote(note.id, { notebookId: e.target.value })}
             aria-label="Caderno da nota"
-            className="text-xs font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-2.5 py-1.5 focus:outline-none focus:border-emerald-600 max-w-[180px] truncate"
+            className="text-xs font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-2.5 py-1.5 focus:outline-none focus:border-emerald-600 max-w-[180px] truncate disabled:opacity-80"
           >
             {notebooks.map((nb) => (
               <option key={nb.id} value={nb.id}>
@@ -427,11 +438,44 @@ ${sanitizeHtml(note.contentHtml)}
             /
           </span>
           <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400 truncate max-w-[200px]">
-            {saveLabel}
+            {!canEdit && !note.isTrashed ? 'Protegida (somente leitura)' : saveLabel}
           </span>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0 relative">
+          {!note.isTrashed && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !isEditing;
+                onSetEditing(next);
+                if (!next) {
+                  setShowLinkPopover(false);
+                } else {
+                  requestAnimationFrame(() => editorRef.current?.focus());
+                }
+              }}
+              title={isEditing ? 'Bloquear edição para proteger a nota' : 'Desbloquear para editar'}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                isEditing
+                  ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white'
+                  : 'border-emerald-600/60 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-500/60 dark:text-emerald-300 dark:hover:bg-emerald-950/40'
+              }`}
+            >
+              {isEditing ? (
+                <>
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Bloquear</span>
+                </>
+              ) : (
+                <>
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Editar</span>
+                </>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => onUpdateNote(note.id, { isFavorite: !note.isFavorite })}
@@ -485,15 +529,17 @@ ${sanitizeHtml(note.contentHtml)}
           </div>
 
           {!note.isTrashed ? (
-            <button
-              type="button"
-              onClick={() => onMoveToTrash(note.id)}
-              title="Mover para lixeira"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-red-600 hover:border-red-200 dark:hover:border-red-900 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Excluir</span>
-            </button>
+            canEdit && (
+              <button
+                type="button"
+                onClick={() => onMoveToTrash(note.id)}
+                title="Mover para lixeira"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-red-600 hover:border-red-200 dark:hover:border-red-900 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">Excluir</span>
+              </button>
+            )
           ) : (
             <div className="flex items-center gap-1.5">
               <button
@@ -534,8 +580,8 @@ ${sanitizeHtml(note.contentHtml)}
         </div>
       )}
 
-      {/* Formatting Toolbar */}
-      {!note.isTrashed && (
+      {/* Formatting Toolbar (only visible when unlocked for editing) */}
+      {canEdit && (
         <div className="relative flex items-center gap-1 px-4 sm:px-6 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 overflow-x-auto shrink-0">
           <ToolbarBtn onClick={() => runCommand('undo')} title="Desfazer">
             <Undo2 className="w-4 h-4" />
@@ -675,6 +721,7 @@ ${sanitizeHtml(note.contentHtml)}
           <input
             type="text"
             value={note.title}
+            readOnly={!canEdit}
             disabled={note.isTrashed}
             onChange={(e) => onUpdateNote(note.id, { title: e.target.value })}
             placeholder="Título da nota"
@@ -689,7 +736,7 @@ ${sanitizeHtml(note.contentHtml)}
                 className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-2 py-0.5"
               >
                 <span>#{tag}</span>
-                {!note.isTrashed && (
+                {canEdit && (
                   <button
                     type="button"
                     onClick={() => handleRemoveTag(tag)}
@@ -702,7 +749,7 @@ ${sanitizeHtml(note.contentHtml)}
               </span>
             ))}
 
-            {!note.isTrashed && (
+            {canEdit && (
               <form onSubmit={handleAddTag} className="inline-flex items-center">
                 <input
                   type="text"
@@ -718,7 +765,7 @@ ${sanitizeHtml(note.contentHtml)}
           {/* Rich ContentEditable Surface */}
           <div
             ref={editorRef}
-            contentEditable={!note.isTrashed}
+            contentEditable={canEdit}
             suppressContentEditableWarning
             onInput={emitContentChange}
             onClick={handleEditorClick}

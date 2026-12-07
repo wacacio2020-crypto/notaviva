@@ -249,6 +249,7 @@ export function createDefaultLocalVault(): VaultData {
         isFavorite: true,
         isTrashed: false,
         hasChecklist: true,
+        orderIndex: 0,
         createdAt: now,
         updatedAt: now,
       },

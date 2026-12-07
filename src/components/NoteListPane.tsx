@@ -1,5 +1,15 @@
-import { ArrowUpDown, Menu, Plus, Search, Star, X } from 'lucide-react';
-import React from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  GripVertical,
+  Menu,
+  Plus,
+  Search,
+  Star,
+  X,
+} from 'lucide-react';
+import React, { useState } from 'react';
 import type { ActiveView, Note, Notebook, SortOption } from '../types';
 import { countWords, formatShortDate } from '../utils/noteHelpers';
 
@@ -14,6 +24,7 @@ interface NoteListPaneProps {
   onSortChange: (sort: SortOption) => void;
   onSelectNote: (id: string) => void;
   onToggleFavorite: (id: string) => void;
+  onReorderNotes: (orderedIds: string[]) => void;
   onCreateNote: () => void;
   onOpenMobileSidebar: () => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
@@ -30,11 +41,17 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   onSortChange,
   onSelectNote,
   onToggleFavorite,
+  onReorderNotes,
   onCreateNote,
   onOpenMobileSidebar,
   searchInputRef,
 }) => {
+  const [draggedNoteId, setDraggedNoteId] = useState<string | null>(null);
+  const [dragOverNoteId, setDragOverNoteId] = useState<string | null>(null);
+  const [touchReorderMode, setTouchReorderMode] = useState(false);
+
   const notebookMap = new Map(notebooks.map((nb) => [nb.id, nb]));
+  const canReorder = activeView.type !== 'trash' && !searchQuery.trim() && notes.length > 1;
 
   let viewTitle = 'Todas as Notas';
   if (activeView.type === 'favorites') viewTitle = 'Favoritas';
@@ -46,17 +63,56 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   }
 
   function cycleSort() {
-    if (sortBy === 'updated_desc') onSortChange('updated_asc');
+    if (sortBy === 'manual') onSortChange('updated_desc');
+    else if (sortBy === 'updated_desc') onSortChange('updated_asc');
     else if (sortBy === 'updated_asc') onSortChange('title_asc');
-    else onSortChange('updated_desc');
+    else onSortChange('manual');
   }
 
   const sortLabel =
-    sortBy === 'updated_desc'
+    sortBy === 'manual'
+      ? 'Ordem manual'
+      : sortBy === 'updated_desc'
       ? 'Mais recentes'
       : sortBy === 'updated_asc'
       ? 'Mais antigas'
       : 'Título A–Z';
+
+  function moveNoteByOffset(index: number, offset: -1 | 1) {
+    const targetIndex = index + offset;
+    if (targetIndex < 0 || targetIndex >= notes.length) return;
+    const ids = notes.map((n) => n.id);
+    const [moved] = ids.splice(index, 1);
+    ids.splice(targetIndex, 0, moved);
+    if (sortBy !== 'manual') {
+      onSortChange('manual');
+    }
+    onReorderNotes(ids);
+  }
+
+  function handleDropOnNote(targetId: string) {
+    if (!draggedNoteId || draggedNoteId === targetId) {
+      setDraggedNoteId(null);
+      setDragOverNoteId(null);
+      return;
+    }
+    const ids = notes.map((n) => n.id);
+    const fromIdx = ids.indexOf(draggedNoteId);
+    const toIdx = ids.indexOf(targetId);
+    if (fromIdx === -1 || toIdx === -1) {
+      setDraggedNoteId(null);
+      setDragOverNoteId(null);
+      return;
+    }
+    const [moved] = ids.splice(fromIdx, 1);
+    ids.splice(toIdx, 0, moved);
+    if (sortBy !== 'manual') {
+      onSortChange('manual');
+    }
+    onReorderNotes(ids);
+    setDraggedNoteId(null);
+    setDragOverNoteId(null);
+  }
 
   return (
     <section className="flex flex-col h-full w-full md:w-80 lg:w-84 shrink-0 bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800">
@@ -104,25 +160,49 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
           )}
         </div>
 
-        <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
           <button
             type="button"
             onClick={cycleSort}
             className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap"
           >
             <ArrowUpDown className="w-3.5 h-3.5" />
-            <span>Ordenar: {sortLabel}</span>
+            <span>{sortLabel}</span>
           </button>
-          {activeView.type !== 'trash' && (
-            <button
-              type="button"
-              onClick={onCreateNote}
-              className="md:hidden inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Nova</span>
-            </button>
-          )}
+
+          <div className="flex items-center gap-2">
+            {canReorder && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !touchReorderMode;
+                  setTouchReorderMode(next);
+                  if (next && sortBy !== 'manual') {
+                    onSortChange('manual');
+                  }
+                }}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  touchReorderMode
+                    ? 'border-emerald-600 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                <GripVertical className="w-3 h-3" />
+                <span>{touchReorderMode ? 'Concluir' : 'Reordenar'}</span>
+              </button>
+            )}
+
+            {activeView.type !== 'trash' && (
+              <button
+                type="button"
+                onClick={onCreateNote}
+                className="md:hidden inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Nova</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -164,15 +244,39 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
             ) : null}
           </div>
         ) : (
-          notes.map((note) => {
+          notes.map((note, index) => {
             const isSelected = note.id === selectedNoteId;
             const nbName = notebookMap.get(note.notebookId)?.name || 'Geral';
             const snippet = note.contentText.trim() || 'Nota em branco';
             const words = countWords(note.contentText);
+            const isDragOver = dragOverNoteId === note.id && draggedNoteId !== note.id;
 
             return (
               <div
                 key={note.id}
+                draggable={canReorder}
+                onDragStart={(e) => {
+                  setDraggedNoteId(note.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', note.id);
+                }}
+                onDragOver={(e) => {
+                  if (!canReorder || !draggedNoteId) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverNoteId !== note.id) {
+                    setDragOverNoteId(note.id);
+                  }
+                }}
+                onDrop={(e) => {
+                  if (!canReorder) return;
+                  e.preventDefault();
+                  handleDropOnNote(note.id);
+                }}
+                onDragEnd={() => {
+                  setDraggedNoteId(null);
+                  setDragOverNoteId(null);
+                }}
                 onClick={() => onSelectNote(note.id)}
                 role="button"
                 tabIndex={0}
@@ -182,51 +286,94 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                     onSelectNote(note.id);
                   }
                 }}
-                className={`group px-4 py-3.5 cursor-pointer transition-colors ${
+                className={`group flex items-stretch gap-2 px-2.5 py-3.5 cursor-pointer transition-colors ${
+                  isDragOver ? 'border-t-2 border-t-emerald-500' : ''
+                } ${draggedNoteId === note.id ? 'opacity-45' : ''} ${
                   isSelected
                     ? 'bg-emerald-50/80 dark:bg-emerald-950/35'
                     : 'hover:bg-slate-50 dark:hover:bg-slate-900/60'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2 mb-1">
-                  <h2
-                    className={`text-sm font-semibold leading-snug line-clamp-1 ${
-                      isSelected
-                        ? 'text-emerald-950 dark:text-emerald-200'
-                        : 'text-slate-900 dark:text-slate-100'
-                    }`}
+                {/* Left Edge Drag Handle / Touch Move Controls */}
+                {canReorder && (
+                  <div
+                    className="flex flex-col items-center justify-center shrink-0 w-5 text-slate-400"
+                    onClick={(e) => e.stopPropagation()}
                   >
-                    {note.title.trim() || 'Nota sem título'}
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleFavorite(note.id);
-                    }}
-                    aria-label={note.isFavorite ? 'Remover dos favoritos' : 'Marcar como favorita'}
-                    className={`shrink-0 p-0.5 rounded transition-opacity ${
-                      note.isFavorite
-                        ? 'text-amber-500 opacity-100'
-                        : 'text-slate-400 opacity-0 group-hover:opacity-100 hover:text-amber-500'
-                    }`}
-                  >
-                    <Star className={`w-3.5 h-3.5 ${note.isFavorite ? 'fill-amber-500' : ''}`} />
-                  </button>
-                </div>
+                    {touchReorderMode ? (
+                      <div className="flex flex-col gap-1">
+                        <button
+                          type="button"
+                          disabled={index === 0}
+                          onClick={() => moveNoteByOffset(index, -1)}
+                          aria-label="Mover nota para cima"
+                          className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-25 text-slate-600 dark:text-slate-300"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={index === notes.length - 1}
+                          onClick={() => moveNoteByOffset(index, 1)}
+                          aria-label="Mover nota para baixo"
+                          className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-25 text-slate-600 dark:text-slate-300"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <span
+                        title="Arraste para reordenar"
+                        className="opacity-35 group-hover:opacity-90 cursor-grab active:cursor-grabbing py-1"
+                      >
+                        <GripVertical className="w-4 h-4" />
+                      </span>
+                    )}
+                  </div>
+                )}
 
-                <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed mb-2">
-                  {snippet}
-                </p>
+                {/* Card Content */}
+                <div className="flex-1 min-w-0 pr-1.5">
+                  <div className="flex items-start justify-between gap-2 mb-1">
+                    <h2
+                      className={`text-sm font-semibold leading-snug line-clamp-1 ${
+                        isSelected
+                          ? 'text-emerald-950 dark:text-emerald-200'
+                          : 'text-slate-900 dark:text-slate-100'
+                      }`}
+                    >
+                      {note.title.trim() || 'Nota sem título'}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleFavorite(note.id);
+                      }}
+                      aria-label={note.isFavorite ? 'Remover dos favoritos' : 'Marcar como favorita'}
+                      className={`shrink-0 p-0.5 rounded transition-opacity ${
+                        note.isFavorite
+                          ? 'text-amber-500 opacity-100'
+                          : 'text-slate-400 opacity-0 group-hover:opacity-100 hover:text-amber-500'
+                      }`}
+                    >
+                      <Star className={`w-3.5 h-3.5 ${note.isFavorite ? 'fill-amber-500' : ''}`} />
+                    </button>
+                  </div>
 
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-500 truncate">
-                  <span className="truncate">{nbName}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums shrink-0">
-                    {formatShortDate(note.updatedAt)}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums shrink-0">{words} pal.</span>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed mb-2">
+                    {snippet}
+                  </p>
+
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-500 truncate">
+                    <span className="truncate">{nbName}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums shrink-0">
+                      {formatShortDate(note.updatedAt)}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums shrink-0">{words} pal.</span>
+                  </div>
                 </div>
               </div>
             );

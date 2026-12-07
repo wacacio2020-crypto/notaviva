@@ -19,6 +19,7 @@ import requests
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QFont, QIcon, QKeySequence, QTextCharFormat, QTextListFormat
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QComboBox,
     QDialog,
@@ -83,11 +84,16 @@ class VaultDatabase:
                 tags_json TEXT NOT NULL DEFAULT '[]',
                 is_favorite INTEGER NOT NULL DEFAULT 0,
                 is_trashed INTEGER NOT NULL DEFAULT 0,
+                order_index REAL NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
             """
         )
+        try:
+            cur.execute("ALTER TABLE notes ADD COLUMN order_index REAL NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
         self.conn.commit()
         self._seed_if_empty()
 
@@ -103,8 +109,8 @@ class VaultDatabase:
             )
             cur.execute(
                 """
-                INSERT INTO notes (id, notebook_id, title, content_html, content_text, tags_json, is_favorite, is_trashed, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO notes (id, notebook_id, title, content_html, content_text, tags_json, is_favorite, is_trashed, order_index, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     str(uuid.uuid4()),
@@ -113,12 +119,13 @@ class VaultDatabase:
                     "<h2>Motor nativo independente de navegador</h2>"
                     "<p>Esta versão desktop roda diretamente em Qt6 (C++ nativo) com banco local SQLite.</p>"
                     "<ul><li>Funciona 100% offline no seu computador</li>"
-                    "<li>Sem Chromium, Electron ou navegador embutido</li>"
-                    "<li>Sincronização opcional com sua instância Web NotaViva</li></ul>",
+                    "<li>Proteção contra edição acidental: clique em Editar quando quiser alterar a nota</li>"
+                    "<li>Arraste as notas na lista ou use Subir/Descer para reorganizar</li></ul>",
                     "Motor nativo independente de navegador. Funciona 100% offline no seu computador.",
                     json.dumps(["bem-vindo", "desktop"]),
                     1,
                     0,
+                    0.0,
                     now,
                     now,
                 ),
@@ -159,7 +166,7 @@ class VaultDatabase:
             query += " AND (title LIKE ? OR content_text LIKE ? OR tags_json LIKE ?)"
             params.extend([like, like, like])
 
-        query += " ORDER BY updated_at DESC"
+        query += " ORDER BY order_index ASC, updated_at DESC"
         cur.execute(query, params)
         return [dict(row) for row in cur.fetchall()]
 
@@ -172,12 +179,15 @@ class VaultDatabase:
     def create_note(self, notebook_id: str, title: str = "Nota sem título"):
         now = utc_now_iso()
         note_id = str(uuid.uuid4())
+        cur = self.conn.cursor()
+        cur.execute("SELECT COALESCE(MIN(order_index), 10) FROM notes")
+        min_order = float(cur.fetchone()[0]) - 10.0
         self.conn.execute(
             """
-            INSERT INTO notes (id, notebook_id, title, content_html, content_text, tags_json, is_favorite, is_trashed, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
+            INSERT INTO notes (id, notebook_id, title, content_html, content_text, tags_json, is_favorite, is_trashed, order_index, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
             """,
-            (note_id, notebook_id, title, "<p></p>", "", "[]", now, now),
+            (note_id, notebook_id, title, "<p></p>", "", "[]", min_order, now, now),
         )
         self.conn.commit()
         return note_id
@@ -202,6 +212,25 @@ class VaultDatabase:
                 note_id,
             ),
         )
+        self.conn.commit()
+
+    def reorder_notes(self, ordered_ids: List[str]):
+        if len(ordered_ids) < 2:
+            return
+        cur = self.conn.cursor()
+        cur.execute("SELECT id FROM notes WHERE is_trashed = 0 ORDER BY order_index ASC, updated_at DESC")
+        all_ids = [row["id"] for row in cur.fetchall()]
+        subset = set(ordered_ids)
+        queue_idx = 0
+        reordered_all: List[str] = []
+        for nid in all_ids:
+            if nid in subset and queue_idx < len(ordered_ids):
+                reordered_all.append(ordered_ids[queue_idx])
+                queue_idx += 1
+            else:
+                reordered_all.append(nid)
+        for idx, nid in enumerate(reordered_all):
+            self.conn.execute("UPDATE notes SET order_index = ? WHERE id = ?", (float(idx * 10), nid))
         self.conn.commit()
 
     def delete_note_forever(self, note_id: str):
@@ -235,6 +264,7 @@ class VaultDatabase:
                     "isFavorite": bool(n["is_favorite"]),
                     "isTrashed": bool(n["is_trashed"]),
                     "hasChecklist": "checkbox" in (n["content_html"] or ""),
+                    "orderIndex": n["order_index"],
                     "createdAt": n["created_at"],
                     "updatedAt": n["updated_at"],
                 }
@@ -261,11 +291,12 @@ class VaultDatabase:
             cur = self.conn.cursor()
             cur.execute("SELECT updated_at FROM notes WHERE id = ?", (n["id"],))
             existing = cur.fetchone()
+            order_val = float(n.get("orderIndex", 0) or 0)
             if not existing:
                 self.conn.execute(
                     """
-                    INSERT INTO notes (id, notebook_id, title, content_html, content_text, tags_json, is_favorite, is_trashed, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO notes (id, notebook_id, title, content_html, content_text, tags_json, is_favorite, is_trashed, order_index, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         n["id"],
@@ -276,6 +307,7 @@ class VaultDatabase:
                         json.dumps(n.get("tags", []), ensure_ascii=False),
                         1 if n.get("isFavorite") else 0,
                         1 if n.get("isTrashed") else 0,
+                        order_val,
                         n["createdAt"],
                         n["updatedAt"],
                     ),
@@ -284,7 +316,7 @@ class VaultDatabase:
                 self.conn.execute(
                     """
                     UPDATE notes
-                    SET notebook_id = ?, title = ?, content_html = ?, content_text = ?, tags_json = ?, is_favorite = ?, is_trashed = ?, updated_at = ?
+                    SET notebook_id = ?, title = ?, content_html = ?, content_text = ?, tags_json = ?, is_favorite = ?, is_trashed = ?, order_index = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
@@ -295,6 +327,7 @@ class VaultDatabase:
                         json.dumps(n.get("tags", []), ensure_ascii=False),
                         1 if n.get("isFavorite") else 0,
                         1 if n.get("isTrashed") else 0,
+                        order_val,
                         n["updatedAt"],
                         n["id"],
                     ),
@@ -332,6 +365,9 @@ class NotaVivaMainWindow(QMainWindow):
         self.current_notebook_id: Optional[str] = None
         self.current_note_id: Optional[str] = None
         self._loading_note = False
+        self.is_editing = False
+        self._unlock_next_load = False
+        self.formatting_actions: List[QAction] = []
 
         self.save_timer = QTimer(self)
         self.save_timer.setSingleShot(True)
@@ -392,6 +428,8 @@ class NotaVivaMainWindow(QMainWindow):
         act_list.triggered.connect(self.insert_bullet_list)
         toolbar.addAction(act_list)
 
+        self.formatting_actions = [act_bold, act_italic, act_underline, act_list]
+
         toolbar.addSeparator()
 
         act_sync = QAction("Sincronizar Agora", self)
@@ -439,7 +477,7 @@ class NotaVivaMainWindow(QMainWindow):
 
         splitter.addWidget(sidebar)
 
-        # Pane 2: Note List
+        # Pane 2: Note List (with drag-and-drop & move buttons)
         list_pane = QWidget()
         list_pane.setMinimumWidth(260)
         list_pane.setMaximumWidth(360)
@@ -452,8 +490,25 @@ class NotaVivaMainWindow(QMainWindow):
         self.search_input.textChanged.connect(self.refresh_notes)
         lp_layout.addWidget(self.search_input)
 
+        reorder_row = QHBoxLayout()
+        reorder_hint = QLabel("Arraste ou mova:")
+        reorder_hint.setStyleSheet("color: #64748b; font-size: 11px;")
+        reorder_row.addWidget(reorder_hint, 1)
+
+        self.move_up_btn = QPushButton("↑ Subir")
+        self.move_up_btn.clicked.connect(lambda: self.move_selected_note(-1))
+        reorder_row.addWidget(self.move_up_btn)
+
+        self.move_down_btn = QPushButton("↓ Descer")
+        self.move_down_btn.clicked.connect(lambda: self.move_selected_note(1))
+        reorder_row.addWidget(self.move_down_btn)
+        lp_layout.addLayout(reorder_row)
+
         self.notes_list = QListWidget()
+        self.notes_list.setDragDropMode(QAbstractItemView.InternalMove)
+        self.notes_list.setDefaultDropAction(Qt.MoveAction)
         self.notes_list.currentItemChanged.connect(self.on_note_selected)
+        self.notes_list.model().rowsMoved.connect(self.on_notes_reordered)
         lp_layout.addWidget(self.notes_list)
 
         splitter.addWidget(list_pane)
@@ -475,9 +530,14 @@ class NotaVivaMainWindow(QMainWindow):
         self.tags_input.textEdited.connect(self.schedule_save)
         meta_row.addWidget(self.tags_input, 1)
 
+        self.edit_lock_btn = QPushButton("Editar")
+        self.edit_lock_btn.setCheckable(True)
+        self.edit_lock_btn.clicked.connect(self.toggle_editing_mode)
+        meta_row.addWidget(self.edit_lock_btn)
+
         self.fav_btn = QPushButton("Favoritar")
         self.fav_btn.setCheckable(True)
-        self.fav_btn.clicked.connect(self.schedule_save)
+        self.fav_btn.clicked.connect(self.toggle_favorite_current_note)
         meta_row.addWidget(self.fav_btn)
 
         self.trash_btn = QPushButton("Mover p/ Lixeira")
@@ -539,6 +599,12 @@ class NotaVivaMainWindow(QMainWindow):
         self.notebook_combo.blockSignals(False)
 
     def refresh_notes(self):
+        can_reorder = self.current_view != "trash" and not self.search_input.text().strip()
+        self.notes_list.setDragEnabled(can_reorder)
+        self.notes_list.setAcceptDrops(can_reorder)
+        self.move_up_btn.setEnabled(can_reorder)
+        self.move_down_btn.setEnabled(can_reorder)
+
         notes = self.db.get_notes(
             view_filter=self.current_view,
             notebook_id=self.current_notebook_id,
@@ -549,8 +615,9 @@ class NotaVivaMainWindow(QMainWindow):
         selected_row = -1
         for idx, n in enumerate(notes):
             title = n["title"].strip() or "Nota sem título"
+            star_prefix = "★ " if n["is_favorite"] else ""
             snippet = (n["content_text"] or "").strip().replace("\\n", " ")[:65]
-            item = QListWidgetItem(f"{title}\\n{snippet}")
+            item = QListWidgetItem(f"{star_prefix}{title}\\n{snippet}")
             item.setData(Qt.UserRole, n["id"])
             self.notes_list.addItem(item)
             if n["id"] == self.current_note_id:
@@ -563,6 +630,33 @@ class NotaVivaMainWindow(QMainWindow):
             self.notes_list.setCurrentRow(0)
         else:
             self.load_note(None)
+
+    def set_editing_mode(self, editing: bool, is_trashed: bool = False):
+        can_edit = editing and not is_trashed and bool(self.current_note_id)
+        self.is_editing = can_edit
+        self.title_input.setReadOnly(not can_edit)
+        self.editor.setReadOnly(not can_edit)
+        self.tags_input.setReadOnly(not can_edit)
+        self.notebook_combo.setEnabled(can_edit)
+        self.trash_btn.setEnabled(bool(self.current_note_id) and (can_edit or is_trashed))
+        for act in self.formatting_actions:
+            act.setEnabled(can_edit)
+
+        self.edit_lock_btn.setEnabled(bool(self.current_note_id) and not is_trashed)
+        self.edit_lock_btn.setChecked(can_edit)
+        self.edit_lock_btn.setText("Bloquear" if can_edit else "Editar")
+        if self.current_note_id and not is_trashed and not can_edit:
+            self.status_bar.showMessage("Protegida (somente leitura) — clique em Editar para alterar", 3000)
+
+    def toggle_editing_mode(self):
+        if not self.current_note_id:
+            return
+        note = self.db.get_note(self.current_note_id)
+        if not note or note["is_trashed"]:
+            return
+        self.set_editing_mode(not self.is_editing, bool(note["is_trashed"]))
+        if self.is_editing:
+            self.editor.setFocus()
 
     def on_view_selected(self, current: Optional[QListWidgetItem]):
         if not current:
@@ -596,6 +690,7 @@ class NotaVivaMainWindow(QMainWindow):
             self.fav_btn.setChecked(False)
             self.title_input.setEnabled(False)
             self.editor.setEnabled(False)
+            self.set_editing_mode(False, False)
             self._loading_note = False
             return
 
@@ -616,16 +711,42 @@ class NotaVivaMainWindow(QMainWindow):
         idx = self.notebook_combo.findData(note["notebook_id"])
         if idx >= 0:
             self.notebook_combo.setCurrentIndex(idx)
+
+        unlock = self._unlock_next_load
+        self._unlock_next_load = False
+        self.set_editing_mode(unlock, bool(note["is_trashed"]))
         self._loading_note = False
 
+    def on_notes_reordered(self, *args):
+        ordered_ids = []
+        for i in range(self.notes_list.count()):
+            item = self.notes_list.item(i)
+            if item:
+                ordered_ids.append(item.data(Qt.UserRole))
+        if len(ordered_ids) >= 2:
+            self.db.reorder_notes(ordered_ids)
+            self.status_bar.showMessage("Ordem das notas salva", 2000)
+
+    def move_selected_note(self, offset: int):
+        row = self.notes_list.currentRow()
+        target = row + offset
+        if row < 0 or target < 0 or target >= self.notes_list.count():
+            return
+        self.notes_list.blockSignals(True)
+        item = self.notes_list.takeItem(row)
+        self.notes_list.insertItem(target, item)
+        self.notes_list.setCurrentRow(target)
+        self.notes_list.blockSignals(False)
+        self.on_notes_reordered()
+
     def schedule_save(self):
-        if self._loading_note or not self.current_note_id:
+        if self._loading_note or not self.current_note_id or not self.is_editing:
             return
         self.status_bar.showMessage("Editando...")
         self.save_timer.start()
 
     def save_current_note(self):
-        if not self.current_note_id:
+        if not self.current_note_id or not self.is_editing:
             return
         note = self.db.get_note(self.current_note_id)
         if not note:
@@ -643,7 +764,31 @@ class NotaVivaMainWindow(QMainWindow):
             bool(note["is_trashed"]),
         )
         self.status_bar.showMessage("Salvo localmente no SQLite", 2500)
+        self.refresh_notes_preserving_lock()
+
+    def refresh_notes_preserving_lock(self):
+        prev_editing = self.is_editing
+        self._unlock_next_load = prev_editing
         self.refresh_notes()
+
+    def toggle_favorite_current_note(self):
+        if not self.current_note_id:
+            return
+        note = self.db.get_note(self.current_note_id)
+        if not note:
+            return
+        self.db.update_note(
+            note["id"],
+            note["title"],
+            note["content_html"],
+            note["content_text"],
+            note["notebook_id"],
+            json.loads(note["tags_json"] or "[]"),
+            self.fav_btn.isChecked(),
+            bool(note["is_trashed"]),
+        )
+        self.status_bar.showMessage("Favoritos atualizados", 2000)
+        self.refresh_notes_preserving_lock()
 
     def create_new_note(self):
         notebooks = self.db.get_notebooks()
@@ -656,6 +801,7 @@ class NotaVivaMainWindow(QMainWindow):
         if self.current_view == "trash":
             self.current_view = "all"
         self.current_note_id = note_id
+        self._unlock_next_load = True
         self.refresh_notes()
         self.title_input.setFocus()
         self.title_input.selectAll()
@@ -699,17 +845,25 @@ class NotaVivaMainWindow(QMainWindow):
         self.refresh_notes()
 
     def toggle_bold(self):
+        if not self.is_editing:
+            return
         fmt = QTextCharFormat()
         fmt.setFontWeight(QFont.Normal if self.editor.fontWeight() == QFont.Bold else QFont.Bold)
         self.editor.mergeCurrentCharFormat(fmt)
 
     def toggle_italic(self):
+        if not self.is_editing:
+            return
         self.editor.setFontItalic(not self.editor.fontItalic())
 
     def toggle_underline(self):
+        if not self.is_editing:
+            return
         self.editor.setFontUnderline(not self.editor.fontUnderline())
 
     def insert_bullet_list(self):
+        if not self.is_editing:
+            return
         cursor = self.editor.textCursor()
         cursor.insertList(QTextListFormat.ListDisc)
 

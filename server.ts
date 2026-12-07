@@ -190,6 +190,7 @@ function normalizeNoteInput(raw: Record<string, unknown>, existing?: Note): Note
     isFavorite: typeof raw.isFavorite === 'boolean' ? raw.isFavorite : existing?.isFavorite ?? false,
     isTrashed: typeof raw.isTrashed === 'boolean' ? raw.isTrashed : existing?.isTrashed ?? false,
     hasChecklist: contentHtml.includes('type="checkbox"') || contentHtml.includes("type='checkbox'"),
+    orderIndex: typeof raw.orderIndex === 'number' && Number.isFinite(raw.orderIndex) ? raw.orderIndex : existing?.orderIndex,
     createdAt: sanitizeString(raw.createdAt, 60, existing?.createdAt ?? now),
     updatedAt: sanitizeString(raw.updatedAt, 60, now),
   };
@@ -336,6 +337,29 @@ async function startServer() {
     vault.lastSyncedAt = new Date().toISOString();
     writeVaultAtomic(vault);
     res.status(201).json(note);
+  });
+
+  app.post('/api/notes/reorder', (req, res) => {
+    const body = req.body as { updates?: Array<{ id?: unknown; orderIndex?: unknown }> } | undefined;
+    if (!body || !Array.isArray(body.updates)) {
+      res.status(400).json({ error: 'Lista de ordenação inválida.' });
+      return;
+    }
+    const orderMap = new Map<string, number>();
+    for (const item of body.updates) {
+      if (item && typeof item.id === 'string' && typeof item.orderIndex === 'number' && Number.isFinite(item.orderIndex)) {
+        orderMap.set(item.id, item.orderIndex);
+      }
+    }
+    const vault = readVault();
+    const now = new Date().toISOString();
+    vault.notes = vault.notes.map((n) => {
+      const nextOrder = orderMap.get(n.id);
+      return nextOrder !== undefined ? { ...n, orderIndex: nextOrder } : n;
+    });
+    vault.lastSyncedAt = now;
+    writeVaultAtomic(vault);
+    res.json({ ok: true });
   });
 
   app.put('/api/notes/:id', (req, res) => {

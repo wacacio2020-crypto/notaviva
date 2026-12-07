@@ -105,6 +105,10 @@
           "type": "boolean",
           "description": "Indica se a nota possui caixas de tarefa"
         },
+        "orderIndex": {
+          "type": "number",
+          "description": "Posição manual da nota para ordenação personalizada"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

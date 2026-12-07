@@ -11,6 +11,7 @@ import {
   deleteFirestoreNoteForever,
   deleteFirestoreNotebook,
   migrateLocalVaultToFirestore,
+  reorderFirestoreNotes,
   subscribeToUserVault,
   updateFirestoreNote,
   updateFirestoreNotebook,
@@ -44,7 +45,8 @@ export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>({ type: 'all' });
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState<SortOption>('updated_desc');
+  const [sortBy, setSortBy] = useState<SortOption>('manual');
+  const [isEditing, setIsEditing] = useState(false);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'offline'>('saved');
   const [isSyncing, setIsSyncing] = useState(false);
   const [isDesktopModalOpen, setIsDesktopModalOpen] = useState(false);
@@ -242,6 +244,12 @@ export default function App() {
     });
 
     return [...list].sort((a, b) => {
+      if (sortBy === 'manual') {
+        const aOrder = typeof a.orderIndex === 'number' ? a.orderIndex : Number.MAX_SAFE_INTEGER;
+        const bOrder = typeof b.orderIndex === 'number' ? b.orderIndex : Number.MAX_SAFE_INTEGER;
+        if (aOrder !== bOrder) return aOrder - bOrder;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      }
       if (sortBy === 'updated_desc') return b.updatedAt.localeCompare(a.updatedAt);
       if (sortBy === 'updated_asc') return a.updatedAt.localeCompare(b.updatedAt);
       return a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' });
@@ -279,6 +287,7 @@ export default function App() {
     const local = loadLocalVault() || createDefaultLocalVault();
     setVault(local);
     setSelectedNoteId(local.notes[0]?.id ?? null);
+    setIsEditing(false);
     setSaveState('offline');
   }
 
@@ -408,6 +417,11 @@ export default function App() {
       }
     }
 
+    const orderValues = vault.notes
+      .map((n) => n.orderIndex)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    const minOrder = orderValues.length > 0 ? Math.min(...orderValues) : 10;
+
     const newNote: Note = {
       id: `note-${crypto.randomUUID()}`,
       notebookId: targetNotebookId,
@@ -418,6 +432,7 @@ export default function App() {
       isFavorite: activeView.type === 'favorites',
       isTrashed: false,
       hasChecklist: false,
+      orderIndex: minOrder - 10,
       createdAt: now,
       updatedAt: now,
     };
@@ -427,6 +442,7 @@ export default function App() {
     }
 
     setSelectedNoteId(newNote.id);
+    setIsEditing(true);
     setMobileShowEditor(true);
     setSaveState('saving');
 
@@ -585,6 +601,7 @@ export default function App() {
 
   function handleMoveToTrash(id: string) {
     handleUpdateNote(id, { isTrashed: true, isFavorite: false });
+    setIsEditing(false);
     setMobileShowEditor(false);
   }
 
@@ -595,6 +612,7 @@ export default function App() {
   async function handleDeleteForever(id: string) {
     const now = new Date().toISOString();
     setSelectedNoteId(null);
+    setIsEditing(false);
     setMobileShowEditor(false);
 
     if (user) {
@@ -629,6 +647,79 @@ export default function App() {
     const note = vault.notes.find((n) => n.id === id);
     if (!note) return;
     handleUpdateNote(id, { isFavorite: !note.isFavorite });
+  }
+
+  async function handleReorderNotes(orderedIds: string[]) {
+    if (orderedIds.length < 2) return;
+    const now = new Date().toISOString();
+    const subsetSet = new Set(orderedIds);
+
+    const currentManualAll = vault.notes
+      .filter((n) => !n.isTrashed)
+      .sort((a, b) => {
+        const aOrd = typeof a.orderIndex === 'number' ? a.orderIndex : Number.MAX_SAFE_INTEGER;
+        const bOrd = typeof b.orderIndex === 'number' ? b.orderIndex : Number.MAX_SAFE_INTEGER;
+        if (aOrd !== bOrd) return aOrd - bOrd;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      });
+
+    const byId = new Map(currentManualAll.map((n) => [n.id, n]));
+    let queueIdx = 0;
+    const reorderedAll = currentManualAll.map((n) => {
+      if (!subsetSet.has(n.id)) return n;
+      const nextId = orderedIds[queueIdx++];
+      return (nextId ? byId.get(nextId) : undefined) || n;
+    });
+
+    const newOrderMap = new Map<string, number>();
+    const changedUpdates: Array<{ id: string; orderIndex: number }> = [];
+    reorderedAll.forEach((n, idx) => {
+      const nextOrder = idx * 10;
+      newOrderMap.set(n.id, nextOrder);
+      if (n.orderIndex !== nextOrder) {
+        changedUpdates.push({ id: n.id, orderIndex: nextOrder });
+      }
+    });
+
+    if (changedUpdates.length === 0) return;
+
+    setVault((prev) => {
+      const nextVault: VaultData = {
+        ...prev,
+        notes: prev.notes.map((n) => {
+          const nextOrder = newOrderMap.get(n.id);
+          return nextOrder !== undefined ? { ...n, orderIndex: nextOrder } : n;
+        }),
+        lastSyncedAt: now,
+      };
+      if (!user) {
+        saveLocalVault(nextVault);
+      }
+      return nextVault;
+    });
+
+    setSaveState('saving');
+
+    if (user) {
+      try {
+        await reorderFirestoreNotes(user.uid, changedUpdates);
+        setSaveState('saved');
+      } catch (err) {
+        setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
+      }
+      return;
+    }
+
+    try {
+      await fetch(`${getApiBase()}/api/notes/reorder`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates: changedUpdates }),
+      });
+      setSaveState('saved');
+    } catch {
+      setSaveState('offline');
+    }
   }
 
   async function handleImportVault(imported: VaultData) {
@@ -725,6 +816,7 @@ export default function App() {
           onSignOut={handleSignOut}
           onSelectView={(view) => {
             setActiveView(view);
+            setIsEditing(false);
             setMobileShowEditor(false);
           }}
           onCreateNote={handleCreateNote}
@@ -753,10 +845,14 @@ export default function App() {
             onSearchChange={setSearchQuery}
             onSortChange={setSortBy}
             onSelectNote={(id) => {
+              if (id !== selectedNoteId) {
+                setIsEditing(false);
+              }
               setSelectedNoteId(id);
               setMobileShowEditor(true);
             }}
             onToggleFavorite={handleToggleFavorite}
+            onReorderNotes={handleReorderNotes}
             onCreateNote={handleCreateNote}
             onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
             searchInputRef={searchInputRef}
@@ -768,6 +864,8 @@ export default function App() {
             note={selectedNote}
             notebooks={vault.notebooks}
             saveState={user && saveState === 'offline' ? 'saved' : saveState}
+            isEditing={isEditing}
+            onSetEditing={setIsEditing}
             onUpdateNote={handleUpdateNote}
             onMoveToTrash={handleMoveToTrash}
             onRestoreFromTrash={handleRestoreFromTrash}

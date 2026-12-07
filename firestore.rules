@@ -60,7 +60,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'notebookId', 'title', 'contentHtml', 'contentText',
-          'tags', 'isFavorite', 'isTrashed', 'hasChecklist', 'createdAt', 'updatedAt'
+          'tags', 'isFavorite', 'isTrashed', 'hasChecklist', 'orderIndex', 'createdAt', 'updatedAt'
         ])
         && data.id == noteId
         && isValidId(data.id)
@@ -77,6 +77,7 @@ service cloud.firestore {
         && data.isFavorite is bool
         && data.isTrashed is bool
         && data.hasChecklist is bool
+        && (!('orderIndex' in data) || (data.orderIndex is number && data.orderIndex >= -1000000000 && data.orderIndex <= 100000000000000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -129,10 +130,11 @@ service cloud.firestore {
         && (
           incoming().diff(existing()).affectedKeys().hasOnly([
             'notebookId', 'title', 'contentHtml', 'contentText', 'tags',
-            'isFavorite', 'isTrashed', 'hasChecklist', 'updatedAt'
+            'isFavorite', 'isTrashed', 'hasChecklist', 'orderIndex', 'updatedAt'
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['isTrashed', 'isFavorite', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['isTrashed', 'isFavorite', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'updatedAt'])
         );
 
       allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(noteId);

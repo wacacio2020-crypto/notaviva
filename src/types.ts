@@ -16,6 +16,7 @@ export interface Note {
   isFavorite: boolean;
   isTrashed: boolean;
   hasChecklist: boolean;
+  orderIndex?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -34,4 +35,4 @@ export type ActiveView =
   | { type: 'notebook'; notebookId: string }
   | { type: 'tag'; tag: string };
 
-export type SortOption = 'updated_desc' | 'updated_asc' | 'title_asc';
+export type SortOption = 'manual' | 'updated_desc' | 'updated_asc' | 'title_asc';

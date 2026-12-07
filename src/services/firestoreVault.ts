@@ -117,6 +117,7 @@ export function subscribeToUserVault(
           isFavorite: Boolean(data.isFavorite),
           isTrashed: Boolean(data.isTrashed),
           hasChecklist: Boolean(data.hasChecklist),
+          orderIndex: typeof data.orderIndex === 'number' ? data.orderIndex : undefined,
           createdAt: timestampToIso(data.createdAt),
           updatedAt: timestampToIso(data.updatedAt),
         };
@@ -216,6 +217,7 @@ export async function createFirestoreNote(uid: string, note: Note): Promise<void
       isFavorite: Boolean(note.isFavorite),
       isTrashed: Boolean(note.isTrashed),
       hasChecklist: cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
+      orderIndex: typeof note.orderIndex === 'number' ? note.orderIndex : Date.now(),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -229,7 +231,7 @@ export async function updateFirestoreNote(uid: string, note: Note): Promise<void
   const path = `users/${uid}/notes/${safeId}`;
   const cleanHtml = sanitizeHtml(note.contentHtml || '<p></p>').slice(0, 250000);
   try {
-    await updateDoc(doc(db, path), {
+    const payload: Record<string, unknown> = {
       notebookId: sanitizeId(note.notebookId),
       title: (note.title || '').slice(0, 300),
       contentHtml: cleanHtml,
@@ -239,9 +241,34 @@ export async function updateFirestoreNote(uid: string, note: Note): Promise<void
       isTrashed: Boolean(note.isTrashed),
       hasChecklist: cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (typeof note.orderIndex === 'number') {
+      payload.orderIndex = note.orderIndex;
+    }
+    await updateDoc(doc(db, path), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function reorderFirestoreNotes(
+  uid: string,
+  updates: Array<{ id: string; orderIndex: number }>
+): Promise<void> {
+  if (updates.length === 0) return;
+  const notesPath = `users/${uid}/notes`;
+  try {
+    const batch = writeBatch(db);
+    for (const item of updates.slice(0, 250)) {
+      const ref = doc(db, `${notesPath}/${sanitizeId(item.id)}`);
+      batch.update(ref, {
+        orderIndex: item.orderIndex,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, notesPath);
   }
 }
 
@@ -300,6 +327,7 @@ export async function migrateLocalVaultToFirestore(uid: string, localVault: Vaul
           isFavorite: Boolean(note.isFavorite),
           isTrashed: Boolean(note.isTrashed),
           hasChecklist: cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
+          orderIndex: typeof note.orderIndex === 'number' ? note.orderIndex : Date.now(),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
