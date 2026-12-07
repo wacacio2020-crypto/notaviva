@@ -1,0 +1,77 @@
+{
+  "notebooks": [
+    {
+      "id": "nb-pessoal",
+      "name": "Pessoal",
+      "color": "#16a34a",
+      "createdAt": "2026-12-06T13:05:37.395Z",
+      "updatedAt": "2026-12-06T13:05:37.395Z"
+    },
+    {
+      "id": "nb-projetos",
+      "name": "Projetos & Trabalho",
+      "color": "#0284c7",
+      "createdAt": "2026-12-06T13:05:37.395Z",
+      "updatedAt": "2026-12-06T13:05:37.395Z"
+    },
+    {
+      "id": "nb-referencias",
+      "name": "Referências",
+      "color": "#d97706",
+      "createdAt": "2026-12-06T13:05:37.395Z",
+      "updatedAt": "2026-12-06T13:05:37.395Z"
+    }
+  ],
+  "notes": [
+    {
+      "id": "note-boas-vindas",
+      "notebookId": "nb-pessoal",
+      "title": "Guia Rápido: NotaViva na Web e no Desktop Nativo",
+      "contentHtml": "<h2>Suas notas com total independência</h2><p>O <strong>NotaViva</strong> funciona de forma autônoma em duas frentes que se conversam quando você quiser:</p><ul><li><strong>Aplicativo Web:</strong> Editor completo com cadernos, etiquetas, busca instantânea e armazenamento offline-first no navegador com sincronização local no servidor.</li><li><strong>Aplicativo Desktop Nativo (Motor Próprio):</strong> Construído em <strong>Qt6 (C++ nativo) + SQLite</strong>, sem nenhum navegador embutido (zero Chromium, zero WebView).</li></ul><h3>Próximos passos</h3><div class=\"nv-todo\" data-checked=\"true\"><input type=\"checkbox\" checked /> <span class=\"nv-todo-text\">Explorar os cadernos e criar sua primeira anotação</span></div><div class=\"nv-todo\" data-checked=\"false\"><input type=\"checkbox\" /> <span class=\"nv-todo-text\">Baixar o pacote Desktop Nativo + Script de Instalador (.exe / Linux / macOS)</span></div><div class=\"nv-todo\" data-checked=\"false\"><input type=\"checkbox\" /> <span class=\"nv-todo-text\">Testar a exportação em Markdown ou Backup completo (.zip)</span></div><blockquote>Dica: use os botões da barra superior para formatar títulos, listas de tarefas, citações e blocos de código.</blockquote>",
+      "contentText": "Suas notas com total independência. O NotaViva funciona de forma autônoma na Web e no Desktop Nativo com motor próprio Qt6 + SQLite.",
+      "tags": [
+        "guia",
+        "desktop",
+        "produtividade"
+      ],
+      "isFavorite": true,
+      "isTrashed": false,
+      "hasChecklist": true,
+      "createdAt": "2026-12-06T13:05:37.395Z",
+      "updatedAt": "2026-12-07T11:05:37.395Z"
+    },
+    {
+      "id": "note-arquitetura",
+      "notebookId": "nb-projetos",
+      "title": "Planejamento Semanal & Entregas",
+      "contentHtml": "<h2>Foco da Semana</h2><p>Organize prioridades de trabalho com listas interativas e etiquetas por contexto.</p><div class=\"nv-todo\" data-checked=\"true\"><input type=\"checkbox\" checked /> <span class=\"nv-todo-text\">Revisar arquitetura do banco local SQLite</span></div><div class=\"nv-todo\" data-checked=\"false\"><input type=\"checkbox\" /> <span class=\"nv-todo-text\">Consolidar atas de reunião no caderno Projetos</span></div><div class=\"nv-todo\" data-checked=\"false\"><input type=\"checkbox\" /> <span class=\"nv-todo-text\">Exportar cópia de segurança mensal do cofre</span></div><pre><code>// Exemplo de comando de sincronização local\nPOST /api/sync { notebooks, notes }</code></pre>",
+      "contentText": "Foco da Semana. Organize prioridades de trabalho com listas interativas e etiquetas por contexto.",
+      "tags": [
+        "trabalho",
+        "planejamento"
+      ],
+      "isFavorite": false,
+      "isTrashed": false,
+      "hasChecklist": true,
+      "createdAt": "2026-12-06T13:05:37.395Z",
+      "updatedAt": "2026-12-07T10:23:37.395Z"
+    },
+    {
+      "id": "note-atalhos",
+      "notebookId": "nb-referencias",
+      "title": "Atalhos e Recursos do Editor",
+      "contentHtml": "<h2>Produtividade no teclado</h2><ul><li><code>Ctrl + B</code> — Negrito</li><li><code>Ctrl + I</code> — Itálico</li><li><code>Ctrl + U</code> — Sublinhado</li><li><code>Ctrl + K</code> — Busca rápida entre notas</li></ul><p>Você também pode exportar qualquer nota individualmente em <strong>Markdown (.md)</strong> ou <strong>HTML</strong> no canto superior direito do editor.</p>",
+      "contentText": "Produtividade no teclado. Ctrl+B negrito, Ctrl+I itálico, Ctrl+U sublinhado, Ctrl+K busca rápida.",
+      "tags": [
+        "atalhos",
+        "referencia"
+      ],
+      "isFavorite": false,
+      "isTrashed": false,
+      "hasChecklist": false,
+      "createdAt": "2026-12-06T13:05:37.395Z",
+      "updatedAt": "2026-12-06T13:05:37.395Z"
+    }
+  ],
+  "lastSyncedAt": "2026-12-07T11:05:37.395Z"
+}

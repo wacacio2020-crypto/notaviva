@@ -1,0 +1,173 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Outfit', system-ui, sans-serif;
+    --font-sans: 'DM Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Rich Editor Typography & Checklists */
+.notaviva-editor {
+  outline: none;
+  line-height: 1.7;
+  font-size: 1rem;
+  word-break: break-word;
+}
+
+.notaviva-editor h1 {
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.25;
+  margin-top: 1.5rem;
+  margin-bottom: 0.75rem;
+  letter-spacing: -0.02em;
+}
+
+.notaviva-editor h2 {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1.3;
+  margin-top: 1.25rem;
+  margin-bottom: 0.5rem;
+  letter-spacing: -0.015em;
+}
+
+.notaviva-editor h3 {
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-top: 1rem;
+  margin-bottom: 0.4rem;
+}
+
+.notaviva-editor p {
+  margin-bottom: 0.75rem;
+}
+
+.notaviva-editor ul {
+  list-style-type: disc;
+  padding-left: 1.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.notaviva-editor ol {
+  list-style-type: decimal;
+  padding-left: 1.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.notaviva-editor li {
+  margin-bottom: 0.25rem;
+}
+
+.notaviva-editor blockquote {
+  padding: 0.5rem 1rem;
+  margin: 0.75rem 0;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 0.5rem;
+  background-color: rgba(148, 163, 184, 0.08);
+  font-style: italic;
+}
+
+.notaviva-editor pre {
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+  padding: 0.875rem 1rem;
+  margin: 0.75rem 0;
+  border-radius: 0.5rem;
+  background-color: #0f172a;
+  color: #e2e8f0;
+  overflow-x: auto;
+}
+
+.notaviva-editor code {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  padding: 0.125rem 0.35rem;
+  border-radius: 0.25rem;
+  background-color: rgba(148, 163, 184, 0.18);
+}
+
+.notaviva-editor pre code {
+  background-color: transparent;
+  padding: 0;
+}
+
+.notaviva-editor hr {
+  border: none;
+  border-top: 1px solid rgba(148, 163, 184, 0.28);
+  margin: 1.25rem 0;
+}
+
+.notaviva-editor a {
+  color: #16a34a;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.notaviva-editor img {
+  max-width: 100%;
+  border-radius: 0.5rem;
+  margin: 0.75rem 0;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+/* Interactive Checklist Blocks */
+.notaviva-editor .nv-todo {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  margin-bottom: 0.4rem;
+}
+
+.notaviva-editor .nv-todo input[type="checkbox"] {
+  margin-top: 0.35rem;
+  width: 1rem;
+  height: 1rem;
+  accent-color: #16a34a;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.notaviva-editor .nv-todo[data-checked="true"] .nv-todo-text {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+}

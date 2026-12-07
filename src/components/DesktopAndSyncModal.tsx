@@ -1,0 +1,352 @@
+import {
+  Check,
+  Cpu,
+  Download,
+  FolderArchive,
+  HardDrive,
+  RefreshCw,
+  Server,
+  Upload,
+  X,
+} from 'lucide-react';
+import JSZip from 'jszip';
+import React, { useRef, useState } from 'react';
+import { getDesktopBundleFiles } from '../../desktopEngineFiles';
+import type { VaultData } from '../types';
+import { htmlToMarkdown } from '../utils/noteHelpers';
+
+interface DesktopAndSyncModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  vault: VaultData;
+  syncServerUrl: string;
+  onSaveSyncServerUrl: (url: string) => void;
+  onSyncNow: () => Promise<void>;
+  onImportVault: (imported: VaultData) => void;
+}
+
+export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
+  isOpen,
+  onClose,
+  vault,
+  syncServerUrl,
+  onSaveSyncServerUrl,
+  onSyncNow,
+  onImportVault,
+}) => {
+  const [activeTab, setActiveTab] = useState<'desktop' | 'selfhost' | 'backup'>('desktop');
+  const [urlInput, setUrlInput] = useState(syncServerUrl || window.location.origin);
+  const [savedUrlNotice, setSavedUrlNotice] = useState(false);
+  const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
+  const [importFeedback, setImportFeedback] = useState<string | null>(null);
+  const [isBuildingDesktopZip, setIsBuildingDesktopZip] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  if (!isOpen) return null;
+
+  async function handleDownloadDesktopBundle() {
+    setIsBuildingDesktopZip(true);
+    try {
+      const zip = new JSZip();
+      const folder = zip.folder('NotaViva-Desktop-Nativo');
+      if (folder) {
+        const files = getDesktopBundleFiles(window.location.origin);
+        for (const file of files) {
+          folder.file(file.path, file.content);
+        }
+      }
+      const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'NotaViva-Desktop-Nativo.zip';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } finally {
+      setIsBuildingDesktopZip(false);
+    }
+  }
+
+  async function handleExportFullBackupZip() {
+    const zip = new JSZip();
+    zip.file('vault.json', JSON.stringify(vault, null, 2));
+
+    const mdFolder = zip.folder('notas_markdown');
+    const nbMap = new Map(vault.notebooks.map((nb) => [nb.id, nb.name]));
+    if (mdFolder) {
+      for (const note of vault.notes) {
+        const nbName = nbMap.get(note.notebookId) || 'Geral';
+        const safeName = (note.title || 'nota')
+          .replace(/[^a-z0-9\-_]+/gi, '-')
+          .toLowerCase()
+          .slice(0, 60);
+        const md = htmlToMarkdown(note.title, note.contentHtml, note.tags, nbName);
+        mdFolder.file(`${safeName}-${note.id.slice(0, 6)}.md`, md);
+      }
+    }
+
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `NotaViva-Backup-${new Date().toISOString().slice(0, 10)}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function handleImportJson(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as VaultData;
+        if (!Array.isArray(parsed.notebooks) || !Array.isArray(parsed.notes)) {
+          setImportFeedback('Arquivo JSON inválido: estrutura de cadernos/notas não encontrada.');
+          return;
+        }
+        onImportVault(parsed);
+        setImportFeedback(
+          `Cofre importado com sucesso (${parsed.notes.length} notas e ${parsed.notebooks.length} cadernos).`
+        );
+      } catch {
+        setImportFeedback('Não foi possível ler o arquivo JSON.');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  async function handleSaveAndTestSync(e: React.FormEvent) {
+    e.preventDefault();
+    onSaveSyncServerUrl(urlInput);
+    setSavedUrlNotice(true);
+    setTimeout(() => setSavedUrlNotice(false), 2000);
+    setSyncStatusMsg('Sincronizando...');
+    await onSyncNow();
+    setSyncStatusMsg('Sincronização concluída!');
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-title-desktop"
+        className="w-full max-w-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
+          <div>
+            <h2
+              id="modal-title-desktop"
+              className="font-display text-lg font-bold text-slate-900 dark:text-white"
+            >
+              Independência Web, Desktop Nativo & Backup
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Rode sem depender de nenhum navegador ou servidor externo
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar janela"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="flex items-center gap-1 px-6 pt-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50">
+          <button
+            type="button"
+            onClick={() => setActiveTab('desktop')}
+            className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+              activeTab === 'desktop'
+                ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+            }`}
+          >
+            Desktop Nativo (Motor Próprio)
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('selfhost')}
+            className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+              activeTab === 'selfhost'
+                ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+            }`}
+          >
+            Sincronização & Servidor Próprio
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('backup')}
+            className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+              activeTab === 'backup'
+                ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+            }`}
+          >
+            Exportar / Importar Cofre
+          </button>
+        </div>
+
+        {/* Tab Body */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-5 text-sm text-slate-700 dark:text-slate-300">
+          {activeTab === 'desktop' && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2">
+                <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                  <Cpu className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Motor Nativo Qt6 (PySide6 C++) + SQLite — Zero Navegador</span>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  Diferente de apps em Electron ou Tauri que usam Chromium/WebView, o pacote Desktop Nativo do NotaViva usa widgets C++ do Qt6, editor nativo <code className="font-mono">QTextDocument</code> e banco local <code className="font-mono">SQLite</code> em <code className="font-mono">~/.notaviva/vault.db</code>.
+                </p>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/30">
+                <div>
+                  <h3 className="font-semibold text-slate-900 dark:text-white text-sm">
+                    Pacote Completo + Script de Instalador Windows (.exe)
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    Inclui <code className="font-mono">main.py</code>, <code className="font-mono">notaviva.spec</code>, <code className="font-mono">installer.iss</code> (Inno Setup) e scripts de build.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDownloadDesktopBundle}
+                  disabled={isBuildingDesktopZip}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>{isBuildingDesktopZip ? 'Gerando .zip...' : 'Baixar Pacote (.zip)'}</span>
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="text-xs font-semibold text-slate-900 dark:text-white">
+                  Como compilar o executável e o instalador no seu computador
+                </h4>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Como o ambiente web na nuvem não compila binários <code className="font-mono">.exe</code> de Windows diretamente, basta extrair o ZIP no seu PC e rodar 1 comando:
+                </p>
+                <div className="rounded-lg bg-slate-900 text-slate-100 p-3.5 font-mono text-xs space-y-2 overflow-x-auto">
+                  <div>
+                    <span className="text-slate-400">Windows (gera NotaViva.exe + NotaViva-Setup-1.0.0.exe):</span>
+                    <br />
+                    <span>build_windows.bat</span>
+                  </div>
+                  <div className="pt-1 border-t border-slate-800">
+                    <span className="text-slate-400">Linux / macOS (executar ou compilar binário nativo):</span>
+                    <br />
+                    <span>chmod +x build_linux_macos.sh && ./build_linux_macos.sh</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'selfhost' && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/30 space-y-2">
+                <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                  <Server className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Publicação no Netlify + Cloud Firestore</span>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  Este projeto já está configurado com <code className="font-mono">netlify.toml</code> (build: <code className="font-mono">npm run build</code>, pasta: <code className="font-mono">dist</code>) e integração completa com <strong>Firebase Auth + Cloud Firestore</strong>. Ao publicar no Netlify, lembre-se apenas de adicionar seu domínio <code className="font-mono">*.netlify.app</code> em <em>Firebase Console → Authentication → Settings → Authorized domains</em> para o login Google funcionar em produção.
+                </p>
+              </div>
+
+              <form onSubmit={handleSaveAndTestSync} className="space-y-3">
+                <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  URL do Servidor de Sincronização (atual ou próprio)
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="url"
+                    value={urlInput}
+                    onChange={(e) => setUrlInput(e.target.value)}
+                    placeholder="http://localhost:3000"
+                    className="flex-1 px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                  >
+                    {savedUrlNotice ? <Check className="w-3.5 h-3.5" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                    <span>Salvar e Sincronizar</span>
+                  </button>
+                </div>
+                {syncStatusMsg && (
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400">{syncStatusMsg}</p>
+                )}
+              </form>
+            </div>
+          )}
+
+          {activeTab === 'backup' && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                  <FolderArchive className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Backup Completo Portátil (JSON + Markdown)</span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Baixe todas as suas {vault.notes.length} notas e {vault.notebooks.length} cadernos em um arquivo <code className="font-mono">.zip</code> contendo o cofre JSON e cada nota convertida em <code className="font-mono">.md</code>.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleExportFullBackupZip}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200 text-white text-xs font-semibold transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Baixar Backup Completo (.zip)</span>
+                </button>
+              </div>
+
+              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                  <HardDrive className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Restaurar / Mesclar de um Backup JSON</span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Importe um arquivo <code className="font-mono">vault.json</code> para restaurar ou mesclar notas com segurança.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-900 text-xs font-semibold transition-colors"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>Selecionar arquivo vault.json</span>
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={handleImportJson}
+                  className="hidden"
+                />
+                {importFeedback && (
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400">{importFeedback}</p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

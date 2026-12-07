@@ -1,0 +1,145 @@
+{
+  "entities": {
+    "Notebook": {
+      "title": "Notebook",
+      "description": "Caderno de anotações pertencente a um usuário autenticado.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identificador único do caderno"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do usuário proprietário"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Nome do caderno"
+        },
+        "color": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 20,
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Cor hexadecimal do caderno"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data de criação no servidor"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data da última atualização no servidor"
+        }
+      },
+      "required": ["id", "ownerId", "name", "color", "createdAt", "updatedAt"]
+    },
+    "Note": {
+      "title": "Note",
+      "description": "Nota rica pertencente a um caderno e a um usuário autenticado.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identificador único da nota"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do usuário proprietário"
+        },
+        "notebookId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID do caderno pai"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300,
+          "description": "Título da nota"
+        },
+        "contentHtml": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 250000,
+          "description": "Conteúdo HTML sanitizado da nota"
+        },
+        "contentText": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 150000,
+          "description": "Texto simples extraído para busca e pré-visualização"
+        },
+        "tags": {
+          "type": "array",
+          "description": "Etiquetas da nota (máximo 20)"
+        },
+        "isFavorite": {
+          "type": "boolean",
+          "description": "Indica se a nota está favoritada"
+        },
+        "isTrashed": {
+          "type": "boolean",
+          "description": "Indica se a nota está na lixeira"
+        },
+        "hasChecklist": {
+          "type": "boolean",
+          "description": "Indica se a nota possui caixas de tarefa"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data de criação no servidor"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data da última atualização no servidor"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "notebookId",
+        "title",
+        "contentHtml",
+        "contentText",
+        "tags",
+        "isFavorite",
+        "isTrashed",
+        "hasChecklist",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/notebooks/{notebookId}": {
+      "schema": { "$ref": "#/entities/Notebook" },
+      "description": "Cadernos privados de cada usuário autenticado"
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/Note" },
+      "description": "Notas privadas de cada usuário autenticado"
+    }
+  }
+}

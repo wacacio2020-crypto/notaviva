@@ -1,0 +1,312 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import type { Note, Notebook, VaultData } from '../types';
+import { sanitizeHtml } from '../utils/noteHelpers';
+
+function timestampToIso(value: unknown): string {
+  if (value instanceof Timestamp) {
+    return value.toDate().toISOString();
+  }
+  if (typeof value === 'string' && value.length > 0) {
+    return value;
+  }
+  return new Date().toISOString();
+}
+
+function sanitizeId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
+  return cleaned || `id-${crypto.randomUUID().slice(0, 12)}`;
+}
+
+function sanitizeColor(raw: string): string {
+  return /^#[0-9a-fA-F]{6}$/.test(raw) ? raw : '#16a34a';
+}
+
+function sanitizeTags(tags: string[]): string[] {
+  return Array.from(
+    new Set(
+      tags
+        .filter((t) => typeof t === 'string')
+        .map((t) => t.trim().slice(0, 40))
+        .filter(Boolean)
+    )
+  ).slice(0, 20);
+}
+
+export function subscribeToUserVault(
+  uid: string,
+  onUpdate: (notebooks: Notebook[], notes: Note[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const nbPath = `users/${uid}/notebooks`;
+  const notesPath = `users/${uid}/notes`;
+
+  let latestNotebooks: Notebook[] = [];
+  let latestNotes: Note[] = [];
+  let gotNotebooks = false;
+  let gotNotes = false;
+
+  const emitIfReady = () => {
+    if (gotNotebooks && gotNotes) {
+      onUpdate(latestNotebooks, latestNotes);
+    }
+  };
+
+  const nbQuery = query(
+    collection(db, nbPath),
+    where('ownerId', '==', uid),
+    limit(100)
+  );
+  const notesQuery = query(
+    collection(db, notesPath),
+    where('ownerId', '==', uid),
+    limit(250)
+  );
+
+  const unsubNb = onSnapshot(
+    nbQuery,
+    (snapshot) => {
+      latestNotebooks = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: String(data.id || d.id),
+          name: String(data.name || 'Caderno'),
+          color: sanitizeColor(String(data.color || '#16a34a')),
+          createdAt: timestampToIso(data.createdAt),
+          updatedAt: timestampToIso(data.updatedAt),
+        };
+      });
+      gotNotebooks = true;
+      emitIfReady();
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, nbPath);
+      } catch (err) {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
+  );
+
+  const unsubNotes = onSnapshot(
+    notesQuery,
+    (snapshot) => {
+      latestNotes = snapshot.docs.map((d) => {
+        const data = d.data();
+        const html = sanitizeHtml(String(data.contentHtml || '<p></p>'));
+        return {
+          id: String(data.id || d.id),
+          notebookId: String(data.notebookId || ''),
+          title: String(data.title ?? ''),
+          contentHtml: html,
+          contentText: String(data.contentText ?? ''),
+          tags: Array.isArray(data.tags) ? sanitizeTags(data.tags) : [],
+          isFavorite: Boolean(data.isFavorite),
+          isTrashed: Boolean(data.isTrashed),
+          hasChecklist: Boolean(data.hasChecklist),
+          createdAt: timestampToIso(data.createdAt),
+          updatedAt: timestampToIso(data.updatedAt),
+        };
+      });
+      gotNotes = true;
+      emitIfReady();
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, notesPath);
+      } catch (err) {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
+  );
+
+  return () => {
+    unsubNb();
+    unsubNotes();
+  };
+}
+
+export async function createFirestoreNotebook(uid: string, nb: Notebook): Promise<void> {
+  const safeId = sanitizeId(nb.id);
+  const path = `users/${uid}/notebooks/${safeId}`;
+  try {
+    await setDoc(doc(db, path), {
+      id: safeId,
+      ownerId: uid,
+      name: (nb.name.trim() || 'Novo Caderno').slice(0, 100),
+      color: sanitizeColor(nb.color),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateFirestoreNotebook(
+  uid: string,
+  id: string,
+  name: string,
+  color: string
+): Promise<void> {
+  const safeId = sanitizeId(id);
+  const path = `users/${uid}/notebooks/${safeId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      name: (name.trim() || 'Caderno').slice(0, 100),
+      color: sanitizeColor(color),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteFirestoreNotebook(
+  uid: string,
+  id: string,
+  affectedNotes: Note[],
+  fallbackNotebookId: string
+): Promise<void> {
+  const safeId = sanitizeId(id);
+  const safeFallbackId = sanitizeId(fallbackNotebookId);
+  const path = `users/${uid}/notebooks/${safeId}`;
+  try {
+    const batch = writeBatch(db);
+    for (const note of affectedNotes) {
+      const noteRef = doc(db, `users/${uid}/notes/${sanitizeId(note.id)}`);
+      batch.update(noteRef, {
+        notebookId: safeFallbackId,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    batch.delete(doc(db, path));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createFirestoreNote(uid: string, note: Note): Promise<void> {
+  const safeId = sanitizeId(note.id);
+  const path = `users/${uid}/notes/${safeId}`;
+  const cleanHtml = sanitizeHtml(note.contentHtml || '<p></p>').slice(0, 250000);
+  try {
+    await setDoc(doc(db, path), {
+      id: safeId,
+      ownerId: uid,
+      notebookId: sanitizeId(note.notebookId),
+      title: (note.title || '').slice(0, 300),
+      contentHtml: cleanHtml,
+      contentText: (note.contentText || '').slice(0, 150000),
+      tags: sanitizeTags(note.tags),
+      isFavorite: Boolean(note.isFavorite),
+      isTrashed: Boolean(note.isTrashed),
+      hasChecklist: cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateFirestoreNote(uid: string, note: Note): Promise<void> {
+  const safeId = sanitizeId(note.id);
+  const path = `users/${uid}/notes/${safeId}`;
+  const cleanHtml = sanitizeHtml(note.contentHtml || '<p></p>').slice(0, 250000);
+  try {
+    await updateDoc(doc(db, path), {
+      notebookId: sanitizeId(note.notebookId),
+      title: (note.title || '').slice(0, 300),
+      contentHtml: cleanHtml,
+      contentText: (note.contentText || '').slice(0, 150000),
+      tags: sanitizeTags(note.tags),
+      isFavorite: Boolean(note.isFavorite),
+      isTrashed: Boolean(note.isTrashed),
+      hasChecklist: cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteFirestoreNoteForever(uid: string, id: string): Promise<void> {
+  const safeId = sanitizeId(id);
+  const path = `users/${uid}/notes/${safeId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function migrateLocalVaultToFirestore(uid: string, localVault: VaultData): Promise<void> {
+  const nbPath = `users/${uid}/notebooks`;
+  const notesPath = `users/${uid}/notes`;
+
+  const notebooksToMigrate = localVault.notebooks.slice(0, 50);
+  const notesToMigrate = localVault.notes.slice(0, 200);
+
+  if (notebooksToMigrate.length === 0 && notesToMigrate.length === 0) return;
+
+  try {
+    // Commit notebooks first so exists() checks in security rules succeed for all notes
+    const nbBatch = writeBatch(db);
+    for (const nb of notebooksToMigrate) {
+      const safeNbId = sanitizeId(nb.id);
+      nbBatch.set(doc(db, `${nbPath}/${safeNbId}`), {
+        id: safeNbId,
+        ownerId: uid,
+        name: (nb.name.trim() || 'Caderno').slice(0, 100),
+        color: sanitizeColor(nb.color),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await nbBatch.commit();
+
+    if (notesToMigrate.length > 0) {
+      const fallbackNbId = sanitizeId(notebooksToMigrate[0].id);
+      const validNbIds = new Set(notebooksToMigrate.map((nb) => sanitizeId(nb.id)));
+      const notesBatch = writeBatch(db);
+      for (const note of notesToMigrate) {
+        const safeNoteId = sanitizeId(note.id);
+        const candidateNb = sanitizeId(note.notebookId);
+        const finalNbId = validNbIds.has(candidateNb) ? candidateNb : fallbackNbId;
+        const cleanHtml = sanitizeHtml(note.contentHtml || '<p></p>').slice(0, 250000);
+        notesBatch.set(doc(db, `${notesPath}/${safeNoteId}`), {
+          id: safeNoteId,
+          ownerId: uid,
+          notebookId: finalNbId,
+          title: (note.title || '').slice(0, 300),
+          contentHtml: cleanHtml,
+          contentText: (note.contentText || '').slice(0, 150000),
+          tags: sanitizeTags(note.tags),
+          isFavorite: Boolean(note.isFavorite),
+          isTrashed: Boolean(note.isTrashed),
+          hasChecklist: cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await notesBatch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, notesPath);
+  }
+}

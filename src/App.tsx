@@ -1,0 +1,797 @@
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DesktopAndSyncModal } from './components/DesktopAndSyncModal';
+import { NoteListPane } from './components/NoteListPane';
+import { RichEditor } from './components/RichEditor';
+import { Sidebar } from './components/Sidebar';
+import { auth, googleProvider } from './firebase';
+import {
+  createFirestoreNote,
+  createFirestoreNotebook,
+  deleteFirestoreNoteForever,
+  deleteFirestoreNotebook,
+  migrateLocalVaultToFirestore,
+  subscribeToUserVault,
+  updateFirestoreNote,
+  updateFirestoreNotebook,
+} from './services/firestoreVault';
+import type { ActiveView, Note, Notebook, SortOption, VaultData } from './types';
+import {
+  createDefaultLocalVault,
+  loadLocalVault,
+  loadSyncServerUrl,
+  sanitizeHtml,
+  saveLocalVault,
+  saveSyncServerUrl,
+} from './utils/noteHelpers';
+
+const THEME_KEY = 'notaviva_theme_v1';
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+
+  const [vault, setVault] = useState<VaultData>(() => {
+    return (
+      loadLocalVault() || {
+        notebooks: [],
+        notes: [],
+        lastSyncedAt: new Date().toISOString(),
+      }
+    );
+  });
+  const [isLoading, setIsLoading] = useState<boolean>(() => !loadLocalVault());
+  const [activeView, setActiveView] = useState<ActiveView>({ type: 'all' });
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortOption>('updated_desc');
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'offline'>('saved');
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [isDesktopModalOpen, setIsDesktopModalOpen] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [mobileShowEditor, setMobileShowEditor] = useState(false);
+  const [syncServerUrl, setSyncServerUrl] = useState<string>(() => loadSyncServerUrl());
+  const [cloudBannerError, setCloudBannerError] = useState<string | null>(null);
+  const [offerLocalMigration, setOfferLocalMigration] = useState(false);
+  const [isMigrating, setIsMigrating] = useState(false);
+  const [fatalFirestoreError, setFatalFirestoreError] = useState<Error | null>(null);
+
+  const [isDark, setIsDark] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(THEME_KEY);
+      if (saved === 'dark') return true;
+      if (saved === 'light') return false;
+      return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+    } catch {
+      return false;
+    }
+  });
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const pendingSaveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const lastSavedHashRef = useRef<Map<string, string>>(new Map());
+
+  if (fatalFirestoreError) {
+    throw fatalFirestoreError;
+  }
+
+  // Apply dark mode class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (isDark) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
+    } catch {
+      // Ignore storage failures
+    }
+  }, [isDark]);
+
+  // Subscribe to Firebase Auth state
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+      if (!firebaseUser) {
+        setOfferLocalMigration(false);
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // Helper to resolve API base URL when running in local/self-hosted Node mode
+  const getApiBase = useCallback(() => {
+    return syncServerUrl ? syncServerUrl.replace(/\/+$/, '') : '';
+  }, [syncServerUrl]);
+
+  // Sync with local Node server (when signed out) or fallback to localStorage
+  const syncWithLocalOrSelfHostedServer = useCallback(
+    async (localOverride?: VaultData) => {
+      if (user) return;
+      setIsSyncing(true);
+      try {
+        const base = getApiBase();
+        const currentLocal = localOverride ?? loadLocalVault();
+
+        let data: VaultData;
+        if (currentLocal && (currentLocal.notes.length > 0 || currentLocal.notebooks.length > 0)) {
+          const res = await fetch(`${base}/api/sync`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(currentLocal),
+          });
+          if (!res.ok) throw new Error('Sync endpoint unavailable');
+          data = (await res.json()) as VaultData;
+        } else {
+          const res = await fetch(`${base}/api/vault`);
+          if (!res.ok) throw new Error('Vault endpoint unavailable');
+          data = (await res.json()) as VaultData;
+        }
+
+        setVault(data);
+        saveLocalVault(data);
+        setSaveState('saved');
+        setSelectedNoteId((prev) => {
+          if (prev && data.notes.some((n) => n.id === prev)) return prev;
+          return data.notes.find((n) => !n.isTrashed)?.id ?? null;
+        });
+      } catch {
+        // Static hosting (e.g. Netlify before login) uses localStorage seamlessly
+        const local = localOverride ?? loadLocalVault() ?? createDefaultLocalVault();
+        setVault(local);
+        saveLocalVault(local);
+        setSaveState('offline');
+        setSelectedNoteId((prev) => {
+          if (prev && local.notes.some((n) => n.id === prev)) return prev;
+          return local.notes.find((n) => !n.isTrashed)?.id ?? null;
+        });
+      } finally {
+        setIsSyncing(false);
+        setIsLoading(false);
+      }
+    },
+    [getApiBase, user]
+  );
+
+  // Mode 1: Signed in -> Live Firestore subscription (bounded queries, auth-gated)
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user) {
+      syncWithLocalOrSelfHostedServer();
+      return;
+    }
+
+    setIsLoading(true);
+    setCloudBannerError(null);
+
+    const unsubscribe = subscribeToUserVault(
+      user.uid,
+      (cloudNotebooks, cloudNotes) => {
+        const now = new Date().toISOString();
+        const nextVault: VaultData = {
+          notebooks: cloudNotebooks,
+          notes: cloudNotes,
+          lastSyncedAt: now,
+        };
+        setVault(nextVault);
+        setSaveState('saved');
+        setIsLoading(false);
+
+        const localCached = loadLocalVault();
+        if (
+          cloudNotebooks.length === 0 &&
+          cloudNotes.length === 0 &&
+          localCached &&
+          localCached.notes.length > 0
+        ) {
+          setOfferLocalMigration(true);
+        } else {
+          setOfferLocalMigration(false);
+        }
+
+        setSelectedNoteId((prev) => {
+          if (prev && cloudNotes.some((n) => n.id === prev)) return prev;
+          return cloudNotes.find((n) => !n.isTrashed)?.id ?? null;
+        });
+      },
+      (err) => {
+        setIsLoading(false);
+        setFatalFirestoreError(err);
+      }
+    );
+
+    return unsubscribe;
+  }, [authReady, user, syncWithLocalOrSelfHostedServer]);
+
+  // Global Ctrl+K / Cmd+K search shortcut
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const filteredNotes = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    const list = vault.notes.filter((note) => {
+      if (activeView.type === 'trash') {
+        if (!note.isTrashed) return false;
+      } else {
+        if (note.isTrashed) return false;
+        if (activeView.type === 'favorites' && !note.isFavorite) return false;
+        if (activeView.type === 'tasks' && !note.hasChecklist) return false;
+        if (activeView.type === 'notebook' && note.notebookId !== activeView.notebookId) return false;
+        if (activeView.type === 'tag' && !note.tags.includes(activeView.tag)) return false;
+      }
+
+      if (!query) return true;
+      const inTitle = note.title.toLowerCase().includes(query);
+      const inText = note.contentText.toLowerCase().includes(query);
+      const inTags = note.tags.some(
+        (t) => `#${t.toLowerCase()}`.includes(query) || t.toLowerCase().includes(query)
+      );
+      return inTitle || inText || inTags;
+    });
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'updated_desc') return b.updatedAt.localeCompare(a.updatedAt);
+      if (sortBy === 'updated_asc') return a.updatedAt.localeCompare(b.updatedAt);
+      return a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' });
+    });
+  }, [vault.notes, activeView, searchQuery, sortBy]);
+
+  useEffect(() => {
+    if (filteredNotes.length === 0) return;
+    if (!selectedNoteId || !filteredNotes.some((n) => n.id === selectedNoteId)) {
+      setSelectedNoteId(filteredNotes[0].id);
+    }
+  }, [filteredNotes, selectedNoteId]);
+
+  const selectedNote = useMemo(
+    () => vault.notes.find((n) => n.id === selectedNoteId) ?? null,
+    [vault.notes, selectedNoteId]
+  );
+
+  async function handleSignInGoogle() {
+    setCloudBannerError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Falha no login Google.';
+      if (!msg.includes('popup-closed-by-user')) {
+        setCloudBannerError(
+          'Não foi possível entrar com Google. Verifique se os popups estão permitidos e se o domínio está autorizado no Firebase.'
+        );
+      }
+    }
+  }
+
+  async function handleSignOut() {
+    await signOut(auth);
+    const local = loadLocalVault() || createDefaultLocalVault();
+    setVault(local);
+    setSelectedNoteId(local.notes[0]?.id ?? null);
+    setSaveState('offline');
+  }
+
+  async function handleMigrateLocalToCloud() {
+    if (!user) return;
+    const local = loadLocalVault();
+    if (!local) return;
+    setIsMigrating(true);
+    try {
+      await migrateLocalVaultToFirestore(user.uid, local);
+      setOfferLocalMigration(false);
+    } catch (err) {
+      setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
+    } finally {
+      setIsMigrating(false);
+    }
+  }
+
+  const persistNoteRemote = useCallback(
+    async (noteToSave: Note) => {
+      const hash = JSON.stringify({
+        notebookId: noteToSave.notebookId,
+        title: noteToSave.title,
+        contentHtml: noteToSave.contentHtml,
+        tags: noteToSave.tags,
+        isFavorite: noteToSave.isFavorite,
+        isTrashed: noteToSave.isTrashed,
+      });
+      if (lastSavedHashRef.current.get(noteToSave.id) === hash) {
+        setSaveState('saved');
+        return;
+      }
+
+      if (user) {
+        try {
+          await updateFirestoreNote(user.uid, noteToSave);
+          lastSavedHashRef.current.set(noteToSave.id, hash);
+          setSaveState('saved');
+        } catch (err) {
+          setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
+        }
+        return;
+      }
+
+      try {
+        const res = await fetch(`${getApiBase()}/api/notes/${encodeURIComponent(noteToSave.id)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(noteToSave),
+        });
+        if (!res.ok) throw new Error('Save failed');
+        lastSavedHashRef.current.set(noteToSave.id, hash);
+        setSaveState('saved');
+      } catch {
+        setSaveState('offline');
+      }
+    },
+    [getApiBase, user]
+  );
+
+  function handleUpdateNote(id: string, patch: Partial<Note>) {
+    const now = new Date().toISOString();
+    let updatedNoteRef: Note | null = null;
+
+    setVault((prev) => {
+      const nextNotes = prev.notes.map((n) => {
+        if (n.id !== id) return n;
+        const merged: Note = {
+          ...n,
+          ...patch,
+          contentHtml:
+            patch.contentHtml !== undefined ? sanitizeHtml(patch.contentHtml) : n.contentHtml,
+          updatedAt: now,
+        };
+        updatedNoteRef = merged;
+        return merged;
+      });
+      const nextVault: VaultData = { ...prev, notes: nextNotes, lastSyncedAt: now };
+      if (!user) {
+        saveLocalVault(nextVault);
+      }
+      return nextVault;
+    });
+
+    setSaveState('saving');
+    const prevTimer = pendingSaveTimersRef.current.get(id);
+    if (prevTimer) clearTimeout(prevTimer);
+
+    const delayMs = user ? 1100 : 450;
+    const timer = setTimeout(() => {
+      if (updatedNoteRef) {
+        persistNoteRemote(updatedNoteRef);
+      }
+      pendingSaveTimersRef.current.delete(id);
+    }, delayMs);
+    pendingSaveTimersRef.current.set(id, timer);
+  }
+
+  async function handleCreateNote() {
+    const now = new Date().toISOString();
+    let targetNotebookId =
+      activeView.type === 'notebook' ? activeView.notebookId : vault.notebooks[0]?.id;
+
+    if (!targetNotebookId) {
+      const fallbackNb: Notebook = {
+        id: `nb-${crypto.randomUUID().slice(0, 8)}`,
+        name: 'Pessoal',
+        color: '#16a34a',
+        createdAt: now,
+        updatedAt: now,
+      };
+      targetNotebookId = fallbackNb.id;
+
+      if (user) {
+        try {
+          await createFirestoreNotebook(user.uid, fallbackNb);
+        } catch (err) {
+          setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
+          return;
+        }
+      } else {
+        setVault((prev) => {
+          const next = { ...prev, notebooks: [fallbackNb, ...prev.notebooks] };
+          saveLocalVault(next);
+          return next;
+        });
+      }
+    }
+
+    const newNote: Note = {
+      id: `note-${crypto.randomUUID()}`,
+      notebookId: targetNotebookId,
+      title: 'Nova nota',
+      contentHtml: '<p></p>',
+      contentText: '',
+      tags: activeView.type === 'tag' ? [activeView.tag] : [],
+      isFavorite: activeView.type === 'favorites',
+      isTrashed: false,
+      hasChecklist: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    if (activeView.type === 'trash') {
+      setActiveView({ type: 'all' });
+    }
+
+    setSelectedNoteId(newNote.id);
+    setMobileShowEditor(true);
+    setSaveState('saving');
+
+    if (user) {
+      try {
+        await createFirestoreNote(user.uid, newNote);
+        setSaveState('saved');
+      } catch (err) {
+        setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
+      }
+      return;
+    }
+
+    setVault((prev) => {
+      const nextVault: VaultData = {
+        ...prev,
+        notes: [newNote, ...prev.notes],
+        lastSyncedAt: now,
+      };
+      saveLocalVault(nextVault);
+      return nextVault;
+    });
+
+    try {
+      const res = await fetch(`${getApiBase()}/api/notes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newNote),
+      });
+      if (!res.ok) throw new Error('Create note failed');
+      setSaveState('saved');
+    } catch {
+      setSaveState('offline');
+    }
+  }
+
+  async function handleCreateNotebook(name: string, color: string) {
+    const now = new Date().toISOString();
+    const newNb: Notebook = {
+      id: `nb-${crypto.randomUUID().slice(0, 8)}`,
+      name,
+      color,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    setActiveView({ type: 'notebook', notebookId: newNb.id });
+
+    if (user) {
+      try {
+        await createFirestoreNotebook(user.uid, newNb);
+      } catch (err) {
+        setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
+      }
+      return;
+    }
+
+    setVault((prev) => {
+      const nextVault: VaultData = {
+        ...prev,
+        notebooks: [...prev.notebooks, newNb],
+        lastSyncedAt: now,
+      };
+      saveLocalVault(nextVault);
+      return nextVault;
+    });
+
+    try {
+      await fetch(`${getApiBase()}/api/notebooks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newNb),
+      });
+    } catch {
+      setSaveState('offline');
+    }
+  }
+
+  async function handleRenameNotebook(id: string, name: string) {
+    const now = new Date().toISOString();
+    const existingNb = vault.notebooks.find((nb) => nb.id === id);
+
+    if (user) {
+      try {
+        await updateFirestoreNotebook(user.uid, id, name, existingNb?.color || '#16a34a');
+      } catch (err) {
+        setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
+      }
+      return;
+    }
+
+    setVault((prev) => {
+      const nextVault: VaultData = {
+        ...prev,
+        notebooks: prev.notebooks.map((nb) =>
+          nb.id === id ? { ...nb, name, updatedAt: now } : nb
+        ),
+        lastSyncedAt: now,
+      };
+      saveLocalVault(nextVault);
+      return nextVault;
+    });
+
+    try {
+      await fetch(`${getApiBase()}/api/notebooks/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+    } catch {
+      setSaveState('offline');
+    }
+  }
+
+  async function handleDeleteNotebook(id: string) {
+    if (vault.notebooks.length <= 1) return;
+    const now = new Date().toISOString();
+    const remaining = vault.notebooks.filter((nb) => nb.id !== id);
+    const fallbackId = remaining[0].id;
+    const affectedNotes = vault.notes.filter((n) => n.notebookId === id);
+
+    if (activeView.type === 'notebook' && activeView.notebookId === id) {
+      setActiveView({ type: 'all' });
+    }
+
+    if (user) {
+      try {
+        await deleteFirestoreNotebook(user.uid, id, affectedNotes, fallbackId);
+      } catch (err) {
+        setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
+      }
+      return;
+    }
+
+    setVault((prev) => {
+      const nextVault: VaultData = {
+        ...prev,
+        notebooks: remaining,
+        notes: prev.notes.map((n) =>
+          n.notebookId === id ? { ...n, notebookId: fallbackId, updatedAt: now } : n
+        ),
+        lastSyncedAt: now,
+      };
+      saveLocalVault(nextVault);
+      return nextVault;
+    });
+
+    try {
+      await fetch(`${getApiBase()}/api/notebooks/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+    } catch {
+      setSaveState('offline');
+    }
+  }
+
+  function handleMoveToTrash(id: string) {
+    handleUpdateNote(id, { isTrashed: true, isFavorite: false });
+    setMobileShowEditor(false);
+  }
+
+  function handleRestoreFromTrash(id: string) {
+    handleUpdateNote(id, { isTrashed: false });
+  }
+
+  async function handleDeleteForever(id: string) {
+    const now = new Date().toISOString();
+    setSelectedNoteId(null);
+    setMobileShowEditor(false);
+
+    if (user) {
+      try {
+        await deleteFirestoreNoteForever(user.uid, id);
+      } catch (err) {
+        setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
+      }
+      return;
+    }
+
+    setVault((prev) => {
+      const nextVault: VaultData = {
+        ...prev,
+        notes: prev.notes.filter((n) => n.id !== id),
+        lastSyncedAt: now,
+      };
+      saveLocalVault(nextVault);
+      return nextVault;
+    });
+
+    try {
+      await fetch(`${getApiBase()}/api/notes/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+    } catch {
+      setSaveState('offline');
+    }
+  }
+
+  function handleToggleFavorite(id: string) {
+    const note = vault.notes.find((n) => n.id === id);
+    if (!note) return;
+    handleUpdateNote(id, { isFavorite: !note.isFavorite });
+  }
+
+  async function handleImportVault(imported: VaultData) {
+    const now = new Date().toISOString();
+    const cleanImported: VaultData = {
+      notebooks: imported.notebooks,
+      notes: imported.notes.map((n) => ({ ...n, contentHtml: sanitizeHtml(n.contentHtml) })),
+      lastSyncedAt: now,
+    };
+
+    if (user) {
+      try {
+        await migrateLocalVaultToFirestore(user.uid, cleanImported);
+      } catch (err) {
+        setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
+      }
+      return;
+    }
+
+    const nbMap = new Map(vault.notebooks.map((nb) => [nb.id, nb]));
+    for (const nb of cleanImported.notebooks) {
+      nbMap.set(nb.id, nb);
+    }
+    const noteMap = new Map(vault.notes.map((n) => [n.id, n]));
+    for (const n of cleanImported.notes) {
+      noteMap.set(n.id, n);
+    }
+    const merged: VaultData = {
+      notebooks: Array.from(nbMap.values()),
+      notes: Array.from(noteMap.values()),
+      lastSyncedAt: now,
+    };
+    setVault(merged);
+    saveLocalVault(merged);
+    syncWithLocalOrSelfHostedServer(merged);
+  }
+
+  if (isLoading) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-400">
+        <div className="text-sm font-medium">Carregando seus cadernos...</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {cloudBannerError && (
+        <div className="px-4 py-2 bg-red-50 dark:bg-red-950/50 border-b border-red-200 dark:border-red-900 text-xs text-red-800 dark:text-red-200 flex items-center justify-between gap-3 shrink-0">
+          <span>{cloudBannerError}</span>
+          <button
+            type="button"
+            onClick={() => setCloudBannerError(null)}
+            className="font-semibold hover:underline shrink-0"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
+
+      {offerLocalMigration && user && (
+        <div className="px-4 py-2 bg-emerald-50 dark:bg-emerald-950/40 border-b border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <span>
+            Sua conta Firestore está vazia, mas há notas salvas localmente neste navegador. Deseja enviá-las para a nuvem?
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isMigrating}
+              onClick={handleMigrateLocalToCloud}
+              className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-60"
+            >
+              {isMigrating ? 'Enviando...' : 'Enviar para o Firestore'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setOfferLocalMigration(false)}
+              className="px-2 py-1 text-slate-600 dark:text-slate-300 hover:underline"
+            >
+              Dispensar
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        <Sidebar
+          notebooks={vault.notebooks}
+          notes={vault.notes}
+          activeView={activeView}
+          user={user}
+          authReady={authReady}
+          onSignInGoogle={handleSignInGoogle}
+          onSignOut={handleSignOut}
+          onSelectView={(view) => {
+            setActiveView(view);
+            setMobileShowEditor(false);
+          }}
+          onCreateNote={handleCreateNote}
+          onCreateNotebook={handleCreateNotebook}
+          onRenameNotebook={handleRenameNotebook}
+          onDeleteNotebook={handleDeleteNotebook}
+          onOpenDesktopModal={() => setIsDesktopModalOpen(true)}
+          onSyncNow={() => {
+            if (!user) syncWithLocalOrSelfHostedServer();
+          }}
+          isSyncing={isSyncing}
+          isDark={isDark}
+          onToggleTheme={() => setIsDark((d) => !d)}
+          isOpenMobile={isMobileSidebarOpen}
+          onCloseMobile={() => setIsMobileSidebarOpen(false)}
+        />
+
+        <div className={`${mobileShowEditor ? 'hidden md:flex' : 'flex'} w-full md:w-auto h-full`}>
+          <NoteListPane
+            notes={filteredNotes}
+            notebooks={vault.notebooks}
+            activeView={activeView}
+            selectedNoteId={selectedNoteId}
+            searchQuery={searchQuery}
+            sortBy={sortBy}
+            onSearchChange={setSearchQuery}
+            onSortChange={setSortBy}
+            onSelectNote={(id) => {
+              setSelectedNoteId(id);
+              setMobileShowEditor(true);
+            }}
+            onToggleFavorite={handleToggleFavorite}
+            onCreateNote={handleCreateNote}
+            onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
+            searchInputRef={searchInputRef}
+          />
+        </div>
+
+        <div className={`${mobileShowEditor ? 'flex' : 'hidden md:flex'} flex-1 h-full min-w-0`}>
+          <RichEditor
+            note={selectedNote}
+            notebooks={vault.notebooks}
+            saveState={user && saveState === 'offline' ? 'saved' : saveState}
+            onUpdateNote={handleUpdateNote}
+            onMoveToTrash={handleMoveToTrash}
+            onRestoreFromTrash={handleRestoreFromTrash}
+            onDeleteForever={handleDeleteForever}
+            onCreateNote={handleCreateNote}
+            onMobileBack={() => setMobileShowEditor(false)}
+          />
+        </div>
+      </div>
+
+      <DesktopAndSyncModal
+        isOpen={isDesktopModalOpen}
+        onClose={() => setIsDesktopModalOpen(false)}
+        vault={vault}
+        syncServerUrl={syncServerUrl}
+        onSaveSyncServerUrl={(url) => {
+          saveSyncServerUrl(url);
+          setSyncServerUrl(url.trim().replace(/\/+$/, ''));
+        }}
+        onSyncNow={async () => {
+          if (!user) await syncWithLocalOrSelfHostedServer();
+        }}
+        onImportVault={handleImportVault}
+      />
+    </div>
+  );
+}
