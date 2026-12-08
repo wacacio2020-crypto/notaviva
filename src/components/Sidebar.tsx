@@ -20,6 +20,7 @@ import {
 import type { User } from 'firebase/auth';
 import React, { useState } from 'react';
 import type { ActiveView, Note, Notebook } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
   notebooks: Notebook[];
@@ -481,6 +482,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )
         )}
 
+        <PWAInstallButton compact />
+
         <button
           type="button"
           onClick={() => {
@@ -490,7 +493,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-600 dark:hover:border-emerald-500 text-slate-800 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap"
         >
           <MonitorDown className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span className="truncate">Desktop Nativo & Backup</span>
+          <span className="truncate">Android (APK), Desktop & Backup</span>
         </button>
       </div>
     </aside>

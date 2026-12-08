@@ -2,6 +2,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebas
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DesktopAndSyncModal } from './components/DesktopAndSyncModal';
 import { NoteListPane } from './components/NoteListPane';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { RichEditor } from './components/RichEditor';
 import { Sidebar } from './components/Sidebar';
 import { auth, googleProvider } from './firebase';
@@ -890,6 +891,8 @@ export default function App() {
         }}
         onImportVault={handleImportVault}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

@@ -1,11 +1,13 @@
 import {
   Check,
+  Copy,
   Cpu,
   Download,
   FolderArchive,
   HardDrive,
   RefreshCw,
   Server,
+  Smartphone,
   Upload,
   X,
 } from 'lucide-react';
@@ -14,6 +16,7 @@ import React, { useRef, useState } from 'react';
 import { getDesktopBundleFiles } from '../../desktopEngineFiles';
 import type { VaultData } from '../types';
 import { htmlToMarkdown } from '../utils/noteHelpers';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface DesktopAndSyncModalProps {
   isOpen: boolean;
@@ -34,15 +37,32 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
   onSyncNow,
   onImportVault,
 }) => {
-  const [activeTab, setActiveTab] = useState<'desktop' | 'selfhost' | 'backup'>('desktop');
+  const [activeTab, setActiveTab] = useState<'android' | 'desktop' | 'selfhost' | 'backup'>('android');
   const [urlInput, setUrlInput] = useState(syncServerUrl || window.location.origin);
   const [savedUrlNotice, setSavedUrlNotice] = useState(false);
+  const [copiedAppUrl, setCopiedAppUrl] = useState(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
   const [isBuildingDesktopZip, setIsBuildingDesktopZip] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
+
+  const publicAppUrl = window.location.hostname.includes('github.io')
+    ? `${window.location.origin}/notaviva/`
+    : window.location.origin.includes('netlify.app')
+    ? window.location.origin
+    : 'https://wacacio2020-crypto.github.io/notaviva/';
+
+  async function handleCopyPublicUrl() {
+    try {
+      await navigator.clipboard.writeText(publicAppUrl);
+      setCopiedAppUrl(true);
+      setTimeout(() => setCopiedAppUrl(false), 2000);
+    } catch {
+      // Ignore clipboard failures
+    }
+  }
 
   async function handleDownloadDesktopBundle() {
     setIsBuildingDesktopZip(true);
@@ -147,10 +167,10 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
               id="modal-title-desktop"
               className="font-display text-lg font-bold text-slate-900 dark:text-white"
             >
-              Independência Web, Desktop Nativo & Backup
+              App Android (APK), Desktop Nativo & Backup
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Rode sem depender de nenhum navegador ou servidor externo
+              Use no celular Android, computador sem navegador ou exporte suas notas
             </p>
           </div>
           <button
@@ -164,7 +184,18 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-1 px-6 pt-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50">
+        <div className="flex items-center gap-1 px-6 pt-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setActiveTab('android')}
+            className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+              activeTab === 'android'
+                ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+            }`}
+          >
+            Android (APK & App)
+          </button>
           <button
             type="button"
             onClick={() => setActiveTab('desktop')}
@@ -174,7 +205,7 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
-            Desktop Nativo (Motor Próprio)
+            Desktop Nativo (Windows)
           </button>
           <button
             type="button"
@@ -185,7 +216,7 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
-            Sincronização & Servidor Próprio
+            Sincronização
           </button>
           <button
             type="button"
@@ -196,12 +227,67 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
-            Exportar / Importar Cofre
+            Exportar / Importar
           </button>
         </div>
 
         {/* Tab Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-5 text-sm text-slate-700 dark:text-slate-300">
+          {activeTab === 'android' && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/30 space-y-2.5">
+                <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                  <Smartphone className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Opção 1 (Instantânea): Instalar direto no Android</span>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  Abra o site no Chrome do celular Android e toque em <strong>Instalar App no Celular</strong> (ou no menu ⋮ do Chrome → <em>Instalar aplicativo</em>). Ele funciona offline, em tela cheia sem barra do navegador e mantém seu login Google + Firestore 100% ativo.
+                </p>
+                <div className="pt-1">
+                  <PWAInstallButton />
+                </div>
+              </div>
+
+              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-3">
+                <h3 className="font-semibold text-slate-900 dark:text-white text-sm">
+                  Opção 2: Gerar arquivo .APK instalável (sem Android Studio)
+                </h3>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  Como o NotaViva já está configurado como PWA completo (ícones, manifesto e Service Worker offline), você gera o <code className="font-mono">.apk</code> em 1 minuto usando o empacotador TWA (Trusted Web Activity), que é o único formato que preserva o Login Google sem bloqueios de WebView:
+                </p>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={publicAppUrl}
+                    className="flex-1 px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCopyPublicUrl}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold whitespace-nowrap shrink-0"
+                  >
+                    {copiedAppUrl ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedAppUrl ? 'Copiado!' : 'Copiar URL'}</span>
+                  </button>
+                </div>
+
+                <ol className="text-xs space-y-1.5 text-slate-600 dark:text-slate-400 list-decimal pl-4">
+                  <li>
+                    Primeiro clique em <strong>Push changes to GitHub</strong> aqui no AI Studio para publicar automaticamente no GitHub Pages.
+                  </li>
+                  <li>
+                    Acesse <code className="font-mono text-slate-800 dark:text-slate-200">pwabuilder.com</code> no navegador, cole a URL acima e clique em <strong>Start</strong>.
+                  </li>
+                  <li>
+                    Clique em <strong>Package for stores → Android → Generate Package</strong> e baixe o arquivo <code className="font-mono">.apk</code> pronto para instalar no celular.
+                  </li>
+                </ol>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'desktop' && (
             <div className="space-y-4">
               <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2">
@@ -262,10 +348,10 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
               <div className="p-4 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/30 space-y-2">
                 <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
                   <Server className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Publicação no Netlify + Cloud Firestore</span>
+                  <span>Publicação no GitHub Pages + Cloud Firestore</span>
                 </div>
                 <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                  Este projeto já está configurado com <code className="font-mono">netlify.toml</code> (build: <code className="font-mono">npm run build</code>, pasta: <code className="font-mono">dist</code>) e integração completa com <strong>Firebase Auth + Cloud Firestore</strong>. Ao publicar no Netlify, lembre-se apenas de adicionar seu domínio <code className="font-mono">*.netlify.app</code> em <em>Firebase Console → Authentication → Settings → Authorized domains</em> para o login Google funcionar em produção.
+                  Este projeto já está configurado com fluxo automático em <code className="font-mono">.github/workflows/deploy-pages.yml</code> e integração completa com <strong>Firebase Auth + Cloud Firestore</strong>. Ao ativar o GitHub Pages, lembre-se apenas de adicionar <code className="font-mono">wacacio2020-crypto.github.io</code> em <em>Firebase Console → Authentication → Settings → Authorized domains</em> para o login Google funcionar em produção.
                 </p>
               </div>
 
