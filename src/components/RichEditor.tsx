@@ -8,6 +8,7 @@ import {
   Check,
   CheckSquare,
   ChevronDown,
+  Clock,
   Code2,
   Download,
   Heading1,
@@ -18,14 +19,17 @@ import {
   List,
   ListOrdered,
   Lock,
+  Mail,
   Maximize2,
   Minimize2,
   Minus,
   Pencil,
   Pin,
   Plus,
+  Printer,
   Quote,
   Redo2,
+  RemoveFormatting,
   RotateCcw,
   Star,
   Strikethrough,
@@ -36,6 +40,7 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import type { Note, Notebook } from '../types';
+import { sendNoteByEmail } from '../utils/emailExport';
 import {
   countWords,
   formatFullDate,
@@ -48,6 +53,7 @@ import {
 interface RichEditorProps {
   note: Note | null;
   notebooks: Notebook[];
+  userEmail?: string | null;
   saveState: 'saved' | 'saving' | 'offline';
   isEditing: boolean;
   onSetEditing: (editing: boolean) => void;
@@ -62,6 +68,7 @@ interface RichEditorProps {
 export const RichEditor: React.FC<RichEditorProps> = ({
   note,
   notebooks,
+  userEmail,
   saveState,
   isEditing,
   onSetEditing,
@@ -212,6 +219,29 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     el.focus();
     const html = '<pre><code>// bloco de código</code></pre><p><br></p>';
     document.execCommand('insertHTML', false, html);
+    emitContentChange();
+  }
+
+  function insertTimestamp() {
+    const el = editorRef.current;
+    if (!el || !canEdit) return;
+    el.focus();
+    const stamp = new Date().toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    document.execCommand('insertText', false, stamp);
+    emitContentChange();
+  }
+
+  function clearFormatting() {
+    const el = editorRef.current;
+    if (!el || !canEdit) return;
+    el.focus();
+    document.execCommand('removeFormat');
     emitContentChange();
   }
 
@@ -425,6 +455,20 @@ ${sanitizeHtml(note.contentHtml)}
     setShowExportMenu(false);
   }
 
+  async function handleSendByEmail() {
+    if (!note) return;
+    setShowExportMenu(false);
+    const result = await sendNoteByEmail(
+      note,
+      currentNotebook?.name || 'Geral',
+      userEmail || ''
+    );
+    if (result.usedClipboardFallback) {
+      setCopiedNotice(true);
+      setTimeout(() => setCopiedNotice(false), 3500);
+    }
+  }
+
   const saveLabel =
     saveState === 'saving'
       ? 'Salvando...'
@@ -433,9 +477,9 @@ ${sanitizeHtml(note.contentHtml)}
       : 'Salvo';
 
   return (
-    <main className="flex-1 flex flex-col h-full min-w-0 bg-white dark:bg-slate-950">
+    <main className="flex-1 flex flex-col h-full min-w-0 bg-white dark:bg-slate-950 print:h-auto print:overflow-visible print:bg-white print:text-slate-900">
       {/* Top Breadcrumb & Actions Bar */}
-      <header className="flex items-center justify-between gap-4 px-4 sm:px-6 h-14 border-b border-slate-200 dark:border-slate-800 shrink-0">
+      <header className="flex items-center justify-between gap-4 px-4 sm:px-6 h-14 border-b border-slate-200 dark:border-slate-800 shrink-0 print:hidden">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -554,6 +598,28 @@ ${sanitizeHtml(note.contentHtml)}
             <span className="hidden lg:inline">{note.isFavorite ? 'Favorita' : 'Favoritar'}</span>
           </button>
 
+          <button
+            type="button"
+            onClick={handleSendByEmail}
+            title="Enviar nota por e-mail"
+            aria-label="Enviar nota por e-mail"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Mail className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">E-mail</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            title="Imprimir ou salvar em PDF"
+            aria-label="Imprimir ou salvar em PDF"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Imprimir</span>
+          </button>
+
           {/* Export Dropdown */}
           <div className="relative">
             <button
@@ -566,7 +632,15 @@ ${sanitizeHtml(note.contentHtml)}
               <ChevronDown className="w-3 h-3 opacity-60" />
             </button>
             {showExportMenu && (
-              <div className="absolute right-0 mt-1.5 w-48 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg py-1 z-30">
+              <div className="absolute right-0 mt-1.5 w-52 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg py-1 z-30">
+                <button
+                  type="button"
+                  onClick={handleSendByEmail}
+                  className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium"
+                >
+                  <Mail className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>Enviar por e-mail</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleExportMarkdown}
@@ -580,6 +654,16 @@ ${sanitizeHtml(note.contentHtml)}
                   className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   Baixar HTML (.html)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowExportMenu(false);
+                    window.print();
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Imprimir / Salvar em PDF
                 </button>
                 <button
                   type="button"
@@ -637,16 +721,37 @@ ${sanitizeHtml(note.contentHtml)}
         </div>
       </header>
 
+      {/* Read-Only Protection Banner */}
+      {!note.isTrashed && !isEditing && (
+        <div className="px-4 sm:px-6 py-2 bg-amber-50/80 dark:bg-amber-950/25 border-b border-amber-200/80 dark:border-amber-900/60 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-3 shrink-0 print:hidden">
+          <span className="flex items-center gap-2 truncate">
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Modo leitura ativado — texto protegido contra toques acidentais.</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              onSetEditing(true);
+              requestAnimationFrame(() => editorRef.current?.focus());
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-semibold whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Pencil className="w-3 h-3" />
+            <span>Habilitar edição</span>
+          </button>
+        </div>
+      )}
+
       {/* Trash Banner */}
       {note.isTrashed && (
-        <div className="px-6 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2 shrink-0">
+        <div className="px-6 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2 shrink-0 print:hidden">
           <span>Esta nota está na Lixeira. Restaure-a para voltar a editar.</span>
         </div>
       )}
 
       {/* Formatting Toolbar (only visible when unlocked for editing) */}
       {canEdit && (
-        <div className="relative flex items-center gap-1 px-4 sm:px-6 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 overflow-x-auto shrink-0">
+        <div className="relative flex items-center gap-1 px-4 sm:px-6 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 overflow-x-auto shrink-0 print:hidden">
           <ToolbarBtn onClick={() => runCommand('undo')} title="Desfazer">
             <Undo2 className="w-4 h-4" />
           </ToolbarBtn>
@@ -735,6 +840,15 @@ ${sanitizeHtml(note.contentHtml)}
             <ImagePlus className="w-4 h-4" />
           </ToolbarBtn>
 
+          <Divider />
+
+          <ToolbarBtn onClick={insertTimestamp} title="Inserir data e hora atual">
+            <Clock className="w-4 h-4" />
+          </ToolbarBtn>
+          <ToolbarBtn onClick={clearFormatting} title="Limpar formatação do texto selecionado">
+            <RemoveFormatting className="w-4 h-4" />
+          </ToolbarBtn>
+
           <input
             ref={fileInputRef}
             type="file"
@@ -749,7 +863,7 @@ ${sanitizeHtml(note.contentHtml)}
       {showLinkPopover && (
         <form
           onSubmit={handleAddLink}
-          className="flex flex-wrap items-center gap-2 px-6 py-2.5 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-xs shrink-0"
+          className="flex flex-wrap items-center gap-2 px-6 py-2.5 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-xs shrink-0 print:hidden"
         >
           <input
             type="text"
@@ -786,7 +900,7 @@ ${sanitizeHtml(note.contentHtml)}
       )}
 
       {editorError && (
-        <div className="px-6 py-2 bg-red-50 dark:bg-red-950/40 border-b border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between shrink-0">
+        <div className="px-6 py-2 bg-red-50 dark:bg-red-950/40 border-b border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between shrink-0 print:hidden">
           <span>{editorError}</span>
           <button type="button" onClick={() => setEditorError(null)} className="p-0.5">
             <X className="w-3.5 h-3.5" />
@@ -795,8 +909,8 @@ ${sanitizeHtml(note.contentHtml)}
       )}
 
       {/* Editable Document Area */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">
-        <div className={pageWidth === 'centered' ? 'max-w-3xl mx-auto' : 'w-full'}>
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 print:overflow-visible print:p-0">
+        <div className={pageWidth === 'centered' ? 'max-w-3xl mx-auto print:max-w-none' : 'w-full'}>
           <input
             type="text"
             value={note.title}
@@ -804,15 +918,15 @@ ${sanitizeHtml(note.contentHtml)}
             disabled={note.isTrashed}
             onChange={(e) => onUpdateNote(note.id, { title: e.target.value })}
             placeholder="Título da nota"
-            className="w-full font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white bg-transparent border-none focus:outline-none placeholder:text-slate-300 dark:placeholder:text-slate-700 mb-3"
+            className="w-full font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white print:text-slate-900 bg-transparent border-none focus:outline-none placeholder:text-slate-300 dark:placeholder:text-slate-700 mb-3"
           />
 
           {/* Interactive Tags Bar */}
-          <div className="flex flex-wrap items-center gap-2 pb-5 mb-6 border-b border-slate-200 dark:border-slate-800">
+          <div className="flex flex-wrap items-center gap-2 pb-5 mb-6 border-b border-slate-200 dark:border-slate-800 print:border-slate-300">
             {note.tags.map((tag) => (
               <span
                 key={tag}
-                className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-2 py-0.5"
+                className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 print:text-slate-700 bg-slate-100 dark:bg-slate-900 print:bg-slate-100 border border-slate-200 dark:border-slate-800 rounded-md px-2 py-0.5"
               >
                 <span>#{tag}</span>
                 {canEdit && (
@@ -820,7 +934,7 @@ ${sanitizeHtml(note.contentHtml)}
                     type="button"
                     onClick={() => handleRemoveTag(tag)}
                     aria-label={`Remover etiqueta ${tag}`}
-                    className="text-slate-400 hover:text-red-600"
+                    className="text-slate-400 hover:text-red-600 print:hidden"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -829,7 +943,7 @@ ${sanitizeHtml(note.contentHtml)}
             ))}
 
             {canEdit && (
-              <form onSubmit={handleAddTag} className="inline-flex items-center">
+              <form onSubmit={handleAddTag} className="inline-flex items-center print:hidden">
                 <input
                   type="text"
                   value={newTag}
@@ -850,13 +964,13 @@ ${sanitizeHtml(note.contentHtml)}
             onClick={handleEditorClick}
             onKeyDown={handleEditorKeyDown}
             onPaste={handlePaste}
-            className="notaviva-editor min-h-[380px] text-slate-800 dark:text-slate-200"
+            className="notaviva-editor min-h-[380px] text-slate-800 dark:text-slate-200 print:text-slate-900"
           />
         </div>
       </div>
 
       {/* Bottom Quiet Metadata Line */}
-      <footer className="px-6 py-2.5 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <footer className="px-6 py-2.5 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2 shrink-0 print:hidden">
         <div className="flex items-center gap-2 font-mono tabular-nums">
           <span>Atualizada: {formatFullDate(note.updatedAt)}</span>
           <span aria-hidden="true">·</span>

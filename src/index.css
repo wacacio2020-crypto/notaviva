@@ -171,3 +171,29 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.55);
 }
+
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .notaviva-editor,
+  .notaviva-editor * {
+    color: #0f172a !important;
+  }
+
+  .notaviva-editor a {
+    color: #15803d !important;
+  }
+
+  .notaviva-editor pre {
+    background-color: #f8fafc !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1;
+  }
+}

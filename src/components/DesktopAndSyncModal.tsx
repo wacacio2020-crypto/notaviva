@@ -5,6 +5,7 @@ import {
   Download,
   FolderArchive,
   HardDrive,
+  Mail,
   RefreshCw,
   Server,
   Smartphone,
@@ -12,39 +13,72 @@ import {
   X,
 } from 'lucide-react';
 import JSZip from 'jszip';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { getDesktopBundleFiles } from '../../desktopEngineFiles';
 import type { VaultData } from '../types';
-import { htmlToMarkdown } from '../utils/noteHelpers';
+import {
+  buildBackupZipBlob,
+  type EmailBackupSchedule,
+} from '../utils/emailExport';
+import { formatFullDate } from '../utils/noteHelpers';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface DesktopAndSyncModalProps {
   isOpen: boolean;
+  initialTab?: 'android' | 'desktop' | 'selfhost' | 'backup';
   onClose: () => void;
   vault: VaultData;
+  userEmail?: string | null;
+  emailSchedule: EmailBackupSchedule;
+  onUpdateEmailSchedule: (next: EmailBackupSchedule) => void;
+  onSendEmailBackupNow: () => Promise<'shared' | 'downloaded_and_mailto' | 'cancelled'>;
   syncServerUrl: string;
   onSaveSyncServerUrl: (url: string) => void;
   onSyncNow: () => Promise<void>;
   onImportVault: (imported: VaultData) => void;
 }
 
+const WEEKDAY_LABELS: Array<{ day: number; label: string }> = [
+  { day: 0, label: 'Dom' },
+  { day: 1, label: 'Seg' },
+  { day: 2, label: 'Ter' },
+  { day: 3, label: 'Qua' },
+  { day: 4, label: 'Qui' },
+  { day: 5, label: 'Sex' },
+  { day: 6, label: 'Sáb' },
+];
+
 export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
   isOpen,
+  initialTab = 'android',
   onClose,
   vault,
+  userEmail,
+  emailSchedule,
+  onUpdateEmailSchedule,
+  onSendEmailBackupNow,
   syncServerUrl,
   onSaveSyncServerUrl,
   onSyncNow,
   onImportVault,
 }) => {
-  const [activeTab, setActiveTab] = useState<'android' | 'desktop' | 'selfhost' | 'backup'>('android');
+  const [activeTab, setActiveTab] = useState<'android' | 'desktop' | 'selfhost' | 'backup'>(initialTab);
   const [urlInput, setUrlInput] = useState(syncServerUrl || window.location.origin);
   const [savedUrlNotice, setSavedUrlNotice] = useState(false);
   const [copiedAppUrl, setCopiedAppUrl] = useState(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
+  const [emailBackupFeedback, setEmailBackupFeedback] = useState<string | null>(null);
+  const [isSendingEmailBackup, setIsSendingEmailBackup] = useState(false);
   const [isBuildingDesktopZip, setIsBuildingDesktopZip] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab);
+      setEmailBackupFeedback(null);
+    }
+  }, [isOpen, initialTab]);
 
   if (!isOpen) return null;
 
@@ -90,32 +124,44 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
   }
 
   async function handleExportFullBackupZip() {
-    const zip = new JSZip();
-    zip.file('vault.json', JSON.stringify(vault, null, 2));
-
-    const mdFolder = zip.folder('notas_markdown');
-    const nbMap = new Map(vault.notebooks.map((nb) => [nb.id, nb.name]));
-    if (mdFolder) {
-      for (const note of vault.notes) {
-        const nbName = nbMap.get(note.notebookId) || 'Geral';
-        const safeName = (note.title || 'nota')
-          .replace(/[^a-z0-9\-_]+/gi, '-')
-          .toLowerCase()
-          .slice(0, 60);
-        const md = htmlToMarkdown(note.title, note.contentHtml, note.tags, nbName);
-        mdFolder.file(`${safeName}-${note.id.slice(0, 6)}.md`, md);
-      }
-    }
-
-    const blob = await zip.generateAsync({ type: 'blob' });
+    const { blob, filename } = await buildBackupZipBlob(vault);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `NotaViva-Backup-${new Date().toISOString().slice(0, 10)}.zip`;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  }
+
+  function handleToggleScheduleDay(day: number) {
+    const exists = emailSchedule.daysOfWeek.includes(day);
+    let nextDays: number[];
+    if (exists) {
+      if (emailSchedule.daysOfWeek.length <= 1) return;
+      nextDays = emailSchedule.daysOfWeek.filter((d) => d !== day);
+    } else {
+      nextDays = [...emailSchedule.daysOfWeek, day].sort((a, b) => a - b);
+    }
+    onUpdateEmailSchedule({ ...emailSchedule, daysOfWeek: nextDays });
+  }
+
+  async function handleTriggerEmailBackupNow() {
+    setIsSendingEmailBackup(true);
+    setEmailBackupFeedback(null);
+    try {
+      const outcome = await onSendEmailBackupNow();
+      if (outcome === 'shared') {
+        setEmailBackupFeedback('Backup compartilhado com sucesso para o seu app de e-mail.');
+      } else if (outcome === 'downloaded_and_mailto') {
+        setEmailBackupFeedback(
+          'Arquivo .zip baixado e e-mail aberto — basta anexar o arquivo da pasta Downloads e enviar.'
+        );
+      }
+    } finally {
+      setIsSendingEmailBackup(false);
+    }
   }
 
   function handleImportJson(e: React.ChangeEvent<HTMLInputElement>) {
@@ -227,7 +273,7 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
-            Exportar / Importar
+            E-mail & Backup
           </button>
         </div>
 
@@ -384,6 +430,96 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
 
           {activeTab === 'backup' && (
             <div className="space-y-4">
+              {/* Email Backup & 2x/Week Schedule */}
+              <div className="p-4 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                    <Mail className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Backup por E-mail (Agendamento 2x por semana)</span>
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={emailSchedule.enabled}
+                      onChange={(e) =>
+                        onUpdateEmailSchedule({ ...emailSchedule, enabled: e.target.checked })
+                      }
+                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                    />
+                    <span>Ativo</span>
+                  </label>
+                </div>
+
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Envie uma cópia completa das suas notas por e-mail quando quiser ou receba o aviso automático nos dias escolhidos para enviar em 1 clique.
+                </p>
+
+                <div className="space-y-2">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    E-mail de destino
+                  </label>
+                  <input
+                    type="email"
+                    value={emailSchedule.recipientEmail}
+                    onChange={(e) =>
+                      onUpdateEmailSchedule({
+                        ...emailSchedule,
+                        recipientEmail: e.target.value,
+                      })
+                    }
+                    placeholder={userEmail || 'seuemail@gmail.com'}
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Dias do lembrete semanal (padrão: Ter e Sex)
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {WEEKDAY_LABELS.map(({ day, label }) => {
+                      const active = emailSchedule.daysOfWeek.includes(day);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() => handleToggleScheduleDay(day)}
+                          className={`px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors ${
+                            active
+                              ? 'bg-emerald-600 border-emerald-600 text-white'
+                              : 'bg-white dark:bg-slate-950 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-500'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Último envio:{' '}
+                    {emailSchedule.lastSentAt
+                      ? formatFullDate(emailSchedule.lastSentAt)
+                      : 'Nenhum envio registrado ainda'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleTriggerEmailBackupNow}
+                    disabled={isSendingEmailBackup}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>{isSendingEmailBackup ? 'Preparando...' : 'Enviar Backup por E-mail Agora'}</span>
+                  </button>
+                </div>
+
+                {emailBackupFeedback && (
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400">{emailBackupFeedback}</p>
+                )}
+              </div>
+
               <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 space-y-3">
                 <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
                   <FolderArchive className="w-4 h-4 text-emerald-600 shrink-0" />

@@ -19,6 +19,14 @@ import {
 } from './services/firestoreVault';
 import type { ActiveView, Note, Notebook, SortOption, VaultData } from './types';
 import {
+  type EmailBackupSchedule,
+  getLocalDateKey,
+  isEmailBackupDue,
+  loadEmailBackupSchedule,
+  saveEmailBackupSchedule,
+  sendFullBackupByEmail,
+} from './utils/emailExport';
+import {
   createDefaultLocalVault,
   loadLocalVault,
   loadSyncServerUrl,
@@ -51,9 +59,14 @@ export default function App() {
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'offline'>('saved');
   const [isSyncing, setIsSyncing] = useState(false);
   const [isDesktopModalOpen, setIsDesktopModalOpen] = useState(false);
+  const [desktopModalTab, setDesktopModalTab] = useState<'android' | 'desktop' | 'selfhost' | 'backup'>('android');
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [mobileShowEditor, setMobileShowEditor] = useState(false);
   const [syncServerUrl, setSyncServerUrl] = useState<string>(() => loadSyncServerUrl());
+  const [emailSchedule, setEmailSchedule] = useState<EmailBackupSchedule>(() =>
+    loadEmailBackupSchedule('')
+  );
+  const [isSendingEmailBackup, setIsSendingEmailBackup] = useState(false);
   const [cloudBannerError, setCloudBannerError] = useState<string | null>(null);
   const [offerLocalMigration, setOfferLocalMigration] = useState(false);
   const [isMigrating, setIsMigrating] = useState(false);
@@ -97,6 +110,14 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
+      if (firebaseUser?.email) {
+        setEmailSchedule((prev) => {
+          if (prev.recipientEmail) return prev;
+          const updated = { ...prev, recipientEmail: firebaseUser.email || '' };
+          saveEmailBackupSchedule(updated);
+          return updated;
+        });
+      }
       if (!firebaseUser) {
         setOfferLocalMigration(false);
       }
@@ -769,6 +790,33 @@ export default function App() {
     syncWithLocalOrSelfHostedServer(merged);
   }
 
+  function handleUpdateEmailSchedule(next: EmailBackupSchedule) {
+    setEmailSchedule(next);
+    saveEmailBackupSchedule(next);
+  }
+
+  async function handleSendEmailBackupNow() {
+    setIsSendingEmailBackup(true);
+    try {
+      const targetEmail = emailSchedule.recipientEmail.trim() || user?.email || '';
+      const result = await sendFullBackupByEmail(vault, targetEmail);
+      if (result !== 'cancelled') {
+        const next: EmailBackupSchedule = {
+          ...emailSchedule,
+          recipientEmail: targetEmail,
+          lastSentAt: new Date().toISOString(),
+          dismissedForDate: getLocalDateKey(),
+        };
+        handleUpdateEmailSchedule(next);
+      }
+      return result;
+    } finally {
+      setIsSendingEmailBackup(false);
+    }
+  }
+
+  const emailBackupDue = isEmailBackupDue(emailSchedule);
+
   if (isLoading) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-400">
@@ -778,9 +826,9 @@ export default function App() {
   }
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 print:h-auto print:w-full print:overflow-visible print:bg-white print:text-slate-900">
       {cloudBannerError && (
-        <div className="px-4 py-2 bg-red-50 dark:bg-red-950/50 border-b border-red-200 dark:border-red-900 text-xs text-red-800 dark:text-red-200 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-4 py-2 bg-red-50 dark:bg-red-950/50 border-b border-red-200 dark:border-red-900 text-xs text-red-800 dark:text-red-200 flex items-center justify-between gap-3 shrink-0 print:hidden">
           <span>{cloudBannerError}</span>
           <button
             type="button"
@@ -793,7 +841,7 @@ export default function App() {
       )}
 
       {offerLocalMigration && user && (
-        <div className="px-4 py-2 bg-emerald-50 dark:bg-emerald-950/40 border-b border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-4 py-2 bg-emerald-50 dark:bg-emerald-950/40 border-b border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-3 shrink-0 print:hidden">
           <span>
             Sua conta Firestore está vazia, mas há notas salvas localmente neste navegador. Deseja enviá-las para a nuvem?
           </span>
@@ -817,7 +865,48 @@ export default function App() {
         </div>
       )}
 
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      {emailBackupDue && (
+        <div className="px-4 py-2 bg-emerald-50 dark:bg-emerald-950/35 border-b border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-3 shrink-0 print:hidden">
+          <span>
+            Backup semanal programado: envie uma cópia das suas notas para{' '}
+            <strong>{emailSchedule.recipientEmail || user?.email || 'seu e-mail'}</strong>.
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isSendingEmailBackup}
+              onClick={handleSendEmailBackupNow}
+              className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-60"
+            >
+              {isSendingEmailBackup ? 'Preparando...' : 'Enviar backup por e-mail'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDesktopModalTab('backup');
+                setIsDesktopModalOpen(true);
+              }}
+              className="px-2 py-1 text-slate-700 dark:text-slate-300 hover:underline"
+            >
+              Configurar
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                handleUpdateEmailSchedule({
+                  ...emailSchedule,
+                  dismissedForDate: getLocalDateKey(),
+                })
+              }
+              className="px-2 py-1 text-slate-500 dark:text-slate-400 hover:underline"
+            >
+              Hoje não
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="flex-1 min-h-0 flex overflow-hidden print:block print:overflow-visible">
         <Sidebar
           notebooks={vault.notebooks}
           notes={vault.notes}
@@ -835,7 +924,10 @@ export default function App() {
           onCreateNotebook={handleCreateNotebook}
           onRenameNotebook={handleRenameNotebook}
           onDeleteNotebook={handleDeleteNotebook}
-          onOpenDesktopModal={() => setIsDesktopModalOpen(true)}
+          onOpenDesktopModal={() => {
+            setDesktopModalTab('android');
+            setIsDesktopModalOpen(true);
+          }}
           onSyncNow={() => {
             if (!user) syncWithLocalOrSelfHostedServer();
           }}
@@ -846,7 +938,7 @@ export default function App() {
           onCloseMobile={() => setIsMobileSidebarOpen(false)}
         />
 
-        <div className={`${mobileShowEditor ? 'hidden md:flex' : 'flex'} w-full md:w-auto h-full`}>
+        <div className={`${mobileShowEditor ? 'hidden md:flex' : 'flex'} w-full md:w-auto h-full print:hidden`}>
           <NoteListPane
             notes={filteredNotes}
             notebooks={vault.notebooks}
@@ -872,10 +964,11 @@ export default function App() {
           />
         </div>
 
-        <div className={`${mobileShowEditor ? 'flex' : 'hidden md:flex'} flex-1 h-full min-w-0`}>
+        <div className={`${mobileShowEditor ? 'flex' : 'hidden md:flex'} flex-1 h-full min-w-0 print:flex print:w-full print:h-auto print:overflow-visible`}>
           <RichEditor
             note={selectedNote}
             notebooks={vault.notebooks}
+            userEmail={emailSchedule.recipientEmail || user?.email}
             saveState={user && saveState === 'offline' ? 'saved' : saveState}
             isEditing={isEditing}
             onSetEditing={setIsEditing}
@@ -891,8 +984,13 @@ export default function App() {
 
       <DesktopAndSyncModal
         isOpen={isDesktopModalOpen}
+        initialTab={desktopModalTab}
         onClose={() => setIsDesktopModalOpen(false)}
         vault={vault}
+        userEmail={user?.email}
+        emailSchedule={emailSchedule}
+        onUpdateEmailSchedule={handleUpdateEmailSchedule}
+        onSendEmailBackupNow={handleSendEmailBackupNow}
         syncServerUrl={syncServerUrl}
         onSaveSyncServerUrl={(url) => {
           saveSyncServerUrl(url);
