@@ -1,4 +1,8 @@
 import {
+  AlignCenter,
+  AlignJustify,
+  AlignLeft,
+  AlignRight,
   ArrowLeft,
   Bold,
   Check,
@@ -14,6 +18,8 @@ import {
   List,
   ListOrdered,
   Lock,
+  Maximize2,
+  Minimize2,
   Minus,
   Pencil,
   Pin,
@@ -79,6 +85,25 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
   const [copiedNotice, setCopiedNotice] = useState(false);
   const [editorError, setEditorError] = useState<string | null>(null);
+  const [pageWidth, setPageWidth] = useState<'full' | 'centered'>(() => {
+    try {
+      return localStorage.getItem('notaviva_editor_width_v1') === 'centered' ? 'centered' : 'full';
+    } catch {
+      return 'full';
+    }
+  });
+
+  function togglePageWidth() {
+    setPageWidth((prev) => {
+      const next = prev === 'full' ? 'centered' : 'full';
+      try {
+        localStorage.setItem('notaviva_editor_width_v1', next);
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }
 
   // Sync editor DOM when switching note or receiving external sync update
   useEffect(() => {
@@ -499,6 +524,24 @@ ${sanitizeHtml(note.contentHtml)}
 
           <button
             type="button"
+            onClick={togglePageWidth}
+            title={pageWidth === 'full' ? 'Centralizar coluna de leitura' : 'Ajustar texto à largura total'}
+            className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+              pageWidth === 'centered'
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
+            }`}
+          >
+            {pageWidth === 'centered' ? (
+              <Maximize2 className="w-3.5 h-3.5" />
+            ) : (
+              <Minimize2 className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden xl:inline">{pageWidth === 'centered' ? 'Ajustar' : 'Centralizar'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => onUpdateNote(note.id, { isFavorite: !note.isFavorite })}
             title={note.isFavorite ? 'Remover dos favoritos' : 'Favoritar nota'}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
@@ -640,6 +683,21 @@ ${sanitizeHtml(note.contentHtml)}
 
           <Divider />
 
+          <ToolbarBtn onClick={() => runCommand('justifyLeft')} title="Alinhar à esquerda">
+            <AlignLeft className="w-4 h-4" />
+          </ToolbarBtn>
+          <ToolbarBtn onClick={() => runCommand('justifyCenter')} title="Centralizar texto">
+            <AlignCenter className="w-4 h-4" />
+          </ToolbarBtn>
+          <ToolbarBtn onClick={() => runCommand('justifyRight')} title="Alinhar à direita">
+            <AlignRight className="w-4 h-4" />
+          </ToolbarBtn>
+          <ToolbarBtn onClick={() => runCommand('justifyFull')} title="Justificar texto">
+            <AlignJustify className="w-4 h-4" />
+          </ToolbarBtn>
+
+          <Divider />
+
           <ToolbarBtn onClick={() => runCommand('insertUnorderedList')} title="Lista com marcadores">
             <List className="w-4 h-4" />
           </ToolbarBtn>
@@ -737,8 +795,8 @@ ${sanitizeHtml(note.contentHtml)}
       )}
 
       {/* Editable Document Area */}
-      <div className="flex-1 overflow-y-auto px-6 sm:px-10 lg:px-16 py-8">
-        <div className="max-w-3xl mx-auto">
+      <div className="flex-1 overflow-y-auto px-5 sm:px-7 py-6">
+        <div className={pageWidth === 'centered' ? 'max-w-3xl mx-auto' : 'w-full'}>
           <input
             type="text"
             value={note.title}

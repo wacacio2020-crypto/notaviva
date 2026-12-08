@@ -4,8 +4,33 @@ import type { VaultData } from '../types';
 const LOCAL_STORAGE_KEY = 'notaviva_vault_v1';
 const SYNC_URL_KEY = 'notaviva_sync_url_v1';
 
+let styleHookRegistered = false;
+
+function ensureSafeStyleHook() {
+  if (styleHookRegistered) return;
+  styleHookRegistered = true;
+  DOMPurify.addHook('uponSanitizeAttribute', (_node, data) => {
+    if (data.attrName === 'style') {
+      const match = data.attrValue.match(/text-align\s*:\s*(left|center|right|justify)/i);
+      if (match) {
+        data.attrValue = `text-align: ${match[1].toLowerCase()};`;
+      } else {
+        data.attrValue = '';
+        data.keepAttr = false;
+      }
+    } else if (data.attrName === 'align') {
+      const val = data.attrValue.toLowerCase().trim();
+      if (!['left', 'center', 'right', 'justify'].includes(val)) {
+        data.attrValue = '';
+        data.keepAttr = false;
+      }
+    }
+  });
+}
+
 export function sanitizeHtml(dirty: string): string {
   if (!dirty) return '';
+  ensureSafeStyleHook();
   return DOMPurify.sanitize(dirty, {
     ALLOWED_TAGS: [
       'h1', 'h2', 'h3', 'h4', 'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's',
@@ -14,6 +39,7 @@ export function sanitizeHtml(dirty: string): string {
     ],
     ALLOWED_ATTR: [
       'href', 'target', 'rel', 'src', 'alt', 'class', 'type', 'checked', 'data-checked',
+      'style', 'align',
     ],
     ALLOW_DATA_ATTR: true,
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
