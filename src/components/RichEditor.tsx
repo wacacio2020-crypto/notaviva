@@ -795,7 +795,7 @@ ${sanitizeHtml(note.contentHtml)}
       )}
 
       {/* Editable Document Area */}
-      <div className="flex-1 overflow-y-auto px-5 sm:px-7 py-6">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">
         <div className={pageWidth === 'centered' ? 'max-w-3xl mx-auto' : 'w-full'}>
           <input
             type="text"
