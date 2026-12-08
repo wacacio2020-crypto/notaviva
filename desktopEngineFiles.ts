@@ -974,7 +974,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['PySide6.QtWebEngineCore', 'PySide6.QtWebEngineWidgets', 'PySide6.QtWebChannel'],
+    excludes=['PySide6.QtWebEngineCore', 'PySide6.QtWebEngineWidgets', 'PySide6.QtWebChannel', 'tkinter'],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
@@ -988,7 +988,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     console=False,
     disable_windowed_traceback=False,
 )
@@ -997,7 +997,7 @@ coll = COLLECT(
     a.binaries,
     a.datas,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     name='NotaViva',
 )
@@ -1064,27 +1064,47 @@ if "%PY_CMD%"=="" (
 )
 
 echo Usando Python: %PY_CMD%
-%PY_CMD% -m venv .venv
-if errorlevel 1 (
-    echo [ERRO] Falha ao criar ambiente virtual .venv.
-    pause
-    exit /b 1
+if not exist ".venv\\Scripts\\python.exe" (
+    %PY_CMD% -m venv .venv
+    if errorlevel 1 (
+        echo [ERRO] Falha ao criar ambiente virtual .venv.
+        pause
+        exit /b 1
+    )
 )
 
 call .venv\\Scripts\\activate
 python -m pip install --upgrade pip
-pip install -r requirements.txt pyinstaller
+pip install -r requirements.txt
 if errorlevel 1 (
-    echo [ERRO] Falha ao instalar PySide6 / PyInstaller.
+    echo [ERRO] Falha ao instalar PySide6 / requests.
     pause
     exit /b 1
 )
 
-pyinstaller --clean notaviva.spec
+echo Set WshShell = CreateObject("WScript.Shell") > "Abrir_NotaViva.vbs"
+echo WshShell.CurrentDirectory = "%~dp0" >> "Abrir_NotaViva.vbs"
+echo WshShell.Run """%~dp0.venv\\Scripts\\pythonw.exe"" ""%~dp0main.py""", 0, False >> "Abrir_NotaViva.vbs"
+echo [OK] Atalho direto criado: Abrir_NotaViva.vbs
+
+pip install pyinstaller
 if errorlevel 1 (
-    echo [ERRO] Falha na compilacao com PyInstaller.
+    echo [AVISO] Falha ao instalar PyInstaller. Use o arquivo Abrir_NotaViva.vbs para abrir o app.
     pause
-    exit /b 1
+    exit /b 0
+)
+
+for /f "delims=" %%P in ('python -c "import sys; print(sys.base_prefix)"') do set "PY_BASE=%%P"
+set "PATH=%~dp0.venv\\Scripts;%PY_BASE%;%PY_BASE%\\DLLs;%SystemRoot%\\System32;%SystemRoot%;%SystemRoot%\\System32\\Wbem"
+
+if exist build rmdir /s /q build
+if exist dist rmdir /s /q dist
+pyinstaller --clean -y notaviva.spec
+if errorlevel 1 (
+    echo [AVISO] Falha na compilacao com PyInstaller (conflito de C++ Runtime no Windows).
+    echo Voce ainda pode abrir o NotaViva Desktop diretamente clicando em: Abrir_NotaViva.vbs
+    pause
+    exit /b 0
 )
 
 echo.
@@ -1137,7 +1157,7 @@ Este pacote contém o código-fonte completo do **NotaViva Desktop**, construíd
 ## Como gerar o Executável e o Instalador no Windows
 1. Instale **Python 3.11+** e (opcional para o instalador) **Inno Setup 6**.
 2. Execute \`build_windows.bat\`.
-3. O executável independente estará em \`dist\\NotaViva\\NotaViva.exe\` e o instalador em \`output_installer\\NotaViva-Setup-1.0.0.exe\`.
+3. O script cria automaticamente \`Abrir_NotaViva.vbs\` (abre direto sem janela de terminal), além de compilar \`dist\\NotaViva\\NotaViva.exe\` e \`output_installer\\NotaViva-Setup-1.0.0.exe\`.
 
 ## Como rodar diretamente ou compilar no Linux / macOS
 \`\`\`bash
