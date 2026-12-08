@@ -281,7 +281,7 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
                     Acesse <code className="font-mono text-slate-800 dark:text-slate-200">pwabuilder.com</code> no navegador, cole a URL acima e clique em <strong>Start</strong>.
                   </li>
                   <li>
-                    Clique em <strong>Package for stores → Android → Generate Package</strong> e baixe o arquivo <code className="font-mono">.apk</code> pronto para instalar no celular.
+                    Clique em <strong>Package for stores → Android</strong>, abra <strong>All Settings</strong> e altere o campo <strong>Package ID</strong> para um identificador exclusivo (ex.: <code className="font-mono text-slate-800 dark:text-slate-200">io.github.wacacio2020_crypto.notaviva</code>) para não conflitar com outros apps do mesmo domínio. Depois clique em <strong>Download Package</strong> e instale o <code className="font-mono">.apk</code>.
                   </li>
                 </ol>
               </div>
