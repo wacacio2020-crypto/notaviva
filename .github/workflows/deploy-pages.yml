@@ -27,12 +27,7 @@ jobs:
           node-version: 22
 
       - name: Instalar dependências
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+        run: npm install --legacy-peer-deps
 
       - name: Compilar aplicativo para GitHub Pages
         env:
