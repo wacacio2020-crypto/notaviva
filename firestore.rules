@@ -31,7 +31,7 @@ service cloud.firestore {
 
     function isValidNotebook(data, userId, notebookId) {
       return data.keys().hasAll(['id', 'ownerId', 'name', 'color', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'name', 'color', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'color', 'icon', 'isPinned', 'createdAt', 'updatedAt'])
         && data.id == notebookId
         && isValidId(data.id)
         && data.ownerId == userId
@@ -43,6 +43,8 @@ service cloud.firestore {
         && data.color.size() >= 7
         && data.color.size() <= 20
         && data.color.matches('^#[0-9a-fA-F]{6}$')
+        && (!('icon' in data) || (data.icon is string && data.icon.size() <= 16))
+        && (!('isPinned' in data) || data.isPinned is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -60,7 +62,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'notebookId', 'title', 'contentHtml', 'contentText',
-          'tags', 'isFavorite', 'isPinned', 'isTrashed', 'hasChecklist', 'orderIndex', 'dueDate', 'createdAt', 'updatedAt'
+          'tags', 'isFavorite', 'isPinned', 'isArchived', 'isLocked', 'isTrashed',
+          'hasChecklist', 'orderIndex', 'dueDate', 'recurrence', 'priority', 'wordGoal',
+          'createdAt', 'updatedAt'
         ])
         && data.id == noteId
         && isValidId(data.id)
@@ -76,10 +80,15 @@ service cloud.firestore {
         && isValidTags(data.tags)
         && data.isFavorite is bool
         && (!('isPinned' in data) || data.isPinned is bool)
+        && (!('isArchived' in data) || data.isArchived is bool)
+        && (!('isLocked' in data) || data.isLocked is bool)
         && data.isTrashed is bool
         && data.hasChecklist is bool
         && (!('orderIndex' in data) || (data.orderIndex is number && data.orderIndex >= -1000000000 && data.orderIndex <= 100000000000000))
         && (!('dueDate' in data) || data.dueDate == null || (data.dueDate is string && data.dueDate.size() <= 20 && data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && (!('recurrence' in data) || data.recurrence == null || (data.recurrence is string && data.recurrence in ['weekly', 'monthly']))
+        && (!('priority' in data) || data.priority == null || (data.priority is string && data.priority in ['high', 'medium', 'low']))
+        && (!('wordGoal' in data) || data.wordGoal == null || (data.wordGoal is number && data.wordGoal >= 0 && data.wordGoal <= 1000000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -103,7 +112,7 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'icon', 'isPinned', 'updatedAt']);
 
       allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(notebookId);
     }
@@ -132,10 +141,14 @@ service cloud.firestore {
         && (
           incoming().diff(existing()).affectedKeys().hasOnly([
             'notebookId', 'title', 'contentHtml', 'contentText', 'tags',
-            'isFavorite', 'isPinned', 'isTrashed', 'hasChecklist', 'orderIndex', 'dueDate', 'updatedAt'
+            'isFavorite', 'isPinned', 'isArchived', 'isLocked', 'isTrashed',
+            'hasChecklist', 'orderIndex', 'dueDate', 'recurrence', 'priority',
+            'wordGoal', 'updatedAt'
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['isArchived', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['isLocked', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['isTrashed', 'isFavorite', 'isPinned', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['dueDate', 'updatedAt'])

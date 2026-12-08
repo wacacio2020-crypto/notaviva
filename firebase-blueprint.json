@@ -32,6 +32,15 @@
           "pattern": "^#[0-9a-fA-F]{6}$",
           "description": "Cor hexadecimal do caderno"
         },
+        "icon": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Emoji ou ícone opcional do caderno"
+        },
+        "isPinned": {
+          "type": "boolean",
+          "description": "Indica se o caderno está fixado no topo"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -101,6 +110,14 @@
           "type": "boolean",
           "description": "Indica se a nota está fixada no topo da lista"
         },
+        "isArchived": {
+          "type": "boolean",
+          "description": "Indica se a nota está arquivada"
+        },
+        "isLocked": {
+          "type": "boolean",
+          "description": "Indica se a nota está travada contra edição acidental"
+        },
         "isTrashed": {
           "type": "boolean",
           "description": "Indica se a nota está na lixeira"
@@ -117,6 +134,20 @@
           "type": "string",
           "maxLength": 20,
           "description": "Data opcional de lembrete ou vencimento no formato YYYY-MM-DD"
+        },
+        "recurrence": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Recorrência opcional do prazo (weekly ou monthly)"
+        },
+        "priority": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Prioridade opcional da nota (high, medium ou low)"
+        },
+        "wordGoal": {
+          "type": "number",
+          "description": "Meta opcional de quantidade de palavras"
         },
         "createdAt": {
           "type": "string",

@@ -1,52 +1,72 @@
 import {
+  Archive,
+  BarChart3,
   BookOpen,
   CalendarClock,
-  Check,
+  CalendarDays,
   CheckSquare,
   ChevronDown,
+  ClipboardPaste,
   Cloud,
   Download,
   FileText,
   FileUp,
   Hash,
+  History,
   Keyboard,
   Lock,
   LogIn,
   LogOut,
   MonitorDown,
   Moon,
+  NotebookPen,
+  Palette,
   Pencil,
+  Pin,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
   Star,
   Sun,
   Trash2,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type { ActiveView, Note, Notebook } from '../types';
 import { exportNotebookZip, hasPrivacyPin } from '../utils/noteExtras';
 import { NOTE_TEMPLATES, type NoteTemplateId } from '../utils/noteTemplates';
+import type { CustomUserTemplate } from '../utils/userPrefs';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
+  widthPx?: number;
   notebooks: Notebook[];
   notes: Note[];
+  recentIds: string[];
+  customTemplates: CustomUserTemplate[];
   activeView: ActiveView;
   user: User | null;
   authReady: boolean;
   onSignInGoogle: () => void;
   onSignOut: () => void;
   onSelectView: (view: ActiveView) => void;
-  onCreateNote: (templateId?: NoteTemplateId) => void;
+  onCreateNote: (templateId?: NoteTemplateId | string) => void;
+  onDeleteCustomTemplate: (id: string) => void;
+  onCreateFromClipboard: () => void;
   onImportTextFiles: (files: FileList) => void;
   onCreateNotebook: (name: string, color: string) => void;
-  onRenameNotebook: (id: string, name: string) => void;
+  onEditNotebookModal: (nb: Notebook) => void;
   onDeleteNotebook: (id: string) => void;
   onOpenDesktopModal: () => void;
   onOpenShortcutsModal: () => void;
   onLockOrConfigPin: () => void;
+  onOpenTagManager: () => void;
+  onOpenInsightsModal: (tab: 'stats' | 'calendar') => void;
+  onOpenScratchpad: () => void;
+  onOpenAppearanceModal: () => void;
+  onOpenWhatsNewModal: () => void;
   onSyncNow: () => void;
   isSyncing: boolean;
   isDark: boolean;
@@ -58,8 +78,11 @@ interface SidebarProps {
 const NOTEBOOK_COLORS = ['#16a34a', '#0284c7', '#d97706', '#dc2626', '#7c3aed', '#475569'];
 
 export const Sidebar: React.FC<SidebarProps> = ({
+  widthPx = 256,
   notebooks,
   notes,
+  recentIds,
+  customTemplates,
   activeView,
   user,
   authReady,
@@ -67,13 +90,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSignOut,
   onSelectView,
   onCreateNote,
+  onDeleteCustomTemplate,
+  onCreateFromClipboard,
   onImportTextFiles,
   onCreateNotebook,
-  onRenameNotebook,
+  onEditNotebookModal,
   onDeleteNotebook,
   onOpenDesktopModal,
   onOpenShortcutsModal,
   onLockOrConfigPin,
+  onOpenTagManager,
+  onOpenInsightsModal,
+  onOpenScratchpad,
+  onOpenAppearanceModal,
+  onOpenWhatsNewModal,
   onSyncNow,
   isSyncing,
   isDark,
@@ -84,27 +114,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [creatingNb, setCreatingNb] = useState(false);
   const [newNbName, setNewNbName] = useState('');
   const [newNbColor, setNewNbColor] = useState(NOTEBOOK_COLORS[0]);
-  const [editingNbId, setEditingNbId] = useState<string | null>(null);
-  const [editingNbName, setEditingNbName] = useState('');
   const [confirmDeleteNbId, setConfirmDeleteNbId] = useState<string | null>(null);
   const [avatarLoadError, setAvatarLoadError] = useState(false);
   const [showTemplatesMenu, setShowTemplatesMenu] = useState(false);
   const textImportInputRef = useRef<HTMLInputElement>(null);
 
-  const activeNotes = notes.filter((n) => !n.isTrashed);
+  const activeNotes = notes.filter((n) => !n.isTrashed && !n.isArchived);
   const allCount = activeNotes.length;
   const favCount = activeNotes.filter((n) => n.isFavorite).length;
   const tasksCount = activeNotes.filter((n) => n.hasChecklist).length;
   const dueCount = activeNotes.filter((n) => Boolean(n.dueDate)).length;
+  const recentCount = recentIds.filter((id) => activeNotes.some((n) => n.id === id)).length;
+  const archivedCount = notes.filter((n) => !n.isTrashed && n.isArchived).length;
   const trashCount = notes.filter((n) => n.isTrashed).length;
 
-  const tagCounts = activeNotes.reduce<Record<string, number>>((acc, note) => {
-    for (const tag of note.tags) {
-      acc[tag] = (acc[tag] || 0) + 1;
+  const sortedNotebooks = useMemo(() => {
+    return [...notebooks].sort((a, b) => {
+      const aPin = Boolean(a.isPinned);
+      const bPin = Boolean(b.isPinned);
+      if (aPin !== bPin) return aPin ? -1 : 1;
+      return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
+    });
+  }, [notebooks]);
+
+  // Nested tag structure (#parent/child)
+  const tagTree = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const note of activeNotes) {
+      for (const tag of note.tags) {
+        counts[tag] = (counts[tag] || 0) + 1;
+      }
     }
-    return acc;
-  }, {});
-  const sortedTags = Object.entries(tagCounts).sort((a, b) => b[1] - a[1]);
+    const entries = Object.entries(counts).sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));
+    return entries;
+  }, [activeNotes]);
 
   function handleCreateSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -116,22 +159,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setCreatingNb(false);
   }
 
-  function handleRenameSubmit(e: React.FormEvent, id: string) {
-    e.preventDefault();
-    const trimmed = editingNbName.trim();
-    if (trimmed) {
-      onRenameNotebook(id, trimmed);
-    }
-    setEditingNbId(null);
-  }
-
   function selectAndClose(view: ActiveView) {
     onSelectView(view);
     onCloseMobile();
   }
 
   const sidebarContent = (
-    <aside className="flex flex-col h-full w-64 shrink-0 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none">
+    <aside
+      style={{ width: widthPx }}
+      className="flex flex-col h-full shrink-0 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none max-w-[85vw]"
+    >
       {/* Top Brand & Utility Row */}
       <div className="flex items-center justify-between px-4 h-14 border-b border-slate-200 dark:border-slate-800 shrink-0">
         <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
@@ -141,7 +178,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={onLockOrConfigPin}
-            title={hasPrivacyPin() ? 'Trancar tela agora (PIN ativo)' : 'Configurar PIN de privacidade'}
+            title={hasPrivacyPin() ? 'Trancar ou configurar PIN' : 'Configurar PIN de privacidade'}
             aria-label="Trava de privacidade"
             className={`p-1.5 rounded-lg transition-colors ${
               hasPrivacyPin()
@@ -216,7 +253,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {showTemplatesMenu && (
-          <div className="absolute left-3 right-3 mt-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg py-1 z-30">
+          <div className="absolute left-3 right-3 mt-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg py-1 z-30 max-h-80 overflow-y-auto">
             <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
               Modelos prontos
             </div>
@@ -239,7 +276,56 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
               </button>
             ))}
-            <div className="border-t border-slate-100 dark:border-slate-800 mt-1 pt-1">
+
+            {customTemplates.length > 0 && (
+              <div className="border-t border-slate-100 dark:border-slate-800 mt-1 pt-1">
+                <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                  Seus modelos
+                </div>
+                {customTemplates.map((tpl) => (
+                  <div
+                    key={tpl.id}
+                    className="flex items-center justify-between gap-1 px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowTemplatesMenu(false);
+                        onCreateNote(tpl.id);
+                        onCloseMobile();
+                      }}
+                      className="flex-1 text-left min-w-0"
+                    >
+                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                        {tpl.label}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteCustomTemplate(tpl.id)}
+                      title="Excluir modelo"
+                      className="p-1 text-slate-400 hover:text-red-600 shrink-0"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="border-t border-slate-100 dark:border-slate-800 mt-1 pt-1 space-y-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowTemplatesMenu(false);
+                  onCreateFromClipboard();
+                  onCloseMobile();
+                }}
+                className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                <span>Nova da área de transferência</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -249,7 +335,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400"
               >
                 <FileUp className="w-3.5 h-3.5 shrink-0" />
-                <span>Importar .txt / .md...</span>
+                <span>Importar .txt / .md / .html...</span>
               </button>
             </div>
           </div>
@@ -258,7 +344,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           ref={textImportInputRef}
           type="file"
           multiple
-          accept=".txt,.md,text/plain,text/markdown"
+          accept=".txt,.md,.markdown,.html,.htm,text/plain,text/markdown,text/html"
           onChange={(e) => {
             if (e.target.files && e.target.files.length > 0) {
               onImportTextFiles(e.target.files);
@@ -289,6 +375,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </span>
             <span className="text-xs font-mono tabular-nums opacity-70">{allCount}</span>
           </button>
+
+          {recentCount > 0 && (
+            <button
+              type="button"
+              onClick={() => selectAndClose({ type: 'recent' })}
+              className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap ${
+                activeView.type === 'recent'
+                  ? 'bg-emerald-50 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:text-emerald-300'
+                  : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <History className="w-4 h-4 shrink-0 opacity-80" />
+                <span className="truncate">Recentes</span>
+              </span>
+              <span className="text-xs font-mono tabular-nums opacity-70">{recentCount}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -336,6 +440,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="truncate">Prazos</span>
             </span>
             <span className="text-xs font-mono tabular-nums opacity-70">{dueCount}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => selectAndClose({ type: 'archived' })}
+            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap ${
+              activeView.type === 'archived'
+                ? 'bg-emerald-50 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:text-emerald-300'
+                : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 truncate">
+              <Archive className="w-4 h-4 shrink-0 opacity-80" />
+              <span className="truncate">Arquivo</span>
+            </span>
+            <span className="text-xs font-mono tabular-nums opacity-70">{archivedCount}</span>
           </button>
 
           <button
@@ -394,7 +514,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       onClick={() => setNewNbColor(color)}
                       aria-label={`Cor ${color}`}
                       className={`w-4 h-4 rounded-full transition-transform ${
-                        newNbColor === color ? 'scale-125 ring-2 ring-offset-1 ring-slate-400 dark:ring-offset-slate-950' : ''
+                        newNbColor === color
+                          ? 'scale-125 ring-2 ring-offset-1 ring-slate-400 dark:ring-offset-slate-950'
+                          : ''
                       }`}
                       style={{ backgroundColor: color }}
                     />
@@ -420,35 +542,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
 
           <div className="space-y-0.5">
-            {notebooks.map((nb) => {
+            {sortedNotebooks.map((nb) => {
               const count = activeNotes.filter((n) => n.notebookId === nb.id).length;
               const isSelected = activeView.type === 'notebook' && activeView.notebookId === nb.id;
-
-              if (editingNbId === nb.id) {
-                return (
-                  <form
-                    key={nb.id}
-                    onSubmit={(e) => handleRenameSubmit(e, nb.id)}
-                    className="flex items-center gap-1 px-2 py-1"
-                  >
-                    <input
-                      type="text"
-                      value={editingNbName}
-                      onChange={(e) => setEditingNbName(e.target.value)}
-                      autoFocus
-                      onBlur={() => setEditingNbId(null)}
-                      className="flex-1 min-w-0 px-2 py-1 text-xs rounded border border-emerald-600 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none"
-                    />
-                    <button
-                      type="submit"
-                      onMouseDown={(e) => e.preventDefault()}
-                      className="p-1 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950 rounded"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                    </button>
-                  </form>
-                );
-              }
 
               if (confirmDeleteNbId === nb.id) {
                 return (
@@ -494,10 +590,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <button
                     type="button"
                     onClick={() => selectAndClose({ type: 'notebook', notebookId: nb.id })}
-                    className="flex items-center gap-2.5 flex-1 min-w-0 text-left"
+                    className="flex items-center gap-2 flex-1 min-w-0 text-left"
                   >
-                    <BookOpen className="w-4 h-4 shrink-0" style={{ color: nb.color }} />
+                    {nb.icon ? (
+                      <span className="text-sm shrink-0" aria-hidden="true">
+                        {nb.icon}
+                      </span>
+                    ) : (
+                      <BookOpen className="w-4 h-4 shrink-0" style={{ color: nb.color }} />
+                    )}
                     <span className="truncate">{nb.name}</span>
+                    {nb.isPinned && (
+                      <Pin className="w-3 h-3 shrink-0 opacity-60 text-emerald-600 dark:text-emerald-400" />
+                    )}
                   </button>
                   <div className="flex items-center gap-0.5 shrink-0">
                     <button
@@ -510,11 +615,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setEditingNbId(nb.id);
-                        setEditingNbName(nb.name);
-                      }}
-                      title="Renomear caderno"
+                      onClick={() => onEditNotebookModal(nb)}
+                      title="Editar cor, ícone, fixação ou duplicar caderno"
                       className="hidden group-hover:inline-flex p-1 rounded text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                     >
                       <Pencil className="w-3 h-3" />
@@ -539,30 +641,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        {/* Tags Section (Compact Grid) */}
-        {sortedTags.length > 0 && (
+        {/* Tags Section (Nested & Manageable) */}
+        {tagTree.length > 0 && (
           <div>
-            <div className="px-3 mb-1.5">
+            <div className="flex items-center justify-between px-3 mb-1.5">
               <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                 Etiquetas
               </span>
+              <button
+                type="button"
+                onClick={onOpenTagManager}
+                title="Renomear ou limpar etiquetas em massa"
+                className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+              </button>
             </div>
             <div className="flex flex-wrap gap-1.5 px-1.5">
-              {sortedTags.map(([tag, count]) => {
+              {tagTree.map(([tag, count]) => {
                 const isSelected = activeView.type === 'tag' && activeView.tag === tag;
+                const isNested = tag.includes('/');
                 return (
                   <button
                     key={tag}
                     type="button"
                     onClick={() => selectAndClose({ type: 'tag', tag })}
                     className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs transition-colors max-w-full ${
+                      isNested ? 'ml-2' : ''
+                    } ${
                       isSelected
                         ? 'bg-emerald-50 border-emerald-300 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:border-emerald-800 dark:text-emerald-300'
                         : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 hover:border-slate-300 dark:text-slate-300 dark:hover:border-slate-700'
                     }`}
                   >
                     <Hash className="w-3 h-3 shrink-0 opacity-60" />
-                    <span className="truncate max-w-[115px]">{tag}</span>
+                    <span className="truncate max-w-[125px]">{tag}</span>
                     <span className="text-[11px] font-mono tabular-nums opacity-60">{count}</span>
                   </button>
                 );
@@ -572,8 +685,67 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      {/* Bottom Account (Firestore) + Desktop & Backup Trigger */}
+      {/* Bottom Workspace Tools, Account & Desktop */}
       <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
+        {/* Compact Productivity & Customization Strip */}
+        <div className="grid grid-cols-5 gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              onOpenScratchpad();
+              onCloseMobile();
+            }}
+            title="Rascunho Rápido"
+            className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+          >
+            <NotebookPen className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onOpenInsightsModal('stats');
+              onCloseMobile();
+            }}
+            title="Estatísticas do Cofre"
+            className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onOpenInsightsModal('calendar');
+              onCloseMobile();
+            }}
+            title="Calendário de Notas e Prazos"
+            className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+          >
+            <CalendarDays className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onOpenAppearanceModal();
+              onCloseMobile();
+            }}
+            title="Temas, fontes, leitura e impressão"
+            className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+          >
+            <Palette className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onOpenWhatsNewModal();
+              onCloseMobile();
+            }}
+            title="Recursos e novidades do NotaViva"
+            className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
         {authReady && (
           user ? (
             <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">

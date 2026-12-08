@@ -3,8 +3,11 @@ import {
   AlignJustify,
   AlignLeft,
   AlignRight,
+  Archive,
+  ArchiveRestore,
   ArrowDownWideNarrow,
   ArrowLeft,
+  ArrowRightLeft,
   ArrowUp,
   Bold,
   CalendarClock,
@@ -12,15 +15,21 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronUp,
+  ChevronsUpDown,
   Clock,
+  Code,
   Code2,
+  Columns2,
   Copy,
   Download,
   Heading1,
   Heading2,
+  Heading3,
   Highlighter,
   History,
   ImagePlus,
+  IndentDecrease,
+  IndentIncrease,
   Italic,
   Link2,
   List,
@@ -30,8 +39,13 @@ import {
   Lock,
   Mail,
   Maximize2,
+  MessageSquareWarning,
+  Mic,
+  MicOff,
   Minimize2,
   Minus,
+  MoreHorizontal,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -43,22 +57,33 @@ import {
   RemoveFormatting,
   RotateCcw,
   Search,
+  Smile,
   Star,
   Strikethrough,
+  Subscript,
+  Superscript,
   Table2,
+  Target,
   Trash2,
   Type,
   Underline,
   Undo2,
+  Unlock,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Note, Notebook } from '../types';
+import type { Note, Notebook, NoteRecurrence } from '../types';
 import { sendNoteByEmail } from '../utils/emailExport';
 import {
+  exportNoteAsPng,
+  exportStyledNoteHtml,
   loadNoteVersions,
   type NoteVersionSnapshot,
   recordNoteVersion,
+  shiftDueDate,
+  suggestTagsForNote,
 } from '../utils/noteExtras';
 import {
   countWords,
@@ -70,15 +95,23 @@ import {
   readingTimeMinutes,
   sanitizeHtml,
 } from '../utils/noteHelpers';
+import type { EditorFontFamily, EditorLineHeight } from '../utils/userPrefs';
+import { PomodoroWidget } from './WorkspaceExtrasModals';
 
 interface RichEditorProps {
   note: Note | null;
   allNotes: Note[];
   notebooks: Notebook[];
   userEmail?: string | null;
+  searchQuery?: string;
   saveState: 'saved' | 'saving' | 'offline';
   isEditing: boolean;
   isFocusMode: boolean;
+  editorFontFamily: EditorFontFamily;
+  editorLineHeight: EditorLineHeight;
+  compactToolbar: boolean;
+  spellcheck: boolean;
+  typewriterScroll: boolean;
   onToggleFocusMode: () => void;
   onSetEditing: (editing: boolean) => void;
   onSelectNote: (id: string) => void;
@@ -88,6 +121,7 @@ interface RichEditorProps {
   onDeleteForever: (id: string) => void;
   onCreateNote: () => void;
   onDuplicateNote: (id: string) => void;
+  onSaveAsTemplate: (note: Note) => void;
   onMobileBack: () => void;
 }
 
@@ -106,14 +140,65 @@ const HIGHLIGHT_OPTIONS = [
   { label: 'Rosa', bg: '#fbcfe8', swatch: 'bg-pink-300' },
 ];
 
+const TEXT_COLOR_OPTIONS = [
+  { label: 'Padrão', color: null },
+  { label: 'Cinza', color: '#475569' },
+  { label: 'Verde', color: '#059669' },
+  { label: 'Azul', color: '#2563eb' },
+  { label: 'Roxo', color: '#7c3aed' },
+  { label: 'Âmbar', color: '#d97706' },
+  { label: 'Vermelho', color: '#dc2626' },
+];
+
+const QUICK_EMOJIS = [
+  '✅',
+  '⚠️',
+  '📌',
+  '💡',
+  '🎯',
+  '🔥',
+  '📅',
+  '⭐',
+  '📝',
+  '🚀',
+  '💬',
+  '❤️',
+  '→',
+  '•',
+  'R$',
+  '€',
+  '±',
+  '≈',
+];
+
+const SLASH_COMMANDS = [
+  { id: 'h1', label: 'Título 1', hint: 'Seção principal' },
+  { id: 'h2', label: 'Título 2', hint: 'Subtítulo' },
+  { id: 'h3', label: 'Título 3', hint: 'Tópico menor' },
+  { id: 'todo', label: 'Checklist', hint: 'Caixa de tarefa' },
+  { id: 'callout-info', label: 'Callout Nota', hint: 'Caixa informativa azul' },
+  { id: 'callout-tip', label: 'Callout Dica', hint: 'Caixa verde de destaque' },
+  { id: 'callout-warn', label: 'Callout Alerta', hint: 'Caixa amarela de atenção' },
+  { id: 'accordion', label: 'Bloco expansível', hint: 'Seção recolhível' },
+  { id: 'table', label: 'Tabela 3×3', hint: 'Grade editável' },
+  { id: 'code', label: 'Bloco de código', hint: 'Monoespaçado escuro' },
+  { id: 'hr', label: 'Linha divisória', hint: 'Separador horizontal' },
+] as const;
+
 export const RichEditor: React.FC<RichEditorProps> = ({
   note,
   allNotes,
   notebooks,
   userEmail,
+  searchQuery = '',
   saveState,
   isEditing,
   isFocusMode,
+  editorFontFamily,
+  editorLineHeight,
+  compactToolbar,
+  spellcheck,
+  typewriterScroll,
   onToggleFocusMode,
   onSetEditing,
   onSelectNote,
@@ -123,6 +208,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   onDeleteForever,
   onCreateNote,
   onDuplicateNote,
+  onSaveAsTemplate,
   onMobileBack,
 }) => {
   const editorRef = useRef<HTMLDivElement>(null);
@@ -131,11 +217,20 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const findInputRef = useRef<HTMLInputElement>(null);
   const lastLoadedNoteIdRef = useRef<string | null>(null);
   const lastLoadedUpdatedAtRef = useRef<string | null>(null);
+  const selectedImgRef = useRef<HTMLImageElement | null>(null);
+  const activeTodoRowRef = useRef<HTMLElement | null>(null);
+  const hoveredPreRef = useRef<HTMLPreElement | null>(null);
+  const speechRecRef = useRef<{ stop: () => void } | null>(null);
 
   const [newTag, setNewTag] = useState('');
   const [showLinkPopover, setShowLinkPopover] = useState(false);
   const [linkNoteId, setLinkNoteId] = useState('');
+  const [linkAsCard, setLinkAsCard] = useState(false);
   const [showHighlightBar, setShowHighlightBar] = useState(false);
+  const [showTextColorBar, setShowTextColorBar] = useState(false);
+  const [showCalloutBar, setShowCalloutBar] = useState(false);
+  const [showEmojiBar, setShowEmojiBar] = useState(false);
+  const [showMoreTools, setShowMoreTools] = useState(false);
   const [showTableBar, setShowTableBar] = useState(false);
   const [tableRows, setTableRows] = useState(3);
   const [tableCols, setTableCols] = useState(3);
@@ -145,6 +240,19 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const [versionsList, setVersionsList] = useState<NoteVersionSnapshot[]>([]);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [selectionStats, setSelectionStats] = useState<{ words: number; chars: number } | null>(null);
+  const [currentBlockLabel, setCurrentBlockLabel] = useState('P');
+  const [selectedImgWidth, setSelectedImgWidth] = useState<string | null>(null);
+  const [activeTodoText, setActiveTodoText] = useState<string | null>(null);
+  const [moveTodoTargetId, setMoveTodoTargetId] = useState('');
+  const [showSlashMenu, setShowSlashMenu] = useState(false);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [splitNoteId, setSplitNoteId] = useState<string | null>(null);
+  const [showWordGoalInput, setShowWordGoalInput] = useState(false);
+  const [wordGoalDraft, setWordGoalDraft] = useState('');
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isDictating, setIsDictating] = useState(false);
+  const [preCopyPos, setPreCopyPos] = useState<{ top: number; right: number } | null>(null);
+  const [preCopied, setPreCopied] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [replaceQuery, setReplaceQuery] = useState('');
   const [findTotal, setFindTotal] = useState(0);
@@ -155,6 +263,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
   const [copiedNotice, setCopiedNotice] = useState(false);
   const [editorError, setEditorError] = useState<string | null>(null);
+
   const [pageWidth, setPageWidth] = useState<'full' | 'centered'>(() => {
     try {
       return localStorage.getItem('notaviva_editor_width_v1') === 'centered' ? 'centered' : 'full';
@@ -275,6 +384,34 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     };
   }, [findQuery, showFindBar, note?.id, clearFindHighlights]);
 
+  // Global search highlight inside open note via CSS Custom Highlight API
+  useEffect(() => {
+    const g = globalThis as unknown as {
+      CSS?: {
+        highlights?: {
+          set: (k: string, h: unknown) => void;
+          delete: (k: string) => void;
+        };
+      };
+      Highlight?: new (...ranges: Range[]) => unknown;
+    };
+    g.CSS?.highlights?.delete('nv-search-match');
+    const q = searchQuery.trim();
+    if (!q || !note || !g.CSS?.highlights || !g.Highlight) return;
+    const matches = collectFindMatches(q);
+    if (matches.length === 0) return;
+    const ranges = matches.slice(0, 80).map((m) => {
+      const r = document.createRange();
+      r.setStart(m.node, m.start);
+      r.setEnd(m.node, m.end);
+      return r;
+    });
+    g.CSS.highlights.set('nv-search-match', new g.Highlight(...ranges));
+    return () => {
+      g.CSS?.highlights?.delete('nv-search-match');
+    };
+  }, [searchQuery, note?.id, note?.contentHtml, collectFindMatches]);
+
   useEffect(() => {
     if (!note) return;
     function onKeyDown(e: KeyboardEvent) {
@@ -291,17 +428,59 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [note]);
 
-  // Track text selection stats inside the active editor
+  // Cleanup speech/dictation on unmount or note change
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      setIsSpeaking(false);
+      speechRecRef.current?.stop();
+      setIsDictating(false);
+    };
+  }, [note?.id]);
+
+  // Track text selection stats, active block format & checklist context
   useEffect(() => {
     function onSelectionChange() {
       const el = editorRef.current;
       const sel = window.getSelection();
-      if (!el || !sel || sel.isCollapsed || !sel.rangeCount) {
+      if (!el || !sel || !sel.rangeCount) {
         setSelectionStats(null);
         return;
       }
       const anchor = sel.anchorNode;
       if (!anchor || !el.contains(anchor)) {
+        setSelectionStats(null);
+        activeTodoRowRef.current = null;
+        setActiveTodoText(null);
+        return;
+      }
+
+      const anchorEl = anchor instanceof HTMLElement ? anchor : anchor.parentElement;
+      const todoRow = anchorEl?.closest<HTMLElement>('.nv-todo') ?? null;
+      if (todoRow) {
+        activeTodoRowRef.current = todoRow;
+        const txt = todoRow.querySelector('.nv-todo-text')?.textContent?.trim() || 'Tarefa';
+        setActiveTodoText(txt);
+      } else {
+        activeTodoRowRef.current = null;
+        setActiveTodoText(null);
+      }
+
+      const blockEl = anchorEl?.closest('h1, h2, h3, blockquote, pre, p, li, div');
+      const tag = blockEl?.tagName.toUpperCase() || 'P';
+      if (tag === 'H1' || tag === 'H2' || tag === 'H3') {
+        setCurrentBlockLabel(tag);
+      } else if (tag === 'BLOCKQUOTE') {
+        setCurrentBlockLabel('Citação');
+      } else if (tag === 'PRE') {
+        setCurrentBlockLabel('Código');
+      } else {
+        setCurrentBlockLabel('P');
+      }
+
+      if (sel.isCollapsed) {
         setSelectionStats(null);
         return;
       }
@@ -337,9 +516,16 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       setShowExportMenu(false);
       setShowLinkPopover(false);
       setShowHighlightBar(false);
+      setShowTextColorBar(false);
+      setShowCalloutBar(false);
+      setShowEmojiBar(false);
       setShowTableBar(false);
       setShowTocMenu(false);
       setShowVersionsBar(false);
+      setShowSlashMenu(false);
+      selectedImgRef.current = null;
+      setSelectedImgWidth(null);
+      setPreCopyPos(null);
       setEditorError(null);
       if (isDifferentNote && scrollContainerRef.current) {
         scrollContainerRef.current.scrollTop = 0;
@@ -361,6 +547,37 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     [allNotes, note?.id]
   );
 
+  const backlinkNotes = useMemo(() => {
+    if (!note) return [];
+    const markerHref = `nv-note:${note.id}`;
+    const markerAttr = `data-note-id="${note.id}"`;
+    return allNotes.filter(
+      (n) =>
+        !n.isTrashed &&
+        n.id !== note.id &&
+        (n.contentHtml.includes(markerHref) || n.contentHtml.includes(markerAttr))
+    );
+  }, [allNotes, note?.id]);
+
+  const allUniqueTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const n of allNotes) {
+      if (n.isTrashed) continue;
+      for (const t of n.tags) set.add(t);
+    }
+    return Array.from(set);
+  }, [allNotes]);
+
+  const tagSuggestions = useMemo(() => {
+    if (!note) return [];
+    return suggestTagsForNote(note, allUniqueTags);
+  }, [note, allUniqueTags]);
+
+  const splitReferenceNote = useMemo(
+    () => (splitNoteId ? allNotes.find((n) => n.id === splitNoteId) ?? null : null),
+    [allNotes, splitNoteId]
+  );
+
   if (!note) {
     return (
       <main className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-white dark:bg-slate-950">
@@ -369,7 +586,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             Selecione ou crie uma nota
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Suas anotações ficam disponíveis offline no navegador, sincronizadas no servidor local e compatíveis com o aplicativo desktop nativo.
+            Suas anotações ficam disponíveis offline no navegador, sincronizadas na nuvem e com histórico local.
           </p>
           <button
             type="button"
@@ -384,17 +601,18 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     );
   }
 
-  const canEdit = isEditing && !note.isTrashed;
+  const canEdit = isEditing && !note.isTrashed && !note.isLocked;
   const currentNotebook = notebooks.find((nb) => nb.id === note.notebookId);
   const words = countWords(note.contentText);
   const chars = note.contentText.length;
   const readMins = readingTimeMinutes(words);
+  const wordGoal = note.wordGoal && note.wordGoal > 0 ? note.wordGoal : null;
+  const wordGoalPct = wordGoal ? Math.min(100, Math.round((words / wordGoal) * 100)) : 0;
 
   function emitContentChange() {
     const el = editorRef.current;
     if (!el || !note || !canEdit) return;
 
-    // Ensure checkbox DOM attributes match live checked property so innerHTML persists state
     const checkboxes = el.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
     checkboxes.forEach((cb) => {
       if (cb.checked) {
@@ -426,6 +644,25 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       contentText: plain,
       hasChecklist,
     });
+
+    if (typewriterScroll) {
+      keepCaretCentered();
+    }
+  }
+
+  function keepCaretCentered() {
+    const container = scrollContainerRef.current;
+    const sel = window.getSelection();
+    if (!container || !sel || !sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    const rect = range.getBoundingClientRect();
+    if (!rect || rect.height === 0) return;
+    const containerRect = container.getBoundingClientRect();
+    const targetY = containerRect.top + containerRect.height * 0.45;
+    const delta = rect.top - targetY;
+    if (Math.abs(delta) > 48) {
+      container.scrollBy({ top: delta, behavior: 'smooth' });
+    }
   }
 
   function runCommand(command: string, value?: string) {
@@ -446,6 +683,53 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     emitContentChange();
   }
 
+  function convertSelectionLinesToChecklist() {
+    const el = editorRef.current;
+    if (!el || !canEdit) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) {
+      setEditorError('Selecione duas ou mais linhas de texto para converter em checklist.');
+      return;
+    }
+    const text = sel.toString();
+    const lines = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const html = lines
+      .map(
+        (line) =>
+          `<div class="nv-todo" data-checked="false"><input type="checkbox" /> <span class="nv-todo-text">${esc(
+            line
+          )}</span></div>`
+      )
+      .join('');
+    el.focus();
+    document.execCommand('insertHTML', false, `${html}<p><br></p>`);
+    emitContentChange();
+  }
+
+  function handleMoveActiveTodoToNote(targetNoteId: string) {
+    const row = activeTodoRowRef.current;
+    const target = linkableNotes.find((n) => n.id === targetNoteId);
+    if (!row || !target || !note || !canEdit) return;
+    const rowHtml = row.outerHTML;
+    row.remove();
+    emitContentChange();
+
+    const appendedHtml = sanitizeHtml(`${target.contentHtml || '<p></p>'}${rowHtml}`);
+    onUpdateNote(target.id, {
+      contentHtml: appendedHtml,
+      contentText: htmlToPlainText(appendedHtml),
+      hasChecklist: true,
+    });
+    activeTodoRowRef.current = null;
+    setActiveTodoText(null);
+    setMoveTodoTargetId('');
+  }
+
   function insertCodeBlock() {
     const el = editorRef.current;
     if (!el || !canEdit) return;
@@ -453,6 +737,52 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     const html = '<pre><code>// bloco de código</code></pre><p><br></p>';
     document.execCommand('insertHTML', false, html);
     emitContentChange();
+  }
+
+  function insertInlineCode() {
+    const el = editorRef.current;
+    if (!el || !canEdit) return;
+    el.focus();
+    const sel = window.getSelection();
+    const selectedText = sel && !sel.isCollapsed ? sel.toString() : 'código';
+    const safe = selectedText.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    document.execCommand('insertHTML', false, `<code>${safe}</code>&nbsp;`);
+    emitContentChange();
+  }
+
+  function insertCalloutBlock(variant: 'info' | 'tip' | 'warn' | 'important') {
+    const el = editorRef.current;
+    if (!el || !canEdit) return;
+    const titles = {
+      info: 'Nota:',
+      tip: 'Dica:',
+      warn: 'Atenção:',
+      important: 'Importante:',
+    };
+    el.focus();
+    const html = `<div class="nv-callout nv-callout-${variant}"><p><strong>${titles[variant]}</strong> Escreva aqui...</p></div><p><br></p>`;
+    document.execCommand('insertHTML', false, html);
+    emitContentChange();
+    setShowCalloutBar(false);
+  }
+
+  function insertAccordionBlock() {
+    const el = editorRef.current;
+    if (!el || !canEdit) return;
+    el.focus();
+    const html =
+      '<details open><summary>Seção recolhível</summary><p>Conteúdo detalhado aqui...</p></details><p><br></p>';
+    document.execCommand('insertHTML', false, html);
+    emitContentChange();
+  }
+
+  function insertEmojiText(ch: string) {
+    const el = editorRef.current;
+    if (!el || !canEdit) return;
+    el.focus();
+    document.execCommand('insertText', false, ch);
+    emitContentChange();
+    setShowEmojiBar(false);
   }
 
   function insertTimestamp() {
@@ -490,6 +820,19 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     }
     emitContentChange();
     setShowHighlightBar(false);
+  }
+
+  function applyTextColor(hexColor: string | null) {
+    const el = editorRef.current;
+    if (!el || !canEdit) return;
+    el.focus();
+    if (hexColor) {
+      document.execCommand('foreColor', false, hexColor);
+    } else {
+      document.execCommand('removeFormat');
+    }
+    emitContentChange();
+    setShowTextColorBar(false);
   }
 
   function insertTable(rowsCount: number, colsCount: number) {
@@ -583,14 +926,10 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     if (!el || !canEdit) return;
     const todos = Array.from(el.querySelectorAll<HTMLElement>('.nv-todo'));
     if (todos.length < 2) return;
-    // Group contiguous .nv-todo siblings so each checklist block stays in place
     let i = 0;
     while (i < todos.length) {
       const group: HTMLElement[] = [todos[i]];
-      while (
-        i + 1 < todos.length &&
-        todos[i].nextElementSibling === todos[i + 1]
-      ) {
+      while (i + 1 < todos.length && todos[i].nextElementSibling === todos[i + 1]) {
         i += 1;
         group.push(todos[i]);
       }
@@ -664,7 +1003,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
 
   function handleRestoreSnapshot(snapshot: NoteVersionSnapshot) {
     if (!note) return;
-    if (!isEditing) {
+    if (!isEditing && !note.isLocked) {
       onSetEditing(true);
     }
     const clean = sanitizeHtml(snapshot.contentHtml || '<p></p>');
@@ -730,8 +1069,168 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     }
   }
 
+  function executeSlashCommand(cmdId: (typeof SLASH_COMMANDS)[number]['id']) {
+    const el = editorRef.current;
+    if (!el || !canEdit) return;
+    setShowSlashMenu(false);
+
+    // Remove the trailing "/" character just typed
+    const sel = window.getSelection();
+    if (sel && sel.isCollapsed && sel.rangeCount) {
+      const range = sel.getRangeAt(0);
+      if (range.startContainer.nodeType === Node.TEXT_NODE) {
+        const textNode = range.startContainer as Text;
+        const val = textNode.nodeValue || '';
+        const slashPos = val.lastIndexOf('/', range.startOffset);
+        if (slashPos !== -1) {
+          textNode.nodeValue = val.slice(0, slashPos) + val.slice(range.startOffset);
+          const nextRange = document.createRange();
+          nextRange.setStart(textNode, slashPos);
+          nextRange.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(nextRange);
+        }
+      }
+    }
+
+    switch (cmdId) {
+      case 'h1':
+        runCommand('formatBlock', 'H1');
+        break;
+      case 'h2':
+        runCommand('formatBlock', 'H2');
+        break;
+      case 'h3':
+        runCommand('formatBlock', 'H3');
+        break;
+      case 'todo':
+        insertChecklistItem();
+        break;
+      case 'callout-info':
+        insertCalloutBlock('info');
+        break;
+      case 'callout-tip':
+        insertCalloutBlock('tip');
+        break;
+      case 'callout-warn':
+        insertCalloutBlock('warn');
+        break;
+      case 'accordion':
+        insertAccordionBlock();
+        break;
+      case 'table':
+        insertTable(3, 3);
+        break;
+      case 'code':
+        insertCodeBlock();
+        break;
+      case 'hr':
+        runCommand('insertHorizontalRule');
+        break;
+    }
+  }
+
+  function handleResizeSelectedImage(widthPct: string) {
+    const img = selectedImgRef.current;
+    if (!img || !canEdit) return;
+    img.style.width = widthPct;
+    img.style.height = 'auto';
+    setSelectedImgWidth(widthPct);
+    emitContentChange();
+  }
+
+  function handleToggleSpeak() {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window) || !note) {
+      setEditorError('Leitura em voz alta não suportada neste navegador.');
+      return;
+    }
+    if (isSpeaking) {
+      window.speechSynthesis.cancel();
+      setIsSpeaking(false);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const text = `${note.title || 'Nota sem título'}. ${note.contentText || ''}`.trim();
+    if (!text) return;
+    const utt = new SpeechSynthesisUtterance(text);
+    utt.lang = 'pt-BR';
+    utt.rate = 1.02;
+    utt.onend = () => setIsSpeaking(false);
+    utt.onerror = () => setIsSpeaking(false);
+    setIsSpeaking(true);
+    window.speechSynthesis.speak(utt);
+  }
+
+  function handleToggleDictation() {
+    if (!canEdit) return;
+    if (isDictating) {
+      speechRecRef.current?.stop();
+      setIsDictating(false);
+      return;
+    }
+    const g = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        continuous: boolean;
+        interimResults: boolean;
+        onresult: ((ev: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        continuous: boolean;
+        interimResults: boolean;
+        onresult: ((ev: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const Rec = g.SpeechRecognition || g.webkitSpeechRecognition;
+    if (!Rec) {
+      setEditorError('Ditado por voz não disponível neste navegador.');
+      return;
+    }
+    const rec = new Rec();
+    rec.lang = 'pt-BR';
+    rec.continuous = true;
+    rec.interimResults = false;
+    rec.onresult = (ev) => {
+      const results = Array.from(ev.results);
+      const last = results[results.length - 1];
+      if (last && last.isFinal) {
+        const spoken = last[0]?.transcript?.trim();
+        if (spoken && editorRef.current) {
+          editorRef.current.focus();
+          document.execCommand('insertText', false, `${spoken} `);
+          emitContentChange();
+        }
+      }
+    };
+    rec.onerror = () => setIsDictating(false);
+    rec.onend = () => setIsDictating(false);
+    speechRecRef.current = rec;
+    setIsDictating(true);
+    rec.start();
+  }
+
   function handleEditorClick(e: React.MouseEvent<HTMLDivElement>) {
     const target = e.target as HTMLElement;
+    if (target.tagName === 'IMG' && canEdit) {
+      const imgEl = target as HTMLImageElement;
+      selectedImgRef.current = imgEl;
+      setSelectedImgWidth(imgEl.style.width || '100%');
+      return;
+    }
+    if (selectedImgRef.current && target.tagName !== 'IMG') {
+      selectedImgRef.current = null;
+      setSelectedImgWidth(null);
+    }
+
     const anchorEl = target.closest('a');
     if (anchorEl) {
       const dataNoteId = anchorEl.getAttribute('data-note-id');
@@ -748,23 +1247,131 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         e.preventDefault();
         return;
       }
-      // Let browser toggle checked state, then persist attribute & save
       requestAnimationFrame(() => emitContentChange());
     }
   }
 
+  function handleEditorMouseMove(e: React.MouseEvent<HTMLDivElement>) {
+    if (canEdit) {
+      if (preCopyPos) setPreCopyPos(null);
+      return;
+    }
+    const target = e.target as HTMLElement;
+    const preEl = target.closest<HTMLPreElement>('pre');
+    if (!preEl || !scrollContainerRef.current) {
+      if (preCopyPos) {
+        hoveredPreRef.current = null;
+        setPreCopyPos(null);
+      }
+      return;
+    }
+    if (hoveredPreRef.current !== preEl) {
+      hoveredPreRef.current = preEl;
+      const preRect = preEl.getBoundingClientRect();
+      const wrapRect = scrollContainerRef.current.getBoundingClientRect();
+      setPreCopyPos({
+        top: Math.max(8, preRect.top - wrapRect.top + scrollContainerRef.current.scrollTop + 8),
+        right: Math.max(20, wrapRect.right - preRect.right + 8),
+      });
+      setPreCopied(false);
+    }
+  }
+
   function handleEditorKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
-    // Markdown-like quick typing shortcuts on Space
+    // Ctrl+; / Cmd+; inserts timestamp
+    if ((e.ctrlKey || e.metaKey) && e.key === ';') {
+      e.preventDefault();
+      insertTimestamp();
+      return;
+    }
+
+    // Slash menu navigation
+    if (showSlashMenu) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowSlashMenu(false);
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSlashIndex((i) => (i + 1) % SLASH_COMMANDS.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSlashIndex((i) => (i - 1 + SLASH_COMMANDS.length) % SLASH_COMMANDS.length);
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        executeSlashCommand(SLASH_COMMANDS[slashIndex].id);
+        return;
+      }
+    }
+
+    // Open Slash Menu when typing "/" on empty block
+    if (e.key === '/' && canEdit && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const sel = window.getSelection();
+      if (sel && sel.isCollapsed && sel.rangeCount) {
+        const range = sel.getRangeAt(0);
+        const container = range.startContainer;
+        const txtBefore =
+          container.nodeType === Node.TEXT_NODE
+            ? (container.nodeValue || '').slice(0, range.startOffset)
+            : '';
+        if (txtBefore.trim() === '') {
+          setSlashIndex(0);
+          setShowSlashMenu(true);
+        }
+      }
+    }
+
+    // Tab / Shift+Tab inside lists for Indent / Outdent
+    if (e.key === 'Tab' && canEdit) {
+      const sel = window.getSelection();
+      const anchor = sel?.anchorNode;
+      const el = anchor instanceof HTMLElement ? anchor : anchor?.parentElement;
+      if (el?.closest('ul, ol')) {
+        e.preventDefault();
+        runCommand(e.shiftKey ? 'outdent' : 'indent');
+        return;
+      }
+    }
+
+    // Markdown & inline code shortcuts on Space
     if (e.key === ' ' && canEdit && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const sel = window.getSelection();
       if (sel && sel.isCollapsed && sel.rangeCount) {
         const range = sel.getRangeAt(0);
         if (range.startContainer.nodeType === Node.TEXT_NODE) {
           const textNode = range.startContainer as Text;
+          const fullVal = textNode.nodeValue || '';
+          const fullBefore = fullVal.slice(0, range.startOffset);
+
+          // Inline `code` conversion
+          const codeMatch = fullBefore.match(/`([^`\n]{1,60})`$/);
+          if (codeMatch && !textNode.parentElement?.closest('pre, code')) {
+            e.preventDefault();
+            const beforeCode = fullBefore.slice(0, fullBefore.length - codeMatch[0].length);
+            const afterCursor = fullVal.slice(range.startOffset);
+            const safeCode = codeMatch[1]
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;');
+            textNode.nodeValue = beforeCode + afterCursor;
+            const insertAt = document.createRange();
+            insertAt.setStart(textNode, beforeCode.length);
+            insertAt.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(insertAt);
+            document.execCommand('insertHTML', false, `<code>${safeCode}</code>&nbsp;`);
+            emitContentChange();
+            return;
+          }
+
           const parentEl = textNode.parentElement;
           const blockEl = parentEl?.closest('p, div, h1, h2, h3, li');
           if (blockEl && !blockEl.classList.contains('nv-todo') && !blockEl.closest('pre, table')) {
-            const fullBefore = textNode.nodeValue?.slice(0, range.startOffset) || '';
             const trimmed = fullBefore.trim();
             const isAtBlockStart =
               blockEl.textContent?.trimStart().startsWith(trimmed) &&
@@ -773,35 +1380,35 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             if (isAtBlockStart && ['---', '#', '##', '###', '-', '*', '1.', '>', '[]', '[ ]'].includes(trimmed)) {
               if (trimmed === '---') {
                 e.preventDefault();
-                textNode.nodeValue = (textNode.nodeValue || '').slice(range.startOffset);
+                textNode.nodeValue = fullVal.slice(range.startOffset);
                 document.execCommand('insertHorizontalRule');
                 emitContentChange();
                 return;
               }
               if (trimmed === '#' || trimmed === '##' || trimmed === '###') {
                 e.preventDefault();
-                textNode.nodeValue = (textNode.nodeValue || '').slice(range.startOffset);
+                textNode.nodeValue = fullVal.slice(range.startOffset);
                 document.execCommand('formatBlock', false, trimmed === '#' ? 'H1' : trimmed === '##' ? 'H2' : 'H3');
                 emitContentChange();
                 return;
               }
               if (trimmed === '-' || trimmed === '*') {
                 e.preventDefault();
-                textNode.nodeValue = (textNode.nodeValue || '').slice(range.startOffset);
+                textNode.nodeValue = fullVal.slice(range.startOffset);
                 document.execCommand('insertUnorderedList');
                 emitContentChange();
                 return;
               }
               if (trimmed === '1.') {
                 e.preventDefault();
-                textNode.nodeValue = (textNode.nodeValue || '').slice(range.startOffset);
+                textNode.nodeValue = fullVal.slice(range.startOffset);
                 document.execCommand('insertOrderedList');
                 emitContentChange();
                 return;
               }
               if (trimmed === '>') {
                 e.preventDefault();
-                textNode.nodeValue = (textNode.nodeValue || '').slice(range.startOffset);
+                textNode.nodeValue = fullVal.slice(range.startOffset);
                 document.execCommand('formatBlock', false, 'BLOCKQUOTE');
                 emitContentChange();
                 return;
@@ -811,7 +1418,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                 const todo = document.createElement('div');
                 todo.className = 'nv-todo';
                 todo.setAttribute('data-checked', 'false');
-                const restText = (textNode.nodeValue || '').slice(range.startOffset);
+                const restText = fullVal.slice(range.startOffset);
                 todo.innerHTML = '<input type="checkbox" /> <span class="nv-todo-text"></span>';
                 const span = todo.querySelector('.nv-todo-text')!;
                 if (restText) {
@@ -845,7 +1452,6 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         const textSpan = todoRow.querySelector('.nv-todo-text');
         const currentText = textSpan?.textContent?.trim() || '';
         if (!currentText) {
-          // Exit checklist on empty line
           const p = document.createElement('p');
           p.innerHTML = '<br>';
           todoRow.replaceWith(p);
@@ -898,19 +1504,28 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         setEditorError('Use apenas links http://, https:// ou mailto:.');
         return;
       }
-      const label = (linkText.trim() || parsed.href)
+      const label = (linkText.trim() || parsed.hostname || parsed.href)
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;');
       const safeHref = parsed.href.replace(/"/g, '&quot;');
       editorRef.current?.focus();
-      document.execCommand(
-        'insertHTML',
-        false,
-        `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${label}</a>`
-      );
+      if (linkAsCard) {
+        document.execCommand(
+          'insertHTML',
+          false,
+          `<div class="nv-callout nv-callout-info"><p><strong>🔗 <a href="${safeHref}" target="_blank" rel="noopener noreferrer">${label}</a></strong><br><span>${safeHref}</span></p></div><p><br></p>`
+        );
+      } else {
+        document.execCommand(
+          'insertHTML',
+          false,
+          `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${label}</a>`
+        );
+      }
       emitContentChange();
       setLinkUrl('');
       setLinkText('');
+      setLinkAsCard(false);
       setShowLinkPopover(false);
       setEditorError(null);
     } catch {
@@ -1002,21 +1617,8 @@ export const RichEditor: React.FC<RichEditorProps> = ({
 
   function handleExportHtml() {
     if (!note) return;
-    const safeTitle = (note.title || 'nota').replace(/[^a-z0-9\-_]+/gi, '-').toLowerCase();
-    const escapedTitle = (note.title || 'Nota sem título').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const docHtml = `<!doctype html>
-<html lang="pt-BR">
-<head>
-<meta charset="utf-8" />
-<title>${escapedTitle}</title>
-<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:3rem auto;padding:0 1.5rem;line-height:1.7;color:#0f172a}h1,h2,h3{line-height:1.25}blockquote{border-left:3px solid #cbd5e1;padding-left:1rem;color:#475569}pre{background:#0f172a;color:#e2e8f0;padding:1rem;border-radius:8px;overflow:auto}</style>
-</head>
-<body>
-<h1>${escapedTitle}</h1>
-${sanitizeHtml(note.contentHtml)}
-</body>
-</html>`;
-    triggerDownload(`${safeTitle}.html`, docHtml, 'text/html;charset=utf-8');
+    exportStyledNoteHtml(note, currentNotebook?.name || 'Geral');
+    setShowExportMenu(false);
   }
 
   async function handleCopyPlainText() {
@@ -1082,7 +1684,7 @@ ${sanitizeHtml(note.contentHtml)}
   return (
     <main className="relative flex-1 flex flex-col h-full min-w-0 bg-white dark:bg-slate-950 print:h-auto print:overflow-visible print:bg-white print:text-slate-900">
       {/* Top Breadcrumb & Actions Bar */}
-      <header className="flex items-center justify-between gap-4 px-4 sm:px-6 h-14 border-b border-slate-200 dark:border-slate-800 shrink-0 print:hidden">
+      <header className="flex items-center justify-between gap-2 sm:gap-3 px-4 sm:px-6 h-14 border-b border-slate-200 dark:border-slate-800 shrink-0 print:hidden">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -1098,25 +1700,33 @@ ${sanitizeHtml(note.contentHtml)}
             disabled={!canEdit}
             onChange={(e) => onUpdateNote(note.id, { notebookId: e.target.value })}
             aria-label="Caderno da nota"
-            className="text-xs font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-2.5 py-1.5 focus:outline-none focus:border-emerald-600 max-w-[180px] truncate disabled:opacity-80"
+            className="text-xs font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-2.5 py-1.5 focus:outline-none focus:border-emerald-600 max-w-[155px] truncate disabled:opacity-80"
           >
             {notebooks.map((nb) => (
               <option key={nb.id} value={nb.id}>
+                {nb.icon ? `${nb.icon} ` : ''}
                 {nb.name}
               </option>
             ))}
           </select>
 
-          <span className="hidden sm:inline text-xs text-slate-400" aria-hidden="true">
-            /
+          <span className="hidden xl:inline text-xs text-slate-500 dark:text-slate-400 truncate max-w-[170px]">
+            {note.isLocked
+              ? 'Nota travada (somente leitura)'
+              : !canEdit && !note.isTrashed
+              ? 'Somente leitura'
+              : saveLabel}
           </span>
-          <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400 truncate max-w-[200px]">
-            {!canEdit && !note.isTrashed ? 'Protegida (somente leitura)' : saveLabel}
-          </span>
+
+          {isFocusMode && (
+            <div className="hidden md:flex ml-2">
+              <PomodoroWidget />
+            </div>
+          )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0 relative">
-          {!note.isTrashed && (
+        <div className="flex items-center gap-1 shrink-0 relative">
+          {!note.isTrashed && !note.isLocked && (
             <button
               type="button"
               onClick={() => {
@@ -1124,12 +1734,13 @@ ${sanitizeHtml(note.contentHtml)}
                 onSetEditing(next);
                 if (!next) {
                   setShowLinkPopover(false);
+                  setShowSlashMenu(false);
                 } else {
                   requestAnimationFrame(() => editorRef.current?.focus());
                 }
               }}
-              title={isEditing ? 'Bloquear edição para proteger a nota' : 'Desbloquear para editar'}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+              title={isEditing ? 'Pausar edição (modo leitura)' : 'Editar esta nota'}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                 isEditing
                   ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white'
                   : 'border-emerald-600/60 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-500/60 dark:text-emerald-300 dark:hover:bg-emerald-950/40'
@@ -1137,8 +1748,8 @@ ${sanitizeHtml(note.contentHtml)}
             >
               {isEditing ? (
                 <>
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Bloquear</span>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Concluir</span>
                 </>
               ) : (
                 <>
@@ -1152,9 +1763,32 @@ ${sanitizeHtml(note.contentHtml)}
           {!note.isTrashed && (
             <button
               type="button"
+              onClick={() => {
+                const nextLocked = !note.isLocked;
+                if (nextLocked && isEditing) onSetEditing(false);
+                onUpdateNote(note.id, { isLocked: nextLocked });
+              }}
+              title={
+                note.isLocked
+                  ? 'Destravar nota para permitir edições'
+                  : 'Travar nota em somente leitura permanente'
+              }
+              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                note.isLocked
+                  ? 'border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                  : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
+              }`}
+            >
+              {note.isLocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+            </button>
+          )}
+
+          {!note.isTrashed && (
+            <button
+              type="button"
               onClick={() => onUpdateNote(note.id, { isPinned: !note.isPinned })}
               title={note.isPinned ? 'Desafixar nota do topo' : 'Fixar nota no topo'}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
                 note.isPinned
                   ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
                   : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
@@ -1165,15 +1799,34 @@ ${sanitizeHtml(note.contentHtml)}
                   note.isPinned ? 'fill-emerald-600 text-emerald-600 dark:fill-emerald-400 dark:text-emerald-400' : ''
                 }`}
               />
-              <span className="hidden lg:inline">{note.isPinned ? 'Fixada' : 'Fixar'}</span>
             </button>
           )}
 
           <button
             type="button"
+            onClick={() => {
+              if (splitNoteId) {
+                setSplitNoteId(null);
+              } else if (linkableNotes.length > 0) {
+                setSplitNoteId(linkableNotes[0].id);
+              }
+            }}
+            disabled={linkableNotes.length === 0}
+            title="Comparar com outra nota lado a lado"
+            className={`hidden lg:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 ${
+              splitNoteId
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
+            }`}
+          >
+            <Columns2 className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
             onClick={onToggleFocusMode}
-            title={isFocusMode ? 'Mostrar painéis laterais' : 'Modo Foco (tela inteira)'}
-            className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+            title={isFocusMode ? 'Mostrar painéis laterais' : 'Modo Foco (tela inteira + Pomodoro)'}
+            className={`hidden md:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
               isFocusMode
                 ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
                 : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
@@ -1184,14 +1837,13 @@ ${sanitizeHtml(note.contentHtml)}
             ) : (
               <PanelLeftClose className="w-3.5 h-3.5" />
             )}
-            <span className="hidden xl:inline">{isFocusMode ? 'Painéis' : 'Foco'}</span>
           </button>
 
           <button
             type="button"
             onClick={togglePageWidth}
             title={pageWidth === 'full' ? 'Centralizar coluna de leitura' : 'Ajustar texto à largura total'}
-            className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+            className={`hidden md:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
               pageWidth === 'centered'
                 ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
                 : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
@@ -1202,15 +1854,14 @@ ${sanitizeHtml(note.contentHtml)}
             ) : (
               <Minimize2 className="w-3.5 h-3.5" />
             )}
-            <span className="hidden xl:inline">{pageWidth === 'centered' ? 'Ajustar' : 'Centralizar'}</span>
           </button>
 
           <button
             type="button"
             onClick={cycleFontSize}
-            title={`Tamanho da fonte: ${fontSize === 'sm' ? 'Pequena' : fontSize === 'md' ? 'Média' : 'Grande'} (clique para alternar)`}
+            title={`Tamanho da fonte: ${fontSize === 'sm' ? 'Pequena' : fontSize === 'md' ? 'Média' : 'Grande'}`}
             aria-label="Alternar tamanho da fonte"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors whitespace-nowrap shrink-0"
           >
             <Type className="w-3.5 h-3.5" />
             <span className="font-mono text-[11px]">
@@ -1232,9 +1883,9 @@ ${sanitizeHtml(note.contentHtml)}
                 return next;
               });
             }}
-            title="Buscar e substituir na nota (Ctrl+F)"
-            aria-label="Buscar na nota"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+            title="Localizar e substituir na nota (Ctrl+F)"
+            aria-label="Localizar na nota"
+            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
               showFindBar
                 ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
                 : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
@@ -1250,7 +1901,7 @@ ${sanitizeHtml(note.contentHtml)}
                 onClick={() => setShowTocMenu((v) => !v)}
                 title="Índice rápido dos títulos da nota"
                 aria-label="Índice da nota"
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
                   showTocMenu
                     ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
                     : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
@@ -1284,51 +1935,58 @@ ${sanitizeHtml(note.contentHtml)}
             type="button"
             onClick={() => onUpdateNote(note.id, { isFavorite: !note.isFavorite })}
             title={note.isFavorite ? 'Remover dos favoritos' : 'Favoritar nota'}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
               note.isFavorite
                 ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
                 : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
             }`}
           >
             <Star className={`w-3.5 h-3.5 ${note.isFavorite ? 'fill-amber-500 text-amber-500' : ''}`} />
-            <span className="hidden lg:inline">{note.isFavorite ? 'Favorita' : 'Favoritar'}</span>
           </button>
 
           <button
             type="button"
-            onClick={handleSendByEmail}
-            title="Enviar nota por e-mail"
-            aria-label="Enviar nota por e-mail"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors whitespace-nowrap shrink-0"
+            onClick={handleToggleSpeak}
+            title={isSpeaking ? 'Parar leitura em voz alta' : 'Ouvir nota em voz alta'}
+            aria-label="Ouvir nota"
+            className={`hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+              isSpeaking
+                ? 'border-emerald-400 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
+            }`}
           >
-            <Mail className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">E-mail</span>
+            {isSpeaking ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
           </button>
 
-          <button
-            type="button"
-            onClick={() => window.print()}
-            title="Imprimir ou salvar em PDF"
-            aria-label="Imprimir ou salvar em PDF"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">Imprimir</span>
-          </button>
+          {!note.isTrashed && (
+            <button
+              type="button"
+              onClick={() => onUpdateNote(note.id, { isArchived: !note.isArchived })}
+              title={note.isArchived ? 'Desarquivar nota' : 'Arquivar nota'}
+              aria-label={note.isArchived ? 'Desarquivar nota' : 'Arquivar nota'}
+              className={`hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                note.isArchived
+                  ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                  : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
+              }`}
+            >
+              {note.isArchived ? <ArchiveRestore className="w-3.5 h-3.5" /> : <Archive className="w-3.5 h-3.5" />}
+            </button>
+          )}
 
-          {/* Export Dropdown */}
+          {/* Export & More Menu */}
           <div className="relative">
             <button
               type="button"
               onClick={() => setShowExportMenu((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{copiedNotice ? 'Copiado!' : 'Exportar'}</span>
               <ChevronDown className="w-3 h-3 opacity-60" />
             </button>
             {showExportMenu && (
-              <div className="absolute right-0 mt-1.5 w-56 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg py-1 z-30">
+              <div className="absolute right-0 mt-1.5 w-60 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg py-1 z-30">
                 <button
                   type="button"
                   onClick={handleSendByEmail}
@@ -1355,6 +2013,19 @@ ${sanitizeHtml(note.contentHtml)}
                     type="button"
                     onClick={() => {
                       setShowExportMenu(false);
+                      onSaveAsTemplate(note);
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                  >
+                    <Plus className="w-3.5 h-3.5 opacity-70 shrink-0" />
+                    <span>Salvar como modelo pessoal</span>
+                  </button>
+                )}
+                {!note.isTrashed && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
                       setVersionsList(loadNoteVersions(note.id));
                       setShowVersionsBar((v) => !v);
                     }}
@@ -1364,6 +2035,7 @@ ${sanitizeHtml(note.contentHtml)}
                     <span>Histórico de versões</span>
                   </button>
                 )}
+                <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
                 <button
                   type="button"
                   onClick={handleExportMarkdown}
@@ -1376,7 +2048,17 @@ ${sanitizeHtml(note.contentHtml)}
                   onClick={handleExportHtml}
                   className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
-                  Baixar HTML (.html)
+                  Baixar HTML estilizado (.html)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowExportMenu(false);
+                    exportNoteAsPng(note, currentNotebook?.name || 'Geral');
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Exportar cartão PNG (.png)
                 </button>
                 <button
                   type="button"
@@ -1384,9 +2066,10 @@ ${sanitizeHtml(note.contentHtml)}
                     setShowExportMenu(false);
                     window.print();
                   }}
-                  className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
                 >
-                  Imprimir / Salvar em PDF
+                  <Printer className="w-3.5 h-3.5 opacity-70 shrink-0" />
+                  <span>Imprimir / Salvar em PDF</span>
                 </button>
                 <button
                   type="button"
@@ -1412,10 +2095,9 @@ ${sanitizeHtml(note.contentHtml)}
                 type="button"
                 onClick={() => onMoveToTrash(note.id)}
                 title="Mover para lixeira"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-red-600 hover:border-red-200 dark:hover:border-red-900 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-red-600 hover:border-red-200 dark:hover:border-red-900 transition-colors whitespace-nowrap shrink-0"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">Excluir</span>
               </button>
             )
           ) : (
@@ -1451,24 +2133,43 @@ ${sanitizeHtml(note.contentHtml)}
         </div>
       </header>
 
-      {/* Read-Only Protection Banner */}
-      {!note.isTrashed && !isEditing && (
+      {/* Locked / Read-Only Protection Banner */}
+      {!note.isTrashed && (!isEditing || note.isLocked) && (
         <div className="px-4 sm:px-6 py-2 bg-amber-50/80 dark:bg-amber-950/25 border-b border-amber-200/80 dark:border-amber-900/60 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-3 shrink-0 print:hidden">
           <span className="flex items-center gap-2 truncate">
             <Lock className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Modo leitura ativado — texto protegido contra toques acidentais.</span>
+            <span className="truncate">
+              {note.isLocked
+                ? 'Nota travada em modo somente leitura. Destrave para fazer alterações.'
+                : 'Modo leitura ativado — texto protegido contra toques acidentais.'}
+            </span>
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              onSetEditing(true);
-              requestAnimationFrame(() => editorRef.current?.focus());
-            }}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-semibold whitespace-nowrap shrink-0 transition-colors"
-          >
-            <Pencil className="w-3 h-3" />
-            <span>Habilitar edição</span>
-          </button>
+          {note.isLocked ? (
+            <button
+              type="button"
+              onClick={() => {
+                onUpdateNote(note.id, { isLocked: false });
+                onSetEditing(true);
+                requestAnimationFrame(() => editorRef.current?.focus());
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-semibold whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Unlock className="w-3 h-3" />
+              <span>Destravar e editar</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                onSetEditing(true);
+                requestAnimationFrame(() => editorRef.current?.focus());
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-semibold whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Pencil className="w-3 h-3" />
+              <span>Habilitar edição</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -1479,9 +2180,16 @@ ${sanitizeHtml(note.contentHtml)}
         </div>
       )}
 
-      {/* Formatting Toolbar (only visible when unlocked for editing) */}
+      {/* Formatting Toolbar */}
       {canEdit && (
         <div className="relative flex items-center gap-1 px-4 sm:px-6 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 overflow-x-auto shrink-0 print:hidden">
+          <span
+            title="Bloco atual"
+            className="px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-200 shrink-0 mr-1"
+          >
+            {currentBlockLabel}
+          </span>
+
           <ToolbarBtn onClick={() => runCommand('undo')} title="Desfazer">
             <Undo2 className="w-4 h-4" />
           </ToolbarBtn>
@@ -1496,6 +2204,9 @@ ${sanitizeHtml(note.contentHtml)}
           </ToolbarBtn>
           <ToolbarBtn onClick={() => runCommand('formatBlock', 'H2')} title="Título 2">
             <Heading2 className="w-4 h-4" />
+          </ToolbarBtn>
+          <ToolbarBtn onClick={() => runCommand('formatBlock', 'H3')} title="Título 3">
+            <Heading3 className="w-4 h-4" />
           </ToolbarBtn>
           <ToolbarBtn onClick={() => runCommand('formatBlock', 'P')} title="Parágrafo normal">
             <span className="text-xs font-semibold px-0.5">P</span>
@@ -1515,26 +2226,17 @@ ${sanitizeHtml(note.contentHtml)}
           <ToolbarBtn onClick={() => runCommand('strikeThrough')} title="Tachado">
             <Strikethrough className="w-4 h-4" />
           </ToolbarBtn>
+          <ToolbarBtn onClick={insertInlineCode} title="Código em linha (`texto`)">
+            <Code className="w-4 h-4" />
+          </ToolbarBtn>
           <ToolbarBtn
-            onClick={() => setShowHighlightBar((v) => !v)}
-            title="Marca-texto (destacar texto)"
+            onClick={() => {
+              setShowHighlightBar((v) => !v);
+              setShowTextColorBar(false);
+            }}
+            title="Marca-texto"
           >
             <Highlighter className="w-4 h-4" />
-          </ToolbarBtn>
-
-          <Divider />
-
-          <ToolbarBtn onClick={() => runCommand('justifyLeft')} title="Alinhar à esquerda">
-            <AlignLeft className="w-4 h-4" />
-          </ToolbarBtn>
-          <ToolbarBtn onClick={() => runCommand('justifyCenter')} title="Centralizar texto">
-            <AlignCenter className="w-4 h-4" />
-          </ToolbarBtn>
-          <ToolbarBtn onClick={() => runCommand('justifyRight')} title="Alinhar à direita">
-            <AlignRight className="w-4 h-4" />
-          </ToolbarBtn>
-          <ToolbarBtn onClick={() => runCommand('justifyFull')} title="Justificar texto">
-            <AlignJustify className="w-4 h-4" />
           </ToolbarBtn>
 
           <Divider />
@@ -1548,64 +2250,131 @@ ${sanitizeHtml(note.contentHtml)}
           <ToolbarBtn onClick={insertChecklistItem} title="Lista de tarefas (Checklist)">
             <CheckSquare className="w-4 h-4" />
           </ToolbarBtn>
-          {note.hasChecklist && (
-            <>
-              <ToolbarBtn
-                onClick={sortChecklistCompletedToBottom}
-                title="Mover tarefas concluídas para o final"
-              >
-                <ArrowDownWideNarrow className="w-4 h-4" />
-              </ToolbarBtn>
-              <ToolbarBtn
-                onClick={clearCompletedChecklistItems}
-                title="Remover tarefas concluídas"
-              >
-                <ListX className="w-4 h-4" />
-              </ToolbarBtn>
-            </>
-          )}
 
           <Divider />
 
-          <ToolbarBtn onClick={() => runCommand('formatBlock', 'BLOCKQUOTE')} title="Citação">
-            <Quote className="w-4 h-4" />
-          </ToolbarBtn>
-          <ToolbarBtn onClick={insertCodeBlock} title="Bloco de código">
-            <Code2 className="w-4 h-4" />
-          </ToolbarBtn>
-          <ToolbarBtn onClick={() => runCommand('insertHorizontalRule')} title="Linha divisória">
-            <Minus className="w-4 h-4" />
-          </ToolbarBtn>
-
-          <Divider />
-
-          <ToolbarBtn
-            onClick={() => setShowTableBar((v) => !v)}
-            title="Inserir tabela"
-          >
+          <ToolbarBtn onClick={() => setShowTableBar((v) => !v)} title="Tabela">
             <Table2 className="w-4 h-4" />
           </ToolbarBtn>
-          <ToolbarBtn
-            onClick={() => setShowLinkPopover((v) => !v)}
-            title="Inserir link"
-          >
+          <ToolbarBtn onClick={() => setShowLinkPopover((v) => !v)} title="Inserir link">
             <Link2 className="w-4 h-4" />
           </ToolbarBtn>
-          <ToolbarBtn
-            onClick={() => fileInputRef.current?.click()}
-            title="Inserir imagem do dispositivo"
-          >
+          <ToolbarBtn onClick={() => fileInputRef.current?.click()} title="Inserir imagem">
             <ImagePlus className="w-4 h-4" />
           </ToolbarBtn>
 
-          <Divider />
+          {compactToolbar && (
+            <ToolbarBtn
+              onClick={() => setShowMoreTools((v) => !v)}
+              title="Mais ferramentas de formatação"
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </ToolbarBtn>
+          )}
 
-          <ToolbarBtn onClick={insertTimestamp} title="Inserir data e hora atual">
-            <Clock className="w-4 h-4" />
-          </ToolbarBtn>
-          <ToolbarBtn onClick={clearFormatting} title="Limpar formatação do texto selecionado">
-            <RemoveFormatting className="w-4 h-4" />
-          </ToolbarBtn>
+          {(!compactToolbar || showMoreTools) && (
+            <>
+              <Divider />
+              <ToolbarBtn
+                onClick={() => {
+                  setShowTextColorBar((v) => !v);
+                  setShowHighlightBar(false);
+                }}
+                title="Cor do texto"
+              >
+                <Palette className="w-4 h-4" />
+              </ToolbarBtn>
+              <ToolbarBtn onClick={() => runCommand('subscript')} title="Subscrito">
+                <Subscript className="w-4 h-4" />
+              </ToolbarBtn>
+              <ToolbarBtn onClick={() => runCommand('superscript')} title="Sobrescrito">
+                <Superscript className="w-4 h-4" />
+              </ToolbarBtn>
+
+              <Divider />
+
+              <ToolbarBtn onClick={() => runCommand('justifyLeft')} title="Alinhar à esquerda">
+                <AlignLeft className="w-4 h-4" />
+              </ToolbarBtn>
+              <ToolbarBtn onClick={() => runCommand('justifyCenter')} title="Centralizar texto">
+                <AlignCenter className="w-4 h-4" />
+              </ToolbarBtn>
+              <ToolbarBtn onClick={() => runCommand('justifyRight')} title="Alinhar à direita">
+                <AlignRight className="w-4 h-4" />
+              </ToolbarBtn>
+              <ToolbarBtn onClick={() => runCommand('justifyFull')} title="Justificar texto">
+                <AlignJustify className="w-4 h-4" />
+              </ToolbarBtn>
+              <ToolbarBtn onClick={() => runCommand('indent')} title="Aumentar recuo (Tab)">
+                <IndentIncrease className="w-4 h-4" />
+              </ToolbarBtn>
+              <ToolbarBtn onClick={() => runCommand('outdent')} title="Diminuir recuo (Shift+Tab)">
+                <IndentDecrease className="w-4 h-4" />
+              </ToolbarBtn>
+
+              <Divider />
+
+              <ToolbarBtn
+                onClick={convertSelectionLinesToChecklist}
+                title="Transformar linhas selecionadas em checklist"
+              >
+                <Plus className="w-4 h-4" />
+              </ToolbarBtn>
+              {note.hasChecklist && (
+                <>
+                  <ToolbarBtn
+                    onClick={sortChecklistCompletedToBottom}
+                    title="Mover tarefas concluídas para o final"
+                  >
+                    <ArrowDownWideNarrow className="w-4 h-4" />
+                  </ToolbarBtn>
+                  <ToolbarBtn
+                    onClick={clearCompletedChecklistItems}
+                    title="Remover tarefas concluídas"
+                  >
+                    <ListX className="w-4 h-4" />
+                  </ToolbarBtn>
+                </>
+              )}
+
+              <Divider />
+
+              <ToolbarBtn onClick={() => runCommand('formatBlock', 'BLOCKQUOTE')} title="Citação">
+                <Quote className="w-4 h-4" />
+              </ToolbarBtn>
+              <ToolbarBtn onClick={() => setShowCalloutBar((v) => !v)} title="Bloco Callout destacado">
+                <MessageSquareWarning className="w-4 h-4" />
+              </ToolbarBtn>
+              <ToolbarBtn onClick={insertAccordionBlock} title="Bloco expansível (Acordeão)">
+                <ChevronsUpDown className="w-4 h-4" />
+              </ToolbarBtn>
+              <ToolbarBtn onClick={insertCodeBlock} title="Bloco de código">
+                <Code2 className="w-4 h-4" />
+              </ToolbarBtn>
+              <ToolbarBtn onClick={() => runCommand('insertHorizontalRule')} title="Linha divisória">
+                <Minus className="w-4 h-4" />
+              </ToolbarBtn>
+              <ToolbarBtn onClick={() => setShowEmojiBar((v) => !v)} title="Emojis e símbolos">
+                <Smile className="w-4 h-4" />
+              </ToolbarBtn>
+              <ToolbarBtn onClick={insertTimestamp} title="Inserir data e hora (Ctrl+;)">
+                <Clock className="w-4 h-4" />
+              </ToolbarBtn>
+              <ToolbarBtn
+                onClick={handleToggleDictation}
+                title={isDictating ? 'Parar ditado por voz' : 'Ditar texto por voz (pt-BR)'}
+              >
+                {isDictating ? (
+                  <MicOff className="w-4 h-4 text-red-600 animate-pulse" />
+                ) : (
+                  <Mic className="w-4 h-4" />
+                )}
+              </ToolbarBtn>
+              <ToolbarBtn onClick={clearFormatting} title="Limpar formatação">
+                <RemoveFormatting className="w-4 h-4" />
+              </ToolbarBtn>
+            </>
+          )}
 
           <input
             ref={fileInputRef}
@@ -1614,6 +2383,142 @@ ${sanitizeHtml(note.contentHtml)}
             onChange={handleImageUpload}
             className="hidden"
           />
+        </div>
+      )}
+
+      {/* Selected Image Resize Floating Bar */}
+      {canEdit && selectedImgWidth && (
+        <div className="flex items-center gap-2 px-4 sm:px-6 py-1.5 bg-emerald-50/70 dark:bg-emerald-950/30 border-b border-emerald-200 dark:border-emerald-900 text-xs shrink-0 print:hidden">
+          <span className="font-medium text-emerald-800 dark:text-emerald-300">
+            Largura da imagem ({selectedImgWidth}):
+          </span>
+          {['25%', '50%', '75%', '100%'].map((pct) => (
+            <button
+              key={pct}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                handleResizeSelectedImage(pct);
+              }}
+              className={`px-2 py-0.5 rounded border font-mono text-[11px] ${
+                selectedImgWidth === pct
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900'
+              }`}
+            >
+              {pct}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              selectedImgRef.current = null;
+              setSelectedImgWidth(null);
+            }}
+            className="ml-auto text-slate-400 hover:text-slate-700"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Move Active Checklist Task To Another Note */}
+      {canEdit && activeTodoText && linkableNotes.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 px-4 sm:px-6 py-1.5 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-xs shrink-0 print:hidden">
+          <ArrowRightLeft className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+          <span className="text-slate-600 dark:text-slate-300 truncate max-w-[220px]">
+            Mover "{activeTodoText}" para:
+          </span>
+          <select
+            value={moveTodoTargetId}
+            onChange={(e) => setMoveTodoTargetId(e.target.value)}
+            className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs max-w-[200px]"
+          >
+            <option value="">Selecionar nota destino...</option>
+            {linkableNotes.map((n) => (
+              <option key={n.id} value={n.id}>
+                {n.title.trim() || 'Nota sem título'}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={!moveTodoTargetId}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              if (moveTodoTargetId) handleMoveActiveTodoToNote(moveTodoTargetId);
+            }}
+            className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-semibold"
+          >
+            Mover tarefa
+          </button>
+        </div>
+      )}
+
+      {/* Callout Picker */}
+      {canEdit && showCalloutBar && (
+        <div className="flex flex-wrap items-center gap-2 px-4 sm:px-6 py-2 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-xs shrink-0 print:hidden">
+          <span className="text-slate-500 font-medium">Inserir bloco Callout:</span>
+          {[
+            { v: 'info' as const, label: 'Nota (Azul)' },
+            { v: 'tip' as const, label: 'Dica (Verde)' },
+            { v: 'warn' as const, label: 'Alerta (Âmbar)' },
+            { v: 'important' as const, label: 'Importante (Vermelho)' },
+          ].map((c) => (
+            <button
+              key={c.v}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                insertCalloutBlock(c.v);
+              }}
+              className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-500"
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Emoji & Symbol Picker */}
+      {canEdit && showEmojiBar && (
+        <div className="flex flex-wrap items-center gap-1.5 px-4 sm:px-6 py-2 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-xs shrink-0 print:hidden">
+          {QUICK_EMOJIS.map((em) => (
+            <button
+              key={em}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                insertEmojiText(em);
+              }}
+              className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-sm"
+            >
+              {em}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Text Color Bar */}
+      {canEdit && showTextColorBar && (
+        <div className="flex flex-wrap items-center gap-2 px-4 sm:px-6 py-2 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-xs shrink-0 print:hidden">
+          <span className="text-slate-500 font-medium">Cor do texto:</span>
+          {TEXT_COLOR_OPTIONS.map((opt) => (
+            <button
+              key={opt.label}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                applyTextColor(opt.color);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-500"
+            >
+              {opt.color && (
+                <span className="w-3 h-3 rounded-full" style={{ backgroundColor: opt.color }} />
+              )}
+              <span>{opt.label}</span>
+            </button>
+          ))}
         </div>
       )}
 
@@ -1755,7 +2660,7 @@ ${sanitizeHtml(note.contentHtml)}
             }}
             className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
           >
-            Inserir tabela
+            Inserir
           </button>
           <button
             type="button"
@@ -1821,7 +2726,7 @@ ${sanitizeHtml(note.contentHtml)}
         </div>
       )}
 
-      {/* Inline Link & Internal Note Link Popover */}
+      {/* Inline Link & Link Card Popover */}
       {showLinkPopover && (
         <div className="flex flex-col gap-2 px-4 sm:px-6 py-2.5 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-xs shrink-0 print:hidden">
           <form onSubmit={handleAddLink} className="flex flex-wrap items-center gap-2">
@@ -1831,15 +2736,24 @@ ${sanitizeHtml(note.contentHtml)}
               onChange={(e) => setLinkUrl(e.target.value)}
               placeholder="https://exemplo.com"
               autoFocus
-              className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 w-56 focus:outline-none focus:border-emerald-600"
+              className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 w-52 focus:outline-none focus:border-emerald-600"
             />
             <input
               type="text"
               value={linkText}
               onChange={(e) => setLinkText(e.target.value)}
-              placeholder="Texto do link (opcional)"
-              className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 w-44 focus:outline-none focus:border-emerald-600"
+              placeholder="Título do link (opcional)"
+              className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 w-40 focus:outline-none focus:border-emerald-600"
             />
+            <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={linkAsCard}
+                onChange={(e) => setLinkAsCard(e.target.checked)}
+                className="w-3.5 h-3.5 accent-emerald-600"
+              />
+              <span>Cartão de link</span>
+            </label>
             <button
               type="submit"
               className="px-3 py-1.5 rounded bg-emerald-600 text-white font-medium hover:bg-emerald-700"
@@ -1947,119 +2861,310 @@ ${sanitizeHtml(note.contentHtml)}
         </div>
       )}
 
-      {/* Editable Document Area */}
-      <div
-        ref={scrollContainerRef}
-        onScroll={(e) => {
-          const top = e.currentTarget.scrollTop;
-          setShowBackToTop(top > 240);
-        }}
-        className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 print:overflow-visible print:p-0"
-      >
-        <div className={pageWidth === 'centered' ? 'max-w-3xl mx-auto print:max-w-none' : 'w-full'}>
-          <input
-            type="text"
-            value={note.title}
-            readOnly={!canEdit}
-            disabled={note.isTrashed}
-            onChange={(e) => onUpdateNote(note.id, { title: e.target.value })}
-            placeholder="Título da nota"
-            className="w-full font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white print:text-slate-900 bg-transparent border-none focus:outline-none placeholder:text-slate-300 dark:placeholder:text-slate-700 mb-3"
-          />
+      {/* Main Content + Optional Split Reference View */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Editable Document Area */}
+        <div
+          ref={scrollContainerRef}
+          onScroll={(e) => {
+            const top = e.currentTarget.scrollTop;
+            setShowBackToTop(top > 240);
+          }}
+          className="relative flex-1 overflow-y-auto px-4 sm:px-6 py-5 print:overflow-visible print:p-0"
+        >
+          {/* Floating Copy Button on Code Blocks in Read Mode */}
+          {!canEdit && preCopyPos && (
+            <button
+              type="button"
+              onClick={async () => {
+                const codeText = hoveredPreRef.current?.textContent || '';
+                try {
+                  await navigator.clipboard.writeText(codeText);
+                  setPreCopied(true);
+                  setTimeout(() => setPreCopied(false), 1800);
+                } catch {
+                  // Ignore clipboard issues
+                }
+              }}
+              style={{ top: `${preCopyPos.top}px`, right: `${preCopyPos.right}px` }}
+              className="absolute z-20 inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-medium border border-slate-600 shadow print:hidden"
+            >
+              <Copy className="w-3 h-3" />
+              <span>{preCopied ? 'Copiado!' : 'Copiar código'}</span>
+            </button>
+          )}
 
-          {/* Interactive Tags & Due Date Bar */}
-          <div className="flex flex-wrap items-center gap-2 pb-5 mb-6 border-b border-slate-200 dark:border-slate-800 print:border-slate-300">
-            {note.tags.map((tag) => (
-              <span
-                key={tag}
-                className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 print:text-slate-700 bg-slate-100 dark:bg-slate-900 print:bg-slate-100 border border-slate-200 dark:border-slate-800 rounded-md px-2 py-0.5"
-              >
-                <span>#{tag}</span>
-                {canEdit && (
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveTag(tag)}
-                    aria-label={`Remover etiqueta ${tag}`}
-                    className="text-slate-400 hover:text-red-600 print:hidden"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </span>
-            ))}
-
-            {canEdit && (
-              <form onSubmit={handleAddTag} className="inline-flex items-center print:hidden">
-                <input
-                  type="text"
-                  value={newTag}
-                  onChange={(e) => setNewTag(e.target.value)}
-                  placeholder="+ etiqueta"
-                  className="text-xs text-slate-700 dark:text-slate-300 bg-transparent placeholder:text-slate-400 focus:outline-none w-24 focus:w-32 transition-all"
-                />
-              </form>
-            )}
-
-            {/* Due Date Reminder Control */}
-            {!note.isTrashed && (canEdit || note.dueDate) && (
-              <div className="ml-auto flex items-center gap-1.5 text-xs print:hidden">
-                <CalendarClock className="w-3.5 h-3.5 text-slate-400" />
-                {canEdit ? (
-                  <>
-                    <input
-                      type="date"
-                      value={note.dueDate || ''}
-                      onChange={(e) =>
-                        onUpdateNote(note.id, {
-                          dueDate: e.target.value ? e.target.value : null,
-                        })
-                      }
-                      aria-label="Data de prazo ou lembrete"
-                      className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-[11px] focus:outline-none focus:border-emerald-600"
-                    />
-                    {note.dueDate && (
-                      <button
-                        type="button"
-                        onClick={() => onUpdateNote(note.id, { dueDate: null })}
-                        title="Remover prazo"
-                        aria-label="Remover prazo"
-                        className="p-0.5 text-slate-400 hover:text-red-600"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  dueBadge && (
-                    <span
-                      className={`px-2 py-0.5 rounded font-semibold text-[11px] ${
-                        dueBadge.tone === 'overdue'
-                          ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
-                          : dueBadge.tone === 'today'
-                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                          : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                      }`}
-                    >
-                      Prazo: {dueBadge.label}
-                    </span>
-                  )
-                )}
+          {/* Floating Slash "/" Command Menu */}
+          {canEdit && showSlashMenu && (
+            <div className="sticky top-2 z-30 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1.5 mb-2 text-xs print:hidden">
+              <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                <span>Inserir bloco (/)</span>
+                <button
+                  type="button"
+                  onClick={() => setShowSlashMenu(false)}
+                  className="text-slate-400 hover:text-slate-700"
+                >
+                  Esc
+                </button>
               </div>
+              {SLASH_COMMANDS.map((cmd, idx) => (
+                <button
+                  key={cmd.id}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    executeSlashCommand(cmd.id);
+                  }}
+                  className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 ${
+                    idx === slashIndex
+                      ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-semibold'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span>{cmd.label}</span>
+                  <span className="text-[11px] text-slate-400">{cmd.hint}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className={pageWidth === 'centered' ? 'max-w-3xl mx-auto print:max-w-none' : 'w-full'}>
+            <input
+              type="text"
+              value={note.title}
+              readOnly={!canEdit}
+              disabled={note.isTrashed}
+              onChange={(e) => onUpdateNote(note.id, { title: e.target.value })}
+              placeholder="Título da nota"
+              className="w-full font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white print:text-slate-900 bg-transparent border-none focus:outline-none placeholder:text-slate-300 dark:placeholder:text-slate-700 mb-3"
+            />
+
+            {/* Interactive Tags, Suggestions & Due Date Bar */}
+            <div className="nv-note-meta-bar flex flex-wrap items-center gap-2 pb-4 mb-5 border-b border-slate-200 dark:border-slate-800 print:border-slate-300">
+              {note.tags.map((tag) => (
+                <span
+                  key={tag}
+                  className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 print:text-slate-700 bg-slate-100 dark:bg-slate-900 print:bg-slate-100 border border-slate-200 dark:border-slate-800 rounded-md px-2 py-0.5"
+                >
+                  <span>#{tag}</span>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveTag(tag)}
+                      aria-label={`Remover etiqueta ${tag}`}
+                      className="text-slate-400 hover:text-red-600 print:hidden"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </span>
+              ))}
+
+              {canEdit && (
+                <form onSubmit={handleAddTag} className="inline-flex items-center print:hidden">
+                  <input
+                    type="text"
+                    value={newTag}
+                    onChange={(e) => setNewTag(e.target.value)}
+                    placeholder="+ etiqueta (ex: proj/web)"
+                    className="text-xs text-slate-700 dark:text-slate-300 bg-transparent placeholder:text-slate-400 focus:outline-none w-28 focus:w-40 transition-all"
+                  />
+                </form>
+              )}
+
+              {canEdit &&
+                tagSuggestions.map((sg) => (
+                  <button
+                    key={sg}
+                    type="button"
+                    onClick={() =>
+                      !note.tags.includes(sg) &&
+                      onUpdateNote(note.id, { tags: [...note.tags, sg] })
+                    }
+                    title="Sugestão automática baseada no texto"
+                    className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md border border-dashed border-emerald-400/70 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 print:hidden"
+                  >
+                    + #{sg}
+                  </button>
+                ))}
+
+              {/* Due Date & Recurrence Control */}
+              {!note.isTrashed && (canEdit || note.dueDate) && (
+                <div className="ml-auto flex flex-wrap items-center gap-1.5 text-xs print:hidden">
+                  <CalendarClock className="w-3.5 h-3.5 text-slate-400" />
+                  {canEdit ? (
+                    <>
+                      <input
+                        type="date"
+                        value={note.dueDate || ''}
+                        onChange={(e) =>
+                          onUpdateNote(note.id, {
+                            dueDate: e.target.value ? e.target.value : null,
+                          })
+                        }
+                        aria-label="Data de prazo ou lembrete"
+                        className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-[11px] focus:outline-none focus:border-emerald-600"
+                      />
+                      {note.dueDate && (
+                        <>
+                          <select
+                            value={note.recurrence || ''}
+                            onChange={(e) =>
+                              onUpdateNote(note.id, {
+                                recurrence: (e.target.value || null) as NoteRecurrence | null,
+                              })
+                            }
+                            aria-label="Recorrência do prazo"
+                            className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-[11px]"
+                          >
+                            <option value="">Sem repetir</option>
+                            <option value="weekly">Semanal</option>
+                            <option value="monthly">Mensal</option>
+                          </select>
+                          {note.recurrence && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateNote(note.id, {
+                                  dueDate: shiftDueDate(note.dueDate, note.recurrence!),
+                                })
+                              }
+                              title="Avançar prazo para o próximo ciclo"
+                              className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-medium"
+                            >
+                              Próximo ciclo
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateNote(note.id, { dueDate: null, recurrence: null })
+                            }
+                            title="Remover prazo"
+                            aria-label="Remover prazo"
+                            className="p-0.5 text-slate-400 hover:text-red-600"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    dueBadge && (
+                      <span
+                        className={`px-2 py-0.5 rounded font-semibold text-[11px] ${
+                          dueBadge.tone === 'overdue'
+                            ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                            : dueBadge.tone === 'today'
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        }`}
+                      >
+                        Prazo: {dueBadge.label}
+                        {note.recurrence === 'weekly'
+                          ? ' · Semanal'
+                          : note.recurrence === 'monthly'
+                          ? ' · Mensal'
+                          : ''}
+                      </span>
+                    )
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Rich ContentEditable Surface */}
+            <div
+              ref={editorRef}
+              contentEditable={canEdit}
+              spellCheck={spellcheck}
+              suppressContentEditableWarning
+              onInput={emitContentChange}
+              onClick={handleEditorClick}
+              onMouseMove={handleEditorMouseMove}
+              onMouseLeave={() => {
+                hoveredPreRef.current = null;
+                setPreCopyPos(null);
+              }}
+              onKeyDown={handleEditorKeyDown}
+              onPaste={handlePaste}
+              className={`notaviva-editor nv-font-${fontSize} nv-family-${editorFontFamily} nv-leading-${editorLineHeight} min-h-[360px] text-slate-800 dark:text-slate-200 print:text-slate-900`}
+            />
+
+            {/* Backlinks Panel */}
+            {backlinkNotes.length > 0 && (
+              <section className="mt-10 pt-5 border-t border-slate-200 dark:border-slate-800 print:hidden">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2.5">
+                  Notas que mencionam esta ({backlinkNotes.length})
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {backlinkNotes.map((bn) => (
+                    <button
+                      key={bn.id}
+                      type="button"
+                      onClick={() => onSelectNote(bn.id)}
+                      className="text-left p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-emerald-500/60 bg-slate-50/70 dark:bg-slate-900/50 transition-colors"
+                    >
+                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
+                        📄 {bn.title.trim() || 'Nota sem título'}
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        {bn.contentText || 'Sem texto'}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </section>
             )}
           </div>
-
-          {/* Rich ContentEditable Surface */}
-          <div
-            ref={editorRef}
-            contentEditable={canEdit}
-            suppressContentEditableWarning
-            onInput={emitContentChange}
-            onClick={handleEditorClick}
-            onKeyDown={handleEditorKeyDown}
-            onPaste={handlePaste}
-            className={`notaviva-editor nv-font-${fontSize} min-h-[380px] text-slate-800 dark:text-slate-200 print:text-slate-900`}
-          />
         </div>
+
+        {/* Optional Split View Reference Pane */}
+        {splitReferenceNote && (
+          <aside className="hidden lg:flex w-80 xl:w-96 border-l border-slate-200 dark:border-slate-800 flex-col bg-slate-50/60 dark:bg-slate-900/30 shrink-0 print:hidden">
+            <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <select
+                value={splitReferenceNote.id}
+                onChange={(e) => setSplitNoteId(e.target.value)}
+                aria-label="Nota de referência"
+                className="flex-1 min-w-0 text-xs font-medium px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 truncate"
+              >
+                {linkableNotes.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.title.trim() || 'Nota sem título'}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => onSelectNote(splitReferenceNote.id)}
+                title="Abrir nota de referência como principal"
+                className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline shrink-0"
+              >
+                Abrir
+              </button>
+              <button
+                type="button"
+                onClick={() => setSplitNoteId(null)}
+                aria-label="Fechar painel dividido"
+                className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 text-xs">
+              <h4 className="font-display font-bold text-base text-slate-900 dark:text-white mb-2">
+                {splitReferenceNote.title.trim() || 'Nota sem título'}
+              </h4>
+              <div
+                className="notaviva-editor nv-font-sm text-slate-700 dark:text-slate-300"
+                dangerouslySetInnerHTML={{
+                  __html: sanitizeHtml(splitReferenceNote.contentHtml || '<p></p>'),
+                }}
+              />
+            </div>
+          </aside>
+        )}
       </div>
 
       {/* Floating Back-to-Top Button for Long Notes */}
@@ -2075,13 +3180,14 @@ ${sanitizeHtml(note.contentHtml)}
         </button>
       )}
 
-      {/* Bottom Quiet Metadata Line */}
-      <footer className="px-6 py-2.5 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2 shrink-0 print:hidden">
+      {/* Bottom Quiet Metadata Line with Word Goal */}
+      <footer className="px-4 sm:px-6 py-2.5 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2 shrink-0 print:hidden">
         <div className="flex items-center gap-2 font-mono tabular-nums">
           <span>Atualizada: {formatFullDate(note.updatedAt)}</span>
           <span aria-hidden="true">·</span>
           <span className="hidden sm:inline">Criada: {formatFullDate(note.createdAt)}</span>
         </div>
+
         <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
           {selectionStats && (
             <>
@@ -2096,6 +3202,69 @@ ${sanitizeHtml(note.contentHtml)}
           <span>{chars} caracteres</span>
           <span aria-hidden="true">·</span>
           <span>{readMins} min leitura</span>
+          <span aria-hidden="true">·</span>
+
+          {showWordGoalInput ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const parsed = Number(wordGoalDraft);
+                onUpdateNote(note.id, {
+                  wordGoal: Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null,
+                });
+                setShowWordGoalInput(false);
+              }}
+              className="inline-flex items-center gap-1"
+            >
+              <input
+                type="number"
+                min={0}
+                max={100000}
+                value={wordGoalDraft}
+                onChange={(e) => setWordGoalDraft(e.target.value)}
+                placeholder="Ex: 500"
+                autoFocus
+                className="w-16 px-1.5 py-0.5 rounded border border-emerald-600 bg-white dark:bg-slate-900 text-[11px]"
+              />
+              <button type="submit" className="text-emerald-600 font-semibold">
+                OK
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowWordGoalInput(false)}
+                className="text-slate-400"
+              >
+                ×
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setWordGoalDraft(wordGoal ? String(wordGoal) : '500');
+                setShowWordGoalInput(true);
+              }}
+              title="Definir meta de palavras para esta nota"
+              className="inline-flex items-center gap-1.5 hover:text-emerald-600 dark:hover:text-emerald-400"
+            >
+              <Target className="w-3 h-3" />
+              {wordGoal ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <span>
+                    Meta {words}/{wordGoal} ({wordGoalPct}%)
+                  </span>
+                  <span className="w-12 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden inline-block">
+                    <span
+                      className="block h-full bg-emerald-600 rounded-full"
+                      style={{ width: `${wordGoalPct}%` }}
+                    />
+                  </span>
+                </span>
+              ) : (
+                <span>Meta</span>
+              )}
+            </button>
+          )}
         </div>
       </footer>
     </main>

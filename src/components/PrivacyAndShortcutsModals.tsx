@@ -67,7 +67,9 @@ export const PinConfigModal: React.FC<{
   isOpen: boolean;
   onClose: () => void;
   onLockNow: () => void;
-}> = ({ isOpen, onClose, onLockNow }) => {
+  autoLockMinutes: 0 | 5 | 15 | 30;
+  onChangeAutoLockMinutes: (mins: 0 | 5 | 15 | 30) => void;
+}> = ({ isOpen, onClose, onLockNow, autoLockMinutes, onChangeAutoLockMinutes }) => {
   const [pinConfigured, setPinConfigured] = useState(() => hasPrivacyPin());
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
@@ -190,6 +192,26 @@ export const PinConfigModal: React.FC<{
               {pinConfigured ? 'Atualizar PIN' : 'Ativar PIN'}
             </button>
           </form>
+
+          {pinConfigured && (
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <span className="font-medium text-slate-700 dark:text-slate-300">
+                Trancar automaticamente por inatividade:
+              </span>
+              <select
+                value={autoLockMinutes}
+                onChange={(e) =>
+                  onChangeAutoLockMinutes(Number(e.target.value) as 0 | 5 | 15 | 30)
+                }
+                className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+              >
+                <option value={0}>Desativado</option>
+                <option value={5}>Após 5 min</option>
+                <option value={15}>Após 15 min</option>
+                <option value={30}>Após 30 min</option>
+              </select>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -205,14 +227,18 @@ export const ShortcutsModal: React.FC<{
   const keyboardList = [
     { keys: 'Ctrl + K', desc: 'Buscar em todas as notas' },
     { keys: 'Ctrl + F', desc: 'Buscar e substituir dentro da nota aberta' },
+    { keys: 'Ctrl + ;', desc: 'Inserir data e hora atual no cursor' },
     { keys: 'Ctrl + B / I / U', desc: 'Negrito, itálico e sublinhado' },
+    { keys: 'Tab / Shift + Tab', desc: 'Recuar ou avançar nível dentro de listas' },
     { keys: 'Ctrl + S', desc: 'Bloqueia o diálogo do navegador (auto-salvamento ativo)' },
   ];
 
   const typingList = [
+    { keys: '/ (linha vazia)', desc: 'Abre menu rápido de blocos (Slash Commands)' },
     { keys: '# + Espaço', desc: 'Título grande (H1) · use ## ou ### para subtítulos' },
     { keys: '- + Espaço', desc: 'Lista com marcadores · use 1. + Espaço para numerada' },
     { keys: '[] + Espaço', desc: 'Cria caixa de tarefa (Checklist) interativa' },
+    { keys: '`código` + Espaço', desc: 'Destaca trecho como código inline' },
     { keys: '> + Espaço', desc: 'Bloco de citação' },
     { keys: '--- + Espaço', desc: 'Linha divisória horizontal' },
   ];

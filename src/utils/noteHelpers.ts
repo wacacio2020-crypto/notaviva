@@ -22,6 +22,8 @@ function ensureSafeStyleHook() {
         const val = rawDecl.slice(colonIdx + 1).trim();
         if (prop === 'text-align' && /^(left|center|right|justify)$/i.test(val)) {
           safeRules.push(`text-align: ${val.toLowerCase()}`);
+        } else if (prop === 'width' && /^(25%|50%|75%|100%|\d{2,4}px)$/i.test(val)) {
+          safeRules.push(`width: ${val.toLowerCase()}`);
         } else if (
           (prop === 'background-color' || prop === 'color') &&
           SAFE_COLOR_RE.test(val)
@@ -51,12 +53,13 @@ export function sanitizeHtml(dirty: string): string {
   return DOMPurify.sanitize(dirty, {
     ALLOWED_TAGS: [
       'h1', 'h2', 'h3', 'h4', 'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's',
-      'strike', 'del', 'mark', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'hr',
-      'a', 'img', 'div', 'span', 'input', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+      'strike', 'del', 'mark', 'sub', 'sup', 'ul', 'ol', 'li', 'blockquote',
+      'pre', 'code', 'hr', 'a', 'img', 'div', 'span', 'input', 'details',
+      'summary', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
     ],
     ALLOWED_ATTR: [
-      'href', 'target', 'rel', 'src', 'alt', 'class', 'type', 'checked', 'data-checked',
-      'style', 'align', 'colspan', 'rowspan',
+      'href', 'target', 'rel', 'src', 'alt', 'class', 'type', 'checked',
+      'data-checked', 'open', 'style', 'align', 'colspan', 'rowspan',
     ],
     ALLOW_DATA_ATTR: true,
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],

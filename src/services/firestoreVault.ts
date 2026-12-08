@@ -13,7 +13,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import type { Note, Notebook, VaultData } from '../types';
+import type { Note, Notebook, NotePriority, NoteRecurrence, VaultData } from '../types';
 import { sanitizeHtml } from '../utils/noteHelpers';
 
 function timestampToIso(value: unknown): string {
@@ -44,6 +44,24 @@ function sanitizeTags(tags: string[]): string[] {
         .filter(Boolean)
     )
   ).slice(0, 20);
+}
+
+function sanitizeDueDate(val: unknown): string | null {
+  return typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val) ? val : null;
+}
+
+function sanitizeRecurrence(val: unknown): NoteRecurrence | null {
+  return val === 'weekly' || val === 'monthly' ? val : null;
+}
+
+function sanitizePriority(val: unknown): NotePriority | null {
+  return val === 'high' || val === 'medium' || val === 'low' ? val : null;
+}
+
+function sanitizeWordGoal(val: unknown): number | null {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 1000000
+    ? Math.round(val)
+    : null;
 }
 
 export function subscribeToUserVault(
@@ -85,6 +103,8 @@ export function subscribeToUserVault(
           id: String(data.id || d.id),
           name: String(data.name || 'Caderno'),
           color: sanitizeColor(String(data.color || '#16a34a')),
+          icon: typeof data.icon === 'string' ? data.icon.slice(0, 16) : '',
+          isPinned: Boolean(data.isPinned),
           createdAt: timestampToIso(data.createdAt),
           updatedAt: timestampToIso(data.updatedAt),
         };
@@ -116,13 +136,15 @@ export function subscribeToUserVault(
           tags: Array.isArray(data.tags) ? sanitizeTags(data.tags) : [],
           isFavorite: Boolean(data.isFavorite),
           isPinned: Boolean(data.isPinned),
+          isArchived: Boolean(data.isArchived),
+          isLocked: Boolean(data.isLocked),
           isTrashed: Boolean(data.isTrashed),
           hasChecklist: Boolean(data.hasChecklist),
           orderIndex: typeof data.orderIndex === 'number' ? data.orderIndex : undefined,
-          dueDate:
-            typeof data.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.dueDate)
-              ? data.dueDate
-              : null,
+          dueDate: sanitizeDueDate(data.dueDate),
+          recurrence: sanitizeRecurrence(data.recurrence),
+          priority: sanitizePriority(data.priority),
+          wordGoal: sanitizeWordGoal(data.wordGoal),
           createdAt: timestampToIso(data.createdAt),
           updatedAt: timestampToIso(data.updatedAt),
         };
@@ -154,6 +176,8 @@ export async function createFirestoreNotebook(uid: string, nb: Notebook): Promis
       ownerId: uid,
       name: (nb.name.trim() || 'Novo Caderno').slice(0, 100),
       color: sanitizeColor(nb.color),
+      icon: (nb.icon || '').slice(0, 16),
+      isPinned: Boolean(nb.isPinned),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -166,7 +190,9 @@ export async function updateFirestoreNotebook(
   uid: string,
   id: string,
   name: string,
-  color: string
+  color: string,
+  icon = '',
+  isPinned = false
 ): Promise<void> {
   const safeId = sanitizeId(id);
   const path = `users/${uid}/notebooks/${safeId}`;
@@ -174,6 +200,8 @@ export async function updateFirestoreNotebook(
     await updateDoc(doc(db, path), {
       name: (name.trim() || 'Caderno').slice(0, 100),
       color: sanitizeColor(color),
+      icon: icon.slice(0, 16),
+      isPinned: Boolean(isPinned),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -221,13 +249,15 @@ export async function createFirestoreNote(uid: string, note: Note): Promise<void
       tags: sanitizeTags(note.tags),
       isFavorite: Boolean(note.isFavorite),
       isPinned: Boolean(note.isPinned),
+      isArchived: Boolean(note.isArchived),
+      isLocked: Boolean(note.isLocked),
       isTrashed: Boolean(note.isTrashed),
       hasChecklist: cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
       orderIndex: typeof note.orderIndex === 'number' ? note.orderIndex : Date.now(),
-      dueDate:
-        typeof note.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(note.dueDate)
-          ? note.dueDate
-          : null,
+      dueDate: sanitizeDueDate(note.dueDate),
+      recurrence: sanitizeRecurrence(note.recurrence),
+      priority: sanitizePriority(note.priority),
+      wordGoal: sanitizeWordGoal(note.wordGoal),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -249,12 +279,14 @@ export async function updateFirestoreNote(uid: string, note: Note): Promise<void
       tags: sanitizeTags(note.tags),
       isFavorite: Boolean(note.isFavorite),
       isPinned: Boolean(note.isPinned),
+      isArchived: Boolean(note.isArchived),
+      isLocked: Boolean(note.isLocked),
       isTrashed: Boolean(note.isTrashed),
       hasChecklist: cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
-      dueDate:
-        typeof note.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(note.dueDate)
-          ? note.dueDate
-          : null,
+      dueDate: sanitizeDueDate(note.dueDate),
+      recurrence: sanitizeRecurrence(note.recurrence),
+      priority: sanitizePriority(note.priority),
+      wordGoal: sanitizeWordGoal(note.wordGoal),
       updatedAt: serverTimestamp(),
     };
     if (typeof note.orderIndex === 'number') {
@@ -269,7 +301,7 @@ export async function updateFirestoreNote(uid: string, note: Note): Promise<void
 export async function batchUpdateFirestoreNotes(
   uid: string,
   noteIds: string[],
-  patch: Partial<Pick<Note, 'notebookId' | 'isFavorite' | 'isPinned' | 'isTrashed'>>
+  patch: Partial<Pick<Note, 'notebookId' | 'isFavorite' | 'isPinned' | 'isArchived' | 'isLocked' | 'isTrashed'>>
 ): Promise<void> {
   if (noteIds.length === 0) return;
   const notesPath = `users/${uid}/notes`;
@@ -279,6 +311,8 @@ export async function batchUpdateFirestoreNotes(
   if (patch.notebookId !== undefined) payload.notebookId = sanitizeId(patch.notebookId);
   if (patch.isFavorite !== undefined) payload.isFavorite = Boolean(patch.isFavorite);
   if (patch.isPinned !== undefined) payload.isPinned = Boolean(patch.isPinned);
+  if (patch.isArchived !== undefined) payload.isArchived = Boolean(patch.isArchived);
+  if (patch.isLocked !== undefined) payload.isLocked = Boolean(patch.isLocked);
   if (patch.isTrashed !== undefined) payload.isTrashed = Boolean(patch.isTrashed);
 
   try {
@@ -286,6 +320,28 @@ export async function batchUpdateFirestoreNotes(
       const batch = writeBatch(db);
       for (const id of noteIds.slice(i, i + 250)) {
         batch.update(doc(db, `${notesPath}/${sanitizeId(id)}`), payload);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, notesPath);
+  }
+}
+
+export async function batchUpdateFirestoreTags(
+  uid: string,
+  updates: Array<{ id: string; tags: string[] }>
+): Promise<void> {
+  if (updates.length === 0) return;
+  const notesPath = `users/${uid}/notes`;
+  try {
+    for (let i = 0; i < updates.length; i += 250) {
+      const batch = writeBatch(db);
+      for (const item of updates.slice(i, i + 250)) {
+        batch.update(doc(db, `${notesPath}/${sanitizeId(item.id)}`), {
+          tags: sanitizeTags(item.tags),
+          updatedAt: serverTimestamp(),
+        });
       }
       await batch.commit();
     }
@@ -351,7 +407,6 @@ export async function migrateLocalVaultToFirestore(uid: string, localVault: Vaul
   if (notebooksToMigrate.length === 0 && notesToMigrate.length === 0) return;
 
   try {
-    // Commit notebooks first so exists() checks in security rules succeed for all notes
     const nbBatch = writeBatch(db);
     for (const nb of notebooksToMigrate) {
       const safeNbId = sanitizeId(nb.id);
@@ -360,6 +415,8 @@ export async function migrateLocalVaultToFirestore(uid: string, localVault: Vaul
         ownerId: uid,
         name: (nb.name.trim() || 'Caderno').slice(0, 100),
         color: sanitizeColor(nb.color),
+        icon: (nb.icon || '').slice(0, 16),
+        isPinned: Boolean(nb.isPinned),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -385,13 +442,15 @@ export async function migrateLocalVaultToFirestore(uid: string, localVault: Vaul
           tags: sanitizeTags(note.tags),
           isFavorite: Boolean(note.isFavorite),
           isPinned: Boolean(note.isPinned),
+          isArchived: Boolean(note.isArchived),
+          isLocked: Boolean(note.isLocked),
           isTrashed: Boolean(note.isTrashed),
           hasChecklist: cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
           orderIndex: typeof note.orderIndex === 'number' ? note.orderIndex : Date.now(),
-          dueDate:
-            typeof note.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(note.dueDate)
-              ? note.dueDate
-              : null,
+          dueDate: sanitizeDueDate(note.dueDate),
+          recurrence: sanitizeRecurrence(note.recurrence),
+          priority: sanitizePriority(note.priority),
+          wordGoal: sanitizeWordGoal(note.wordGoal),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });

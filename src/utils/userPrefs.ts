@@ -1,0 +1,187 @@
+import type { ActiveView, SortOption } from '../types';
+import type { NoteTemplate } from './noteTemplates';
+
+export type AppThemeMode = 'light' | 'dark' | 'sepia' | 'contrast';
+export type AccentColorId = 'emerald' | 'blue' | 'violet' | 'amber' | 'slate';
+export type EditorFontFamily = 'sans' | 'serif' | 'mono';
+export type EditorLineHeight = 'compact' | 'normal' | 'relaxed';
+export type ListDensity = 'detailed' | 'compact';
+export type ListViewLayout = 'list' | 'grid';
+
+export interface UserPreferences {
+  themeMode: AppThemeMode;
+  accentColor: AccentColorId;
+  listDensity: ListDensity;
+  privacyBlur: boolean;
+  viewLayout: ListViewLayout;
+  compactToolbar: boolean;
+  autoLockMinutes: 0 | 5 | 15 | 30;
+  sidebarWidth: number;
+  listWidth: number;
+  editorFontFamily: EditorFontFamily;
+  editorLineHeight: EditorLineHeight;
+  spellcheck: boolean;
+  typewriterScroll: boolean;
+  printIncludeMeta: boolean;
+  printHideDoneChecklist: boolean;
+}
+
+export interface LastSessionState {
+  activeView: ActiveView;
+  selectedNoteId: string | null;
+  sortBy: SortOption;
+}
+
+const PREFS_KEY = 'notaviva_prefs_v2';
+const SESSION_KEY = 'notaviva_last_session_v1';
+const RECENT_KEY = 'notaviva_recent_notes_v1';
+const SCRATCHPAD_KEY = 'notaviva_scratchpad_v1';
+const CUSTOM_TEMPLATES_KEY = 'notaviva_custom_templates_v1';
+
+export const DEFAULT_PREFS: UserPreferences = {
+  themeMode: 'dark',
+  accentColor: 'emerald',
+  listDensity: 'detailed',
+  privacyBlur: false,
+  viewLayout: 'list',
+  compactToolbar: false,
+  autoLockMinutes: 0,
+  sidebarWidth: 256,
+  listWidth: 336,
+  editorFontFamily: 'sans',
+  editorLineHeight: 'normal',
+  spellcheck: true,
+  typewriterScroll: false,
+  printIncludeMeta: true,
+  printHideDoneChecklist: false,
+};
+
+export const ACCENT_PALETTES: Record<
+  AccentColorId,
+  { label: string; hex: string; hoverHex: string; softBg: string }
+> = {
+  emerald: { label: 'Esmeralda', hex: '#059669', hoverHex: '#047857', softBg: 'rgba(16,185,129,0.12)' },
+  blue: { label: 'Azul', hex: '#2563eb', hoverHex: '#1d4ed8', softBg: 'rgba(37,99,235,0.12)' },
+  violet: { label: 'Roxo', hex: '#7c3aed', hoverHex: '#6d28d9', softBg: 'rgba(124,58,237,0.12)' },
+  amber: { label: 'Âmbar', hex: '#d97706', hoverHex: '#b45309', softBg: 'rgba(217,119,6,0.12)' },
+  slate: { label: 'Grafite', hex: '#475569', hoverHex: '#334155', softBg: 'rgba(71,85,105,0.14)' },
+};
+
+export function loadUserPreferences(): UserPreferences {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<UserPreferences>;
+      return { ...DEFAULT_PREFS, ...parsed };
+    }
+    const legacyTheme = localStorage.getItem('notaviva_theme_v1');
+    if (legacyTheme === 'light') {
+      return { ...DEFAULT_PREFS, themeMode: 'light' };
+    }
+    return DEFAULT_PREFS;
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+export function saveUserPreferences(prefs: UserPreferences): void {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function loadLastSession(): LastSessionState | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LastSessionState;
+    if (!parsed || !parsed.activeView) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastSession(session: LastSessionState): void {
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function loadRecentNoteIds(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function pushRecentNoteId(noteId: string): string[] {
+  const prev = loadRecentNoteIds().filter((id) => id !== noteId);
+  const next = [noteId, ...prev].slice(0, 8);
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
+
+export function loadScratchpad(): string {
+  try {
+    return localStorage.getItem(SCRATCHPAD_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveScratchpad(text: string): void {
+  try {
+    localStorage.setItem(SCRATCHPAD_KEY, text);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export interface CustomUserTemplate extends Omit<NoteTemplate, 'id'> {
+  id: string;
+}
+
+export function loadCustomTemplates(): CustomUserTemplate[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_TEMPLATES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as CustomUserTemplate[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomTemplate(tpl: CustomUserTemplate): CustomUserTemplate[] {
+  const prev = loadCustomTemplates().filter((t) => t.id !== tpl.id);
+  const next = [tpl, ...prev].slice(0, 15);
+  try {
+    localStorage.setItem(CUSTOM_TEMPLATES_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
+
+export function deleteCustomTemplate(id: string): CustomUserTemplate[] {
+  const next = loadCustomTemplates().filter((t) => t.id !== id);
+  try {
+    localStorage.setItem(CUSTOM_TEMPLATES_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}

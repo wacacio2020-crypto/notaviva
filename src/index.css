@@ -5,7 +5,11 @@
   :root {
     --font-display: 'Outfit', system-ui, sans-serif;
     --font-sans: 'DM Sans', system-ui, sans-serif;
+    --font-serif: Georgia, 'Times New Roman', serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    --nv-accent: #059669;
+    --nv-accent-hover: #047857;
+    --nv-accent-soft: rgba(16, 185, 129, 0.12);
   }
 
   body {
@@ -20,14 +24,66 @@
   code, pre, .font-mono {
     font-family: var(--font-mono);
   }
+
+  html.theme-sepia body,
+  html.theme-sepia main,
+  html.theme-sepia section {
+    background-color: #f8f1e3 !important;
+    color: #3f2f1f !important;
+  }
+
+  html.theme-sepia aside {
+    background-color: #efe5d1 !important;
+    color: #3f2f1f !important;
+  }
+
+  html.theme-sepia .border-slate-200 {
+    border-color: #dfd2b9 !important;
+  }
+
+  html.theme-contrast body,
+  html.theme-contrast main,
+  html.theme-contrast section,
+  html.theme-contrast aside {
+    background-color: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  html.theme-contrast .border-slate-200 {
+    border-color: #000000 !important;
+  }
 }
 
-/* Rich Editor Typography & Checklists */
+/* Rich Editor Typography, Callouts & Checklists */
 .notaviva-editor {
   outline: none;
   line-height: 1.7;
   font-size: 1rem;
   word-break: break-word;
+}
+
+.notaviva-editor.nv-family-sans {
+  font-family: var(--font-sans);
+}
+
+.notaviva-editor.nv-family-serif {
+  font-family: var(--font-serif);
+}
+
+.notaviva-editor.nv-family-mono {
+  font-family: var(--font-mono);
+}
+
+.notaviva-editor.nv-leading-compact {
+  line-height: 1.45;
+}
+
+.notaviva-editor.nv-leading-normal {
+  line-height: 1.7;
+}
+
+.notaviva-editor.nv-leading-relaxed {
+  line-height: 2.0;
 }
 
 .notaviva-editor h1 {
@@ -88,7 +144,52 @@
   font-style: italic;
 }
 
+/* Subtle Full-Border Callout Blocks */
+.notaviva-editor .nv-callout {
+  padding: 0.75rem 1rem;
+  margin: 0.875rem 0;
+  border-radius: 0.625rem;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background-color: rgba(148, 163, 184, 0.08);
+}
+
+.notaviva-editor .nv-callout-info {
+  border-color: rgba(59, 130, 246, 0.35);
+  background-color: rgba(59, 130, 246, 0.08);
+}
+
+.notaviva-editor .nv-callout-tip {
+  border-color: rgba(16, 185, 129, 0.35);
+  background-color: rgba(16, 185, 129, 0.08);
+}
+
+.notaviva-editor .nv-callout-warn {
+  border-color: rgba(245, 158, 11, 0.4);
+  background-color: rgba(245, 158, 11, 0.09);
+}
+
+.notaviva-editor .nv-callout-important {
+  border-color: rgba(239, 68, 68, 0.35);
+  background-color: rgba(239, 68, 68, 0.08);
+}
+
+/* Collapsible Accordion Blocks */
+.notaviva-editor details {
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 0.5rem;
+  padding: 0.55rem 0.875rem;
+  margin: 0.75rem 0;
+  background-color: rgba(148, 163, 184, 0.06);
+}
+
+.notaviva-editor details summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
 .notaviva-editor pre {
+  position: relative;
   font-family: var(--font-mono);
   font-size: 0.875rem;
   padding: 0.875rem 1rem;
@@ -119,7 +220,7 @@
 }
 
 .notaviva-editor a {
-  color: #16a34a;
+  color: var(--nv-accent);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -171,7 +272,7 @@
   background-color: rgba(148, 163, 184, 0.12);
 }
 
-/* In-note Find Highlights (non-destructive CSS Custom Highlight API) */
+/* In-note Find & Global Search Highlights */
 ::highlight(nv-find-all) {
   background-color: rgba(250, 204, 21, 0.45);
   color: inherit;
@@ -180,6 +281,11 @@
 ::highlight(nv-find-active) {
   background-color: rgba(16, 185, 129, 0.6);
   color: #ffffff;
+}
+
+::highlight(nv-search-match) {
+  background-color: rgba(56, 189, 248, 0.32);
+  color: inherit;
 }
 
 /* Interactive Checklist Blocks */
@@ -194,7 +300,7 @@
   margin-top: 0.35rem;
   width: 1rem;
   height: 1rem;
-  accent-color: #16a34a;
+  accent-color: var(--nv-accent);
   cursor: pointer;
   flex-shrink: 0;
 }
@@ -231,6 +337,14 @@
     overflow: visible !important;
     background: #ffffff !important;
     color: #0f172a !important;
+  }
+
+  .nv-print-hide-meta .nv-note-meta-bar {
+    display: none !important;
+  }
+
+  .nv-print-hide-done .nv-todo[data-checked="true"] {
+    display: none !important;
   }
 
   .notaviva-editor,

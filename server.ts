@@ -183,6 +183,11 @@ function normalizeNoteInput(raw: Record<string, unknown>, existing?: Note): Note
     .filter(Boolean)
     .slice(0, 20);
 
+  const dueRaw = typeof raw.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.dueDate) ? raw.dueDate : raw.dueDate === null ? null : existing?.dueDate ?? null;
+  const recRaw = raw.recurrence === 'weekly' || raw.recurrence === 'monthly' ? raw.recurrence : raw.recurrence === null ? null : existing?.recurrence ?? null;
+  const prioRaw = raw.priority === 'high' || raw.priority === 'medium' || raw.priority === 'low' ? raw.priority : raw.priority === null ? null : existing?.priority ?? null;
+  const wordGoalRaw = typeof raw.wordGoal === 'number' && Number.isFinite(raw.wordGoal) && raw.wordGoal >= 0 ? Math.round(raw.wordGoal) : raw.wordGoal === null ? null : existing?.wordGoal ?? null;
+
   return {
     id: sanitizeString(raw.id, 100, existing?.id ?? crypto.randomUUID()),
     notebookId: sanitizeString(raw.notebookId, 100, existing?.notebookId ?? 'nb-pessoal'),
@@ -192,9 +197,15 @@ function normalizeNoteInput(raw: Record<string, unknown>, existing?: Note): Note
     tags: Array.from(new Set(tags)),
     isFavorite: typeof raw.isFavorite === 'boolean' ? raw.isFavorite : existing?.isFavorite ?? false,
     isPinned: typeof raw.isPinned === 'boolean' ? raw.isPinned : existing?.isPinned ?? false,
+    isArchived: typeof raw.isArchived === 'boolean' ? raw.isArchived : existing?.isArchived ?? false,
+    isLocked: typeof raw.isLocked === 'boolean' ? raw.isLocked : existing?.isLocked ?? false,
     isTrashed: typeof raw.isTrashed === 'boolean' ? raw.isTrashed : existing?.isTrashed ?? false,
     hasChecklist: contentHtml.includes('type="checkbox"') || contentHtml.includes("type='checkbox'"),
     orderIndex: typeof raw.orderIndex === 'number' && Number.isFinite(raw.orderIndex) ? raw.orderIndex : existing?.orderIndex,
+    dueDate: dueRaw,
+    recurrence: recRaw,
+    priority: prioRaw,
+    wordGoal: wordGoalRaw,
     createdAt: sanitizeString(raw.createdAt, 60, existing?.createdAt ?? now),
     updatedAt: sanitizeString(raw.updatedAt, 60, now),
   };
@@ -208,6 +219,8 @@ function normalizeNotebookInput(raw: Record<string, unknown>, existing?: Noteboo
     id: sanitizeString(raw.id, 100, existing?.id ?? `nb-${crypto.randomUUID().slice(0, 8)}`),
     name: sanitizeString(raw.name, 100, existing?.name ?? 'Novo Caderno').trim() || 'Novo Caderno',
     color: safeColor,
+    icon: sanitizeString(raw.icon, 16, existing?.icon ?? ''),
+    isPinned: typeof raw.isPinned === 'boolean' ? raw.isPinned : existing?.isPinned ?? false,
     createdAt: sanitizeString(raw.createdAt, 60, existing?.createdAt ?? now),
     updatedAt: sanitizeString(raw.updatedAt, 60, now),
   };

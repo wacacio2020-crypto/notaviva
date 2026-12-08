@@ -1,37 +1,60 @@
 import {
+  Archive,
+  ArchiveRestore,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   CalendarClock,
   Check,
   CheckSquare,
+  Download,
+  Eye,
+  EyeOff,
   GripVertical,
+  LayoutGrid,
+  List,
   ListChecks,
+  Lock,
   Menu,
+  Merge,
   Pin,
   Plus,
   RotateCcw,
+  Rows3,
   Search,
   Star,
   Trash2,
   X,
 } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { ActiveView, Note, Notebook, SortOption } from '../types';
+import { exportSelectedNotesZip, getDaysSince } from '../utils/noteExtras';
 import {
   countWords,
   formatShortDate,
   getChecklistProgress,
   getDueDateStatus,
 } from '../utils/noteHelpers';
+import type { ListDensity, ListViewLayout } from '../utils/userPrefs';
+
+export type QuickSearchFilter = 'none' | 'image' | 'link' | 'untagged' | 'today' | 'overdue';
 
 interface NoteListPaneProps {
+  widthPx?: number;
   notes: Note[];
   notebooks: Notebook[];
   activeView: ActiveView;
   selectedNoteId: string | null;
   searchQuery: string;
+  quickFilter: QuickSearchFilter;
   sortBy: SortOption;
+  listDensity: ListDensity;
+  privacyBlur: boolean;
+  viewLayout: ListViewLayout;
+  onToggleDensity: () => void;
+  onTogglePrivacyBlur: () => void;
+  onToggleViewLayout: () => void;
+  onQuickFilterChange: (f: QuickSearchFilter) => void;
   onSearchChange: (q: string) => void;
   onSortChange: (sort: SortOption) => void;
   onSelectNote: (id: string) => void;
@@ -40,22 +63,35 @@ interface NoteListPaneProps {
   onReorderNotes: (orderedIds: string[]) => void;
   onCreateNote: () => void;
   onEmptyTrash: () => void;
+  onEmptyOldTrash: () => void;
   onRestoreAllTrash: () => void;
   onBatchMoveNotebook: (ids: string[], notebookId: string) => void;
   onBatchFavorite: (ids: string[]) => void;
+  onBatchArchive: (ids: string[], archive: boolean) => void;
+  onBatchMerge: (ids: string[]) => void;
   onBatchTrash: (ids: string[]) => void;
   onBatchRestore: (ids: string[]) => void;
+  onDropImportFiles: (files: FileList) => void;
   onOpenMobileSidebar: () => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
 }
 
 export const NoteListPane: React.FC<NoteListPaneProps> = ({
+  widthPx = 336,
   notes,
   notebooks,
   activeView,
   selectedNoteId,
   searchQuery,
+  quickFilter,
   sortBy,
+  listDensity,
+  privacyBlur,
+  viewLayout,
+  onToggleDensity,
+  onTogglePrivacyBlur,
+  onToggleViewLayout,
+  onQuickFilterChange,
   onSearchChange,
   onSortChange,
   onSelectNote,
@@ -64,11 +100,15 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   onReorderNotes,
   onCreateNote,
   onEmptyTrash,
+  onEmptyOldTrash,
   onRestoreAllTrash,
   onBatchMoveNotebook,
   onBatchFavorite,
+  onBatchArchive,
+  onBatchMerge,
   onBatchTrash,
   onBatchRestore,
+  onDropImportFiles,
   onOpenMobileSidebar,
   searchInputRef,
 }) => {
@@ -78,15 +118,45 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [fileDropActive, setFileDropActive] = useState(false);
 
   const notebookMap = new Map(notebooks.map((nb) => [nb.id, nb]));
-  const canReorder = activeView.type !== 'trash' && activeView.type !== 'due' && !searchQuery.trim() && notes.length > 1;
+  const canReorder =
+    activeView.type !== 'trash' &&
+    activeView.type !== 'due' &&
+    activeView.type !== 'archived' &&
+    activeView.type !== 'recent' &&
+    !searchQuery.trim() &&
+    quickFilter === 'none' &&
+    viewLayout === 'list' &&
+    notes.length > 1;
   const visibleSelectedIds = selectedIds.filter((id) => notes.some((n) => n.id === id));
+
+  const globalTasksStats = useMemo(() => {
+    if (activeView.type !== 'tasks') return null;
+    let done = 0;
+    let total = 0;
+    for (const n of notes) {
+      const p = getChecklistProgress(n.contentHtml);
+      if (p) {
+        done += p.done;
+        total += p.total;
+      }
+    }
+    return total > 0 ? { done, total } : null;
+  }, [activeView.type, notes]);
+
+  const oldTrashCount = useMemo(() => {
+    if (activeView.type !== 'trash') return 0;
+    return notes.filter((n) => getDaysSince(n.updatedAt) >= 30).length;
+  }, [activeView.type, notes]);
 
   let viewTitle = 'Todas as Notas';
   if (activeView.type === 'favorites') viewTitle = 'Favoritas';
   else if (activeView.type === 'tasks') viewTitle = 'Com Tarefas';
   else if (activeView.type === 'due') viewTitle = 'Prazos';
+  else if (activeView.type === 'recent') viewTitle = 'Recentes';
+  else if (activeView.type === 'archived') viewTitle = 'Arquivo';
   else if (activeView.type === 'trash') viewTitle = 'Lixeira';
   else if (activeView.type === 'tag') viewTitle = `#${activeView.tag}`;
   else if (activeView.type === 'notebook') {
@@ -100,19 +170,29 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   }
 
   function cycleSort() {
-    if (sortBy === 'manual') onSortChange('updated_desc');
-    else if (sortBy === 'updated_desc') onSortChange('updated_asc');
-    else if (sortBy === 'updated_asc') onSortChange('title_asc');
-    else onSortChange('manual');
+    const order: SortOption[] = [
+      'manual',
+      'updated_desc',
+      'updated_asc',
+      'created_desc',
+      'length_desc',
+      'title_asc',
+    ];
+    const nextIdx = (order.indexOf(sortBy) + 1) % order.length;
+    onSortChange(order[nextIdx]);
   }
 
   const sortLabel =
     sortBy === 'manual'
-      ? 'Ordem manual'
+      ? 'Manual'
       : sortBy === 'updated_desc'
-      ? 'Mais recentes'
+      ? 'Recentes'
       : sortBy === 'updated_asc'
-      ? 'Mais antigas'
+      ? 'Antigas'
+      : sortBy === 'created_desc'
+      ? 'Criação'
+      : sortBy === 'length_desc'
+      ? 'Mais longas'
       : 'Título A–Z';
 
   function moveNoteByOffset(index: number, offset: -1 | 1) {
@@ -156,8 +236,47 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
     setDragOverNoteId(null);
   }
 
+  const filterChips: Array<{ id: QuickSearchFilter; label: string }> = [
+    { id: 'image', label: 'Imagem' },
+    { id: 'link', label: 'Link' },
+    { id: 'untagged', label: 'Sem tag' },
+    { id: 'today', label: 'Hoje' },
+    { id: 'overdue', label: 'Atrasada' },
+  ];
+
+  const isGridMode = viewLayout === 'grid';
+
   return (
-    <section className="flex flex-col h-full w-full md:w-80 lg:w-84 shrink-0 bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800">
+    <section
+      style={!isGridMode ? { width: widthPx } : undefined}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setFileDropActive(true);
+        }
+      }}
+      onDragLeave={() => setFileDropActive(false)}
+      onDrop={(e) => {
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          e.preventDefault();
+          setFileDropActive(false);
+          onDropImportFiles(e.dataTransfer.files);
+        } else {
+          setFileDropActive(false);
+        }
+      }}
+      className={`relative flex flex-col h-full shrink-0 bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 ${
+        isGridMode ? 'w-full md:w-[460px] lg:w-[540px]' : 'w-full'
+      }`}
+    >
+      {fileDropActive && (
+        <div className="absolute inset-0 z-30 bg-emerald-600/15 border-2 border-dashed border-emerald-600 flex items-center justify-center p-6 pointer-events-none">
+          <div className="px-4 py-2.5 rounded-lg bg-white dark:bg-slate-900 shadow-lg text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+            Solte arquivos .txt, .md ou .html para importar como notas
+          </div>
+        </div>
+      )}
+
       {/* Pane Header */}
       <div className="flex items-center justify-between gap-2 px-4 h-14 border-b border-slate-200 dark:border-slate-800 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -173,12 +292,46 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
             {viewTitle}
           </h1>
         </div>
-        <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
-          {notes.length} {notes.length === 1 ? 'nota' : 'notas'}
-        </span>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleViewLayout}
+            title={isGridMode ? 'Alternar para lista vertical' : 'Alternar para grade de cartões'}
+            className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            {isGridMode ? <List className="w-3.5 h-3.5" /> : <LayoutGrid className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={onToggleDensity}
+            title={listDensity === 'compact' ? 'Modo detalhado (com prévia)' : 'Modo compacto (apenas títulos)'}
+            className={`p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 ${
+              listDensity === 'compact'
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <Rows3 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onTogglePrivacyBlur}
+            title={privacyBlur ? 'Mostrar prévias normalmente' : 'Ofuscar prévias (Modo Privacidade)'}
+            className={`p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 ${
+              privacyBlur
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {privacyBlur ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+          </button>
+          <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 ml-1">
+            {notes.length}
+          </span>
+        </div>
       </div>
 
-      {/* Search & Sort Controls */}
+      {/* Search, Quick Filter Chips & Sort Controls */}
       <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
         <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -201,6 +354,29 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
             </button>
           )}
         </div>
+
+        {/* Quick Search Filter Chips */}
+        {activeView.type !== 'trash' && (
+          <div className="flex flex-wrap items-center gap-1">
+            {filterChips.map((chip) => {
+              const active = quickFilter === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => onQuickFilterChange(active ? 'none' : chip.id)}
+                  className={`px-2 py-0.5 rounded text-[11px] font-medium border transition-colors ${
+                    active
+                      ? 'bg-emerald-50 border-emerald-500 text-emerald-800 dark:bg-emerald-950/60 dark:border-emerald-700 dark:text-emerald-300'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
           <button
@@ -264,6 +440,16 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                   <RotateCcw className="w-3 h-3" />
                   <span>Restaurar tudo</span>
                 </button>
+                {oldTrashCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={onEmptyOldTrash}
+                    title="Apagar definitivamente notas com mais de 30 dias na lixeira"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-300 dark:border-amber-900 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-[11px] font-medium whitespace-nowrap"
+                  >
+                    <span>Limpar +30d ({oldTrashCount})</span>
+                  </button>
+                )}
                 {!confirmEmptyTrash ? (
                   <button
                     type="button"
@@ -311,6 +497,27 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
           </div>
         </div>
 
+        {/* Global Tasks Progress Summary Bar */}
+        {globalTasksStats && (
+          <div className="pt-1 space-y-1">
+            <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
+              <span>Progresso geral das tarefas</span>
+              <span className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
+                {globalTasksStats.done}/{globalTasksStats.total} (
+                {Math.round((globalTasksStats.done / globalTasksStats.total) * 100)}%)
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-emerald-600 transition-all"
+                style={{
+                  width: `${Math.round((globalTasksStats.done / globalTasksStats.total) * 100)}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+
         {/* Batch Actions Bar */}
         {selectMode && (
           <div className="p-2 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2 text-[11px]">
@@ -344,7 +551,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                         setSelectMode(false);
                         setSelectedIds([]);
                       }}
-                      className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 max-w-[140px]"
+                      className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 max-w-[135px]"
                     >
                       <option value="" disabled>
                         Mover p/ caderno...
@@ -365,6 +572,55 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                       className="px-2 py-1 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 font-medium"
                     >
                       Favoritar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onBatchArchive(visibleSelectedIds, activeView.type !== 'archived');
+                        setSelectMode(false);
+                        setSelectedIds([]);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 font-medium"
+                    >
+                      {activeView.type === 'archived' ? (
+                        <>
+                          <ArchiveRestore className="w-3 h-3" />
+                          <span>Desarquivar</span>
+                        </>
+                      ) : (
+                        <>
+                          <Archive className="w-3 h-3" />
+                          <span>Arquivar</span>
+                        </>
+                      )}
+                    </button>
+                    {visibleSelectedIds.length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onBatchMerge(visibleSelectedIds);
+                          setSelectMode(false);
+                          setSelectedIds([]);
+                        }}
+                        title="Juntar notas selecionadas em uma nova nota"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-400 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 font-medium"
+                      >
+                        <Merge className="w-3 h-3" />
+                        <span>Mesclar</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const chosen = notes.filter((n) => visibleSelectedIds.includes(n.id));
+                        await exportSelectedNotesZip(chosen, notebooks);
+                        setSelectMode(false);
+                        setSelectedIds([]);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 font-medium"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>.zip</span>
                     </button>
                     <button
                       type="button"
@@ -397,33 +653,46 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
         )}
       </div>
 
-      {/* Notes List */}
-      <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-900">
+      {/* Notes List / Grid */}
+      <div
+        className={`flex-1 overflow-y-auto ${
+          isGridMode
+            ? 'p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5 content-start'
+            : 'divide-y divide-slate-100 dark:divide-slate-900'
+        }`}
+      >
         {notes.length === 0 ? (
-          <div className="flex flex-col items-center justify-center text-center px-6 py-16">
+          <div className="col-span-full flex flex-col items-center justify-center text-center px-6 py-16">
             <p className="text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-              {searchQuery
-                ? 'Nenhuma nota encontrada para esta busca.'
+              {searchQuery || quickFilter !== 'none'
+                ? 'Nenhuma nota encontrada para este filtro.'
                 : activeView.type === 'trash'
                 ? 'A lixeira está vazia.'
+                : activeView.type === 'archived'
+                ? 'Nenhuma nota arquivada.'
                 : 'Nenhuma nota por aqui ainda.'}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-4 max-w-[220px]">
-              {searchQuery
+              {searchQuery || quickFilter !== 'none'
                 ? 'Tente outro termo ou limpe os filtros.'
                 : activeView.type === 'trash'
                 ? 'Notas excluídas aparecem aqui antes da remoção definitiva.'
-                : 'Crie uma nota para começar a registrar suas ideias.'}
+                : activeView.type === 'archived'
+                ? 'Arquive notas antigas para limpar sua lista principal sem perder nada.'
+                : 'Crie uma nota ou arraste arquivos .txt/.md/.html para começar.'}
             </p>
-            {searchQuery ? (
+            {searchQuery || quickFilter !== 'none' ? (
               <button
                 type="button"
-                onClick={() => onSearchChange('')}
+                onClick={() => {
+                  onSearchChange('');
+                  onQuickFilterChange('none');
+                }}
                 className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-900"
               >
-                Limpar busca
+                Limpar filtros
               </button>
-            ) : activeView.type !== 'trash' ? (
+            ) : activeView.type !== 'trash' && activeView.type !== 'archived' ? (
               <button
                 type="button"
                 onClick={onCreateNote}
@@ -442,21 +711,29 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
             const words = countWords(note.contentText);
             const taskProgress = note.hasChecklist ? getChecklistProgress(note.contentHtml) : null;
             const dueBadge = getDueDateStatus(note.dueDate);
+            const trashDays = activeView.type === 'trash' ? getDaysSince(note.updatedAt) : null;
             const isCheckedBatch = visibleSelectedIds.includes(note.id);
             const draggedNote = draggedNoteId ? notes.find((n) => n.id === draggedNoteId) : null;
-            const samePinGroup = draggedNote ? Boolean(draggedNote.isPinned) === Boolean(note.isPinned) : false;
-            const isDragOver = dragOverNoteId === note.id && draggedNoteId !== note.id && samePinGroup;
-            const hasPinnedNotes = activeView.type !== 'trash' && notes.some((n) => n.isPinned);
-            const hasUnpinnedNotes = activeView.type !== 'trash' && notes.some((n) => !n.isPinned);
+            const samePinGroup = draggedNote
+              ? Boolean(draggedNote.isPinned) === Boolean(note.isPinned)
+              : false;
+            const isDragOver =
+              dragOverNoteId === note.id && draggedNoteId !== note.id && samePinGroup;
+            const hasPinnedNotes =
+              !isGridMode && activeView.type !== 'trash' && notes.some((n) => n.isPinned);
+            const hasUnpinnedNotes =
+              !isGridMode && activeView.type !== 'trash' && notes.some((n) => !n.isPinned);
             const isFirstPinned = hasPinnedNotes && index === 0 && Boolean(note.isPinned);
             const isFirstUnpinned =
               hasPinnedNotes &&
               hasUnpinnedNotes &&
               !note.isPinned &&
               (index === 0 || Boolean(notes[index - 1]?.isPinned));
-            const canMoveUp = index > 0 && Boolean(notes[index - 1]?.isPinned) === Boolean(note.isPinned);
+            const canMoveUp =
+              index > 0 && Boolean(notes[index - 1]?.isPinned) === Boolean(note.isPinned);
             const canMoveDown =
-              index < notes.length - 1 && Boolean(notes[index + 1]?.isPinned) === Boolean(note.isPinned);
+              index < notes.length - 1 &&
+              Boolean(notes[index + 1]?.isPinned) === Boolean(note.isPinned);
 
             return (
               <React.Fragment key={note.id}>
@@ -511,9 +788,15 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                       else onSelectNote(note.id);
                     }
                   }}
-                  className={`group flex items-stretch gap-2 px-2.5 py-3.5 cursor-pointer transition-colors ${
-                    isDragOver ? 'border-t-2 border-t-emerald-500' : ''
-                  } ${draggedNoteId === note.id ? 'opacity-45' : ''} ${
+                  className={`group flex items-stretch gap-2 cursor-pointer transition-colors ${
+                    isGridMode
+                      ? 'rounded-xl border border-slate-200 dark:border-slate-800 p-3'
+                      : listDensity === 'compact'
+                      ? 'px-2.5 py-2'
+                      : 'px-2.5 py-3.5'
+                  } ${isDragOver ? 'border-t-2 border-t-emerald-500' : ''} ${
+                    draggedNoteId === note.id ? 'opacity-45' : ''
+                  } ${
                     isCheckedBatch
                       ? 'bg-emerald-50 dark:bg-emerald-950/50'
                       : isSelected
@@ -539,7 +822,6 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                     </div>
                   )}
 
-                  {/* Left Edge Drag Handle / Touch Move Controls */}
                   {canReorder && !selectMode && (
                     <div
                       className="flex flex-col items-center justify-center shrink-0 w-5 text-slate-400"
@@ -577,17 +859,19 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                     </div>
                   )}
 
-                  {/* Card Content */}
                   <div className="flex-1 min-w-0 pr-1.5">
                     <div className="flex items-start justify-between gap-2 mb-1">
                       <h2
-                        className={`text-sm font-semibold leading-snug line-clamp-1 ${
+                        className={`text-sm font-semibold leading-snug line-clamp-1 flex items-center gap-1 ${
                           isSelected
                             ? 'text-emerald-950 dark:text-emerald-200'
                             : 'text-slate-900 dark:text-slate-100'
                         }`}
                       >
-                        {note.title.trim() || 'Nota sem título'}
+                        {note.isLocked && (
+                          <Lock className="w-3 h-3 text-amber-500 shrink-0" />
+                        )}
+                        <span className="truncate">{note.title.trim() || 'Nota sem título'}</span>
                       </h2>
                       <div className="flex items-center gap-1 shrink-0">
                         {activeView.type !== 'trash' && (
@@ -618,21 +902,31 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                             e.stopPropagation();
                             onToggleFavorite(note.id);
                           }}
-                          aria-label={note.isFavorite ? 'Remover dos favoritos' : 'Marcar como favorita'}
+                          aria-label={
+                            note.isFavorite ? 'Remover dos favoritos' : 'Marcar como favorita'
+                          }
                           className={`shrink-0 p-0.5 rounded transition-opacity ${
                             note.isFavorite
                               ? 'text-amber-500 opacity-100'
                               : 'text-slate-400 opacity-60 md:opacity-0 md:group-hover:opacity-100 hover:text-amber-500'
                           }`}
                         >
-                          <Star className={`w-3.5 h-3.5 ${note.isFavorite ? 'fill-amber-500' : ''}`} />
+                          <Star
+                            className={`w-3.5 h-3.5 ${note.isFavorite ? 'fill-amber-500' : ''}`}
+                          />
                         </button>
                       </div>
                     </div>
 
-                    <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed mb-2">
-                      {snippet}
-                    </p>
+                    {listDensity !== 'compact' && (
+                      <p
+                        className={`text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed mb-2 transition-all ${
+                          privacyBlur ? 'blur-[4px] group-hover:blur-none select-none' : ''
+                        }`}
+                      >
+                        {snippet}
+                      </p>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-slate-500 dark:text-slate-500">
                       <span className="truncate max-w-[95px]">{nbName}</span>
@@ -642,6 +936,14 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono tabular-nums shrink-0">{words} pal.</span>
+                      {trashDays !== null && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono text-red-500/80 shrink-0">
+                            {trashDays === 0 ? 'Hoje na lixeira' : `Há ${trashDays}d`}
+                          </span>
+                        </>
+                      )}
                       {taskProgress && (
                         <>
                           <span aria-hidden="true">·</span>
