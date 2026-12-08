@@ -113,6 +113,11 @@
           "type": "number",
           "description": "Posição manual da nota para ordenação personalizada"
         },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Data opcional de lembrete ou vencimento no formato YYYY-MM-DD"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

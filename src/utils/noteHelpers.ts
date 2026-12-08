@@ -4,6 +4,9 @@ import type { VaultData } from '../types';
 const LOCAL_STORAGE_KEY = 'notaviva_vault_v1';
 const SYNC_URL_KEY = 'notaviva_sync_url_v1';
 
+const SAFE_COLOR_RE =
+  /^(transparent|#[0-9a-f]{3}|#[0-9a-f]{6}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*(?:0|1|0?\.\d+)\s*\))$/i;
+
 let styleHookRegistered = false;
 
 function ensureSafeStyleHook() {
@@ -11,9 +14,23 @@ function ensureSafeStyleHook() {
   styleHookRegistered = true;
   DOMPurify.addHook('uponSanitizeAttribute', (_node, data) => {
     if (data.attrName === 'style') {
-      const match = data.attrValue.match(/text-align\s*:\s*(left|center|right|justify)/i);
-      if (match) {
-        data.attrValue = `text-align: ${match[1].toLowerCase()};`;
+      const safeRules: string[] = [];
+      for (const rawDecl of data.attrValue.split(';')) {
+        const colonIdx = rawDecl.indexOf(':');
+        if (colonIdx === -1) continue;
+        const prop = rawDecl.slice(0, colonIdx).trim().toLowerCase();
+        const val = rawDecl.slice(colonIdx + 1).trim();
+        if (prop === 'text-align' && /^(left|center|right|justify)$/i.test(val)) {
+          safeRules.push(`text-align: ${val.toLowerCase()}`);
+        } else if (
+          (prop === 'background-color' || prop === 'color') &&
+          SAFE_COLOR_RE.test(val)
+        ) {
+          safeRules.push(`${prop}: ${val.toLowerCase()}`);
+        }
+      }
+      if (safeRules.length > 0) {
+        data.attrValue = `${safeRules.join('; ')};`;
       } else {
         data.attrValue = '';
         data.keepAttr = false;
@@ -34,17 +51,148 @@ export function sanitizeHtml(dirty: string): string {
   return DOMPurify.sanitize(dirty, {
     ALLOWED_TAGS: [
       'h1', 'h2', 'h3', 'h4', 'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's',
-      'strike', 'del', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'hr',
-      'a', 'img', 'div', 'span', 'input',
+      'strike', 'del', 'mark', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'hr',
+      'a', 'img', 'div', 'span', 'input', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
     ],
     ALLOWED_ATTR: [
       'href', 'target', 'rel', 'src', 'alt', 'class', 'type', 'checked', 'data-checked',
-      'style', 'align',
+      'style', 'align', 'colspan', 'rowspan',
     ],
     ALLOW_DATA_ATTR: true,
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
     FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
   });
+}
+
+export function getChecklistProgress(html: string): { done: number; total: number } | null {
+  if (!html) return null;
+  const matches = html.match(/<input\b[^>]*type=["']?checkbox["']?[^>]*>/gi);
+  if (!matches || matches.length === 0) return null;
+  let done = 0;
+  for (const tag of matches) {
+    if (/\bchecked\b/i.test(tag)) {
+      done += 1;
+    }
+  }
+  return { done, total: matches.length };
+}
+
+export interface DueDateBadge {
+  label: string;
+  tone: 'overdue' | 'today' | 'soon' | 'future';
+}
+
+export function getDueDateStatus(dueDate?: string | null): DueDateBadge | null {
+  if (!dueDate || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return null;
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+
+  const [y, m, d] = dueDate.split('-').map(Number);
+  const dueMs = new Date(y, m - 1, d).getTime();
+  const todayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const diffDays = Math.round((dueMs - todayMs) / 86_400_000);
+
+  if (dueDate < todayStr) {
+    return {
+      label: diffDays === -1 ? 'Ontem (atrasada)' : `Atrasada (${Math.abs(diffDays)}d)`,
+      tone: 'overdue',
+    };
+  }
+  if (diffDays === 0) return { label: 'Hoje', tone: 'today' };
+  if (diffDays === 1) return { label: 'Amanhã', tone: 'soon' };
+
+  const formatted = new Date(y, m - 1, d)
+    .toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })
+    .replace('.', '');
+  return { label: formatted, tone: diffDays <= 3 ? 'soon' : 'future' };
+}
+
+export interface NoteHeadingItem {
+  level: 1 | 2 | 3;
+  text: string;
+  occurrence: number;
+}
+
+export function extractNoteHeadings(html: string): NoteHeadingItem[] {
+  if (!html) return [];
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(sanitizeHtml(html), 'text/html');
+  const els = doc.querySelectorAll('h1, h2, h3');
+  const items: NoteHeadingItem[] = [];
+  els.forEach((el, idx) => {
+    const text = (el.textContent || '').trim();
+    if (!text) return;
+    const lvl = el.tagName === 'H1' ? 1 : el.tagName === 'H2' ? 2 : 3;
+    items.push({ level: lvl, text, occurrence: idx });
+  });
+  return items;
+}
+
+export function importedTextToHtml(raw: string, isMarkdown: boolean): { html: string; hasChecklist: boolean } {
+  const esc = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  let body = raw.replace(/\r\n/g, '\n');
+
+  // Strip YAML frontmatter if present in exported .md files
+  if (isMarkdown && body.startsWith('---\n')) {
+    const endIdx = body.indexOf('\n---\n', 4);
+    if (endIdx !== -1) {
+      body = body.slice(endIdx + 5).trimStart();
+    }
+  }
+
+  let hasChecklist = false;
+  const lines = body.split('\n');
+  const out: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    if (isMarkdown) {
+      const todoMatch = trimmed.match(/^-\s*\[([ xX])\]\s+(.*)$/);
+      if (todoMatch) {
+        hasChecklist = true;
+        const checked = todoMatch[1].toLowerCase() === 'x';
+        out.push(
+          `<div class="nv-todo" data-checked="${checked ? 'true' : 'false'}"><input type="checkbox"${
+            checked ? ' checked="checked"' : ''
+          } /> <span class="nv-todo-text">${esc(todoMatch[2])}</span></div>`
+        );
+        continue;
+      }
+      if (trimmed.startsWith('### ')) {
+        out.push(`<h3>${esc(trimmed.slice(4))}</h3>`);
+        continue;
+      }
+      if (trimmed.startsWith('## ')) {
+        out.push(`<h2>${esc(trimmed.slice(3))}</h2>`);
+        continue;
+      }
+      if (trimmed.startsWith('# ')) {
+        out.push(`<h1>${esc(trimmed.slice(2))}</h1>`);
+        continue;
+      }
+      if (trimmed === '---') {
+        out.push('<hr />');
+        continue;
+      }
+      if (trimmed.startsWith('> ')) {
+        out.push(`<blockquote>${esc(trimmed.slice(2))}</blockquote>`);
+        continue;
+      }
+      if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+        out.push(`<ul><li>${esc(trimmed.slice(2))}</li></ul>`);
+        continue;
+      }
+    }
+    out.push(`<p>${esc(line)}</p>`);
+  }
+
+  const html = sanitizeHtml(out.join('') || '<p></p>');
+  return { html, hasChecklist };
 }
 
 export function htmlToPlainText(html: string): string {
@@ -184,6 +332,19 @@ export function htmlToMarkdown(
         const src = el.getAttribute('src') || '';
         const alt = el.getAttribute('alt') || 'imagem';
         return `![${alt}](${src})\n\n`;
+      }
+      case 'table': {
+        const rows = Array.from(el.querySelectorAll('tr'));
+        if (rows.length === 0) return '';
+        const mdRows = rows.map((tr) => {
+          const cells = Array.from(tr.children).map((cell) =>
+            walk(cell).replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|')
+          );
+          return `| ${cells.join(' | ')} |`;
+        });
+        const firstCellsCount = Math.max(1, rows[0].children.length);
+        const separator = `| ${Array(firstCellsCount).fill('---').join(' | ')} |`;
+        return `${[mdRows[0], separator, ...mdRows.slice(1)].join('\n')}\n\n`;
       }
       default:
         return childrenText;

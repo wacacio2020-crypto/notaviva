@@ -36,6 +36,7 @@ interface DesktopAndSyncModalProps {
   onSaveSyncServerUrl: (url: string) => void;
   onSyncNow: () => Promise<void>;
   onImportVault: (imported: VaultData) => void;
+  onImportTextFiles?: (files: FileList) => void;
 }
 
 const WEEKDAY_LABELS: Array<{ day: number; label: string }> = [
@@ -61,6 +62,7 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
   onSaveSyncServerUrl,
   onSyncNow,
   onImportVault,
+  onImportTextFiles,
 }) => {
   const [activeTab, setActiveTab] = useState<'android' | 'desktop' | 'selfhost' | 'backup'>(initialTab);
   const [urlInput, setUrlInput] = useState(syncServerUrl || window.location.origin);
@@ -72,6 +74,7 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
   const [isSendingEmailBackup, setIsSendingEmailBackup] = useState(false);
   const [isBuildingDesktopZip, setIsBuildingDesktopZip] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textFilesInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -164,28 +167,39 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
     }
   }
 
-  function handleImportJson(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleImportBackupFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result)) as VaultData;
-        if (!Array.isArray(parsed.notebooks) || !Array.isArray(parsed.notes)) {
-          setImportFeedback('Arquivo JSON inválido: estrutura de cadernos/notas não encontrada.');
+    try {
+      let jsonText = '';
+      if (file.name.toLowerCase().endsWith('.zip') || file.type.includes('zip')) {
+        const buffer = await file.arrayBuffer();
+        const zip = await JSZip.loadAsync(buffer);
+        const vaultEntry =
+          zip.file('vault.json') || zip.file(/(?:^|\/)vault\.json$/i)[0] || null;
+        if (!vaultEntry) {
+          setImportFeedback('Arquivo .zip inválido: vault.json não encontrado dentro do pacote.');
           return;
         }
-        onImportVault(parsed);
-        setImportFeedback(
-          `Cofre importado com sucesso (${parsed.notes.length} notas e ${parsed.notebooks.length} cadernos).`
-        );
-      } catch {
-        setImportFeedback('Não foi possível ler o arquivo JSON.');
+        jsonText = await vaultEntry.async('string');
+      } else {
+        jsonText = await file.text();
       }
-    };
-    reader.readAsText(file);
+
+      const parsed = JSON.parse(jsonText) as VaultData;
+      if (!Array.isArray(parsed.notebooks) || !Array.isArray(parsed.notes)) {
+        setImportFeedback('Backup inválido: estrutura de cadernos/notas não encontrada.');
+        return;
+      }
+      onImportVault(parsed);
+      setImportFeedback(
+        `Cofre importado com sucesso (${parsed.notes.length} notas e ${parsed.notebooks.length} cadernos).`
+      );
+    } catch {
+      setImportFeedback('Não foi possível ler o arquivo de backup (.zip ou .json).');
+    }
   }
 
   async function handleSaveAndTestSync(e: React.FormEvent) {
@@ -541,26 +555,55 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
               <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 space-y-3">
                 <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
                   <HardDrive className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Restaurar / Mesclar de um Backup JSON</span>
+                  <span>Restaurar / Mesclar de um Backup (.zip ou .json)</span>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Importe um arquivo <code className="font-mono">vault.json</code> para restaurar ou mesclar notas com segurança.
+                  Importe diretamente o arquivo <code className="font-mono">.zip</code> de backup ou um <code className="font-mono">vault.json</code> para restaurar ou mesclar suas notas.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-900 text-xs font-semibold transition-colors"
-                >
-                  <Upload className="w-4 h-4" />
-                  <span>Selecionar arquivo vault.json</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-900 text-xs font-semibold transition-colors"
+                  >
+                    <Upload className="w-4 h-4" />
+                    <span>Selecionar backup (.zip ou .json)</span>
+                  </button>
+                  {onImportTextFiles && (
+                    <button
+                      type="button"
+                      onClick={() => textFilesInputRef.current?.click()}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 text-xs font-semibold transition-colors"
+                    >
+                      <Upload className="w-4 h-4" />
+                      <span>Importar notas soltas (.txt / .md)</span>
+                    </button>
+                  )}
+                </div>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="application/json,.json"
-                  onChange={handleImportJson}
+                  accept=".zip,.json,application/zip,application/json"
+                  onChange={handleImportBackupFile}
                   className="hidden"
                 />
+                {onImportTextFiles && (
+                  <input
+                    ref={textFilesInputRef}
+                    type="file"
+                    multiple
+                    accept=".txt,.md,text/plain,text/markdown"
+                    onChange={(e) => {
+                      if (e.target.files && e.target.files.length > 0) {
+                        const count = e.target.files.length;
+                        onImportTextFiles(e.target.files);
+                        setImportFeedback(`${count} arquivo(s) importado(s) como notas.`);
+                      }
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                )}
                 {importFeedback && (
                   <p className="text-xs text-emerald-700 dark:text-emerald-400">{importFeedback}</p>
                 )}

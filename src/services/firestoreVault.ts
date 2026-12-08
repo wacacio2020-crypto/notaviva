@@ -119,6 +119,10 @@ export function subscribeToUserVault(
           isTrashed: Boolean(data.isTrashed),
           hasChecklist: Boolean(data.hasChecklist),
           orderIndex: typeof data.orderIndex === 'number' ? data.orderIndex : undefined,
+          dueDate:
+            typeof data.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.dueDate)
+              ? data.dueDate
+              : null,
           createdAt: timestampToIso(data.createdAt),
           updatedAt: timestampToIso(data.updatedAt),
         };
@@ -220,6 +224,10 @@ export async function createFirestoreNote(uid: string, note: Note): Promise<void
       isTrashed: Boolean(note.isTrashed),
       hasChecklist: cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
       orderIndex: typeof note.orderIndex === 'number' ? note.orderIndex : Date.now(),
+      dueDate:
+        typeof note.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(note.dueDate)
+          ? note.dueDate
+          : null,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -243,6 +251,10 @@ export async function updateFirestoreNote(uid: string, note: Note): Promise<void
       isPinned: Boolean(note.isPinned),
       isTrashed: Boolean(note.isTrashed),
       hasChecklist: cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
+      dueDate:
+        typeof note.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(note.dueDate)
+          ? note.dueDate
+          : null,
       updatedAt: serverTimestamp(),
     };
     if (typeof note.orderIndex === 'number') {
@@ -251,6 +263,34 @@ export async function updateFirestoreNote(uid: string, note: Note): Promise<void
     await updateDoc(doc(db, path), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function batchUpdateFirestoreNotes(
+  uid: string,
+  noteIds: string[],
+  patch: Partial<Pick<Note, 'notebookId' | 'isFavorite' | 'isPinned' | 'isTrashed'>>
+): Promise<void> {
+  if (noteIds.length === 0) return;
+  const notesPath = `users/${uid}/notes`;
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (patch.notebookId !== undefined) payload.notebookId = sanitizeId(patch.notebookId);
+  if (patch.isFavorite !== undefined) payload.isFavorite = Boolean(patch.isFavorite);
+  if (patch.isPinned !== undefined) payload.isPinned = Boolean(patch.isPinned);
+  if (patch.isTrashed !== undefined) payload.isTrashed = Boolean(patch.isTrashed);
+
+  try {
+    for (let i = 0; i < noteIds.length; i += 250) {
+      const batch = writeBatch(db);
+      for (const id of noteIds.slice(i, i + 250)) {
+        batch.update(doc(db, `${notesPath}/${sanitizeId(id)}`), payload);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, notesPath);
   }
 }
 
@@ -282,6 +322,22 @@ export async function deleteFirestoreNoteForever(uid: string, id: string): Promi
     await deleteDoc(doc(db, path));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function emptyTrashFirestoreNotes(uid: string, trashedNoteIds: string[]): Promise<void> {
+  if (trashedNoteIds.length === 0) return;
+  const notesPath = `users/${uid}/notes`;
+  try {
+    for (let i = 0; i < trashedNoteIds.length; i += 250) {
+      const batch = writeBatch(db);
+      for (const id of trashedNoteIds.slice(i, i + 250)) {
+        batch.delete(doc(db, `${notesPath}/${sanitizeId(id)}`));
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, notesPath);
   }
 }
 
@@ -332,6 +388,10 @@ export async function migrateLocalVaultToFirestore(uid: string, localVault: Vaul
           isTrashed: Boolean(note.isTrashed),
           hasChecklist: cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
           orderIndex: typeof note.orderIndex === 'number' ? note.orderIndex : Date.now(),
+          dueDate:
+            typeof note.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(note.dueDate)
+              ? note.dueDate
+              : null,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });

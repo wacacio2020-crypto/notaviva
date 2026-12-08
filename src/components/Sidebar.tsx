@@ -1,10 +1,16 @@
 import {
   BookOpen,
+  CalendarClock,
   Check,
   CheckSquare,
+  ChevronDown,
   Cloud,
+  Download,
   FileText,
+  FileUp,
   Hash,
+  Keyboard,
+  Lock,
   LogIn,
   LogOut,
   MonitorDown,
@@ -18,8 +24,10 @@ import {
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import type { ActiveView, Note, Notebook } from '../types';
+import { exportNotebookZip, hasPrivacyPin } from '../utils/noteExtras';
+import { NOTE_TEMPLATES, type NoteTemplateId } from '../utils/noteTemplates';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
@@ -31,11 +39,14 @@ interface SidebarProps {
   onSignInGoogle: () => void;
   onSignOut: () => void;
   onSelectView: (view: ActiveView) => void;
-  onCreateNote: () => void;
+  onCreateNote: (templateId?: NoteTemplateId) => void;
+  onImportTextFiles: (files: FileList) => void;
   onCreateNotebook: (name: string, color: string) => void;
   onRenameNotebook: (id: string, name: string) => void;
   onDeleteNotebook: (id: string) => void;
   onOpenDesktopModal: () => void;
+  onOpenShortcutsModal: () => void;
+  onLockOrConfigPin: () => void;
   onSyncNow: () => void;
   isSyncing: boolean;
   isDark: boolean;
@@ -56,10 +67,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSignOut,
   onSelectView,
   onCreateNote,
+  onImportTextFiles,
   onCreateNotebook,
   onRenameNotebook,
   onDeleteNotebook,
   onOpenDesktopModal,
+  onOpenShortcutsModal,
+  onLockOrConfigPin,
   onSyncNow,
   isSyncing,
   isDark,
@@ -74,11 +88,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [editingNbName, setEditingNbName] = useState('');
   const [confirmDeleteNbId, setConfirmDeleteNbId] = useState<string | null>(null);
   const [avatarLoadError, setAvatarLoadError] = useState(false);
+  const [showTemplatesMenu, setShowTemplatesMenu] = useState(false);
+  const textImportInputRef = useRef<HTMLInputElement>(null);
 
   const activeNotes = notes.filter((n) => !n.isTrashed);
   const allCount = activeNotes.length;
   const favCount = activeNotes.filter((n) => n.isFavorite).length;
   const tasksCount = activeNotes.filter((n) => n.hasChecklist).length;
+  const dueCount = activeNotes.filter((n) => Boolean(n.dueDate)).length;
   const trashCount = notes.filter((n) => n.isTrashed).length;
 
   const tagCounts = activeNotes.reduce<Record<string, number>>((acc, note) => {
@@ -120,13 +137,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
           NotaViva
         </span>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={onLockOrConfigPin}
+            title={hasPrivacyPin() ? 'Trancar tela agora (PIN ativo)' : 'Configurar PIN de privacidade'}
+            aria-label="Trava de privacidade"
+            className={`p-1.5 rounded-lg transition-colors ${
+              hasPrivacyPin()
+                ? 'text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/50'
+                : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800'
+            }`}
+          >
+            <Lock className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenShortcutsModal}
+            title="Guia de atalhos"
+            aria-label="Guia de atalhos"
+            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 transition-colors"
+          >
+            <Keyboard className="w-4 h-4" />
+          </button>
           <button
             type="button"
             onClick={onSyncNow}
             title="Sincronizar notas com o servidor"
             aria-label="Sincronizar notas"
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 transition-colors"
           >
             <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin text-emerald-600' : ''}`} />
           </button>
@@ -135,7 +174,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={onToggleTheme}
             title={isDark ? 'Alternar para tema claro' : 'Alternar para tema escuro'}
             aria-label="Alternar tema"
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 transition-colors"
           >
             {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
@@ -143,26 +182,92 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             onClick={onCloseMobile}
             aria-label="Fechar menu"
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 md:hidden"
+            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 md:hidden"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* Primary Action */}
-      <div className="p-3 shrink-0">
-        <button
-          type="button"
-          onClick={() => {
-            onCreateNote();
-            onCloseMobile();
+      {/* Primary Action + Templates Split Button */}
+      <div className="p-3 shrink-0 relative">
+        <div className="flex items-stretch rounded-lg overflow-hidden bg-emerald-600">
+          <button
+            type="button"
+            onClick={() => {
+              setShowTemplatesMenu(false);
+              onCreateNote('blank');
+              onCloseMobile();
+            }}
+            className="flex-1 flex items-center justify-center gap-2 py-2.5 pl-4 pr-2 hover:bg-emerald-700 active:bg-emerald-800 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>Nova Nota</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowTemplatesMenu((v) => !v)}
+            title="Criar a partir de um modelo pronto"
+            aria-label="Modelos de nota"
+            className="px-2.5 border-l border-emerald-500/50 hover:bg-emerald-700 active:bg-emerald-800 text-white flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <ChevronDown className="w-4 h-4" />
+          </button>
+        </div>
+
+        {showTemplatesMenu && (
+          <div className="absolute left-3 right-3 mt-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg py-1 z-30">
+            <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+              Modelos prontos
+            </div>
+            {NOTE_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => {
+                  setShowTemplatesMenu(false);
+                  onCreateNote(tpl.id);
+                  onCloseMobile();
+                }}
+                className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  {tpl.label}
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {tpl.description}
+                </div>
+              </button>
+            ))}
+            <div className="border-t border-slate-100 dark:border-slate-800 mt-1 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowTemplatesMenu(false);
+                  textImportInputRef.current?.click();
+                }}
+                className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400"
+              >
+                <FileUp className="w-3.5 h-3.5 shrink-0" />
+                <span>Importar .txt / .md...</span>
+              </button>
+            </div>
+          </div>
+        )}
+        <input
+          ref={textImportInputRef}
+          type="file"
+          multiple
+          accept=".txt,.md,text/plain,text/markdown"
+          onChange={(e) => {
+            if (e.target.files && e.target.files.length > 0) {
+              onImportTextFiles(e.target.files);
+              onCloseMobile();
+            }
+            e.target.value = '';
           }}
-          className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Plus className="w-4 h-4 shrink-0" />
-          <span>Nova Nota</span>
-        </button>
+          className="hidden"
+        />
       </div>
 
       {/* Scrollable Navigation */}
@@ -215,6 +320,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="truncate">Com Tarefas</span>
             </span>
             <span className="text-xs font-mono tabular-nums opacity-70">{tasksCount}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => selectAndClose({ type: 'due' })}
+            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap ${
+              activeView.type === 'due'
+                ? 'bg-emerald-50 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:text-emerald-300'
+                : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 truncate">
+              <CalendarClock className="w-4 h-4 shrink-0 opacity-80" />
+              <span className="truncate">Prazos</span>
+            </span>
+            <span className="text-xs font-mono tabular-nums opacity-70">{dueCount}</span>
           </button>
 
           <button
@@ -378,7 +499,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <BookOpen className="w-4 h-4 shrink-0" style={{ color: nb.color }} />
                     <span className="truncate">{nb.name}</span>
                   </button>
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => exportNotebookZip(nb, notes)}
+                      title="Exportar apenas este caderno (.zip)"
+                      className="hidden group-hover:inline-flex p-1 rounded text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400"
+                    >
+                      <Download className="w-3 h-3" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => {

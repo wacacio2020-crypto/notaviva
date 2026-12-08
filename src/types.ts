@@ -18,6 +18,7 @@ export interface Note {
   isTrashed: boolean;
   hasChecklist: boolean;
   orderIndex?: number;
+  dueDate?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -32,6 +33,7 @@ export type ActiveView =
   | { type: 'all' }
   | { type: 'favorites' }
   | { type: 'tasks' }
+  | { type: 'due' }
   | { type: 'trash' }
   | { type: 'notebook'; notebookId: string }
   | { type: 'tag'; tag: string };

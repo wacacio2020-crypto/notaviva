@@ -60,7 +60,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'notebookId', 'title', 'contentHtml', 'contentText',
-          'tags', 'isFavorite', 'isPinned', 'isTrashed', 'hasChecklist', 'orderIndex', 'createdAt', 'updatedAt'
+          'tags', 'isFavorite', 'isPinned', 'isTrashed', 'hasChecklist', 'orderIndex', 'dueDate', 'createdAt', 'updatedAt'
         ])
         && data.id == noteId
         && isValidId(data.id)
@@ -79,6 +79,7 @@ service cloud.firestore {
         && data.isTrashed is bool
         && data.hasChecklist is bool
         && (!('orderIndex' in data) || (data.orderIndex is number && data.orderIndex >= -1000000000 && data.orderIndex <= 100000000000000))
+        && (!('dueDate' in data) || data.dueDate == null || (data.dueDate is string && data.dueDate.size() <= 20 && data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -131,12 +132,13 @@ service cloud.firestore {
         && (
           incoming().diff(existing()).affectedKeys().hasOnly([
             'notebookId', 'title', 'contentHtml', 'contentText', 'tags',
-            'isFavorite', 'isPinned', 'isTrashed', 'hasChecklist', 'orderIndex', 'updatedAt'
+            'isFavorite', 'isPinned', 'isTrashed', 'hasChecklist', 'orderIndex', 'dueDate', 'updatedAt'
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['isTrashed', 'isFavorite', 'isPinned', 'updatedAt']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['dueDate', 'updatedAt'])
         );
 
       allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(noteId);

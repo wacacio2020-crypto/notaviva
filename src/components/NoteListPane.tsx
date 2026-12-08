@@ -2,17 +2,28 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  CalendarClock,
+  Check,
+  CheckSquare,
   GripVertical,
+  ListChecks,
   Menu,
   Pin,
   Plus,
+  RotateCcw,
   Search,
   Star,
+  Trash2,
   X,
 } from 'lucide-react';
 import React, { useState } from 'react';
 import type { ActiveView, Note, Notebook, SortOption } from '../types';
-import { countWords, formatShortDate } from '../utils/noteHelpers';
+import {
+  countWords,
+  formatShortDate,
+  getChecklistProgress,
+  getDueDateStatus,
+} from '../utils/noteHelpers';
 
 interface NoteListPaneProps {
   notes: Note[];
@@ -28,6 +39,12 @@ interface NoteListPaneProps {
   onTogglePin: (id: string) => void;
   onReorderNotes: (orderedIds: string[]) => void;
   onCreateNote: () => void;
+  onEmptyTrash: () => void;
+  onRestoreAllTrash: () => void;
+  onBatchMoveNotebook: (ids: string[], notebookId: string) => void;
+  onBatchFavorite: (ids: string[]) => void;
+  onBatchTrash: (ids: string[]) => void;
+  onBatchRestore: (ids: string[]) => void;
   onOpenMobileSidebar: () => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
 }
@@ -46,23 +63,40 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   onTogglePin,
   onReorderNotes,
   onCreateNote,
+  onEmptyTrash,
+  onRestoreAllTrash,
+  onBatchMoveNotebook,
+  onBatchFavorite,
+  onBatchTrash,
+  onBatchRestore,
   onOpenMobileSidebar,
   searchInputRef,
 }) => {
   const [draggedNoteId, setDraggedNoteId] = useState<string | null>(null);
   const [dragOverNoteId, setDragOverNoteId] = useState<string | null>(null);
   const [touchReorderMode, setTouchReorderMode] = useState(false);
+  const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const notebookMap = new Map(notebooks.map((nb) => [nb.id, nb]));
-  const canReorder = activeView.type !== 'trash' && !searchQuery.trim() && notes.length > 1;
+  const canReorder = activeView.type !== 'trash' && activeView.type !== 'due' && !searchQuery.trim() && notes.length > 1;
+  const visibleSelectedIds = selectedIds.filter((id) => notes.some((n) => n.id === id));
 
   let viewTitle = 'Todas as Notas';
   if (activeView.type === 'favorites') viewTitle = 'Favoritas';
   else if (activeView.type === 'tasks') viewTitle = 'Com Tarefas';
+  else if (activeView.type === 'due') viewTitle = 'Prazos';
   else if (activeView.type === 'trash') viewTitle = 'Lixeira';
   else if (activeView.type === 'tag') viewTitle = `#${activeView.tag}`;
   else if (activeView.type === 'notebook') {
     viewTitle = notebookMap.get(activeView.notebookId)?.name || 'Caderno';
+  }
+
+  function toggleSelectId(id: string) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
   }
 
   function cycleSort() {
@@ -178,8 +212,27 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
             <span>{sortLabel}</span>
           </button>
 
-          <div className="flex items-center gap-2">
-            {canReorder && (
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+            {notes.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectMode((v) => !v);
+                  setSelectedIds([]);
+                }}
+                title="Selecionar várias notas para ações em lote"
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  selectMode
+                    ? 'border-emerald-600 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                <ListChecks className="w-3 h-3" />
+                <span>{selectMode ? 'Sair' : 'Selecionar'}</span>
+              </button>
+            )}
+
+            {canReorder && !selectMode && (
               <button
                 type="button"
                 onClick={() => {
@@ -200,7 +253,52 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
               </button>
             )}
 
-            {activeView.type !== 'trash' && (
+            {activeView.type === 'trash' && notes.length > 0 && !selectMode && (
+              <>
+                <button
+                  type="button"
+                  onClick={onRestoreAllTrash}
+                  title="Restaurar todas as notas da lixeira"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-300 dark:border-emerald-900 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-[11px] font-medium transition-colors whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Restaurar tudo</span>
+                </button>
+                {!confirmEmptyTrash ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmEmptyTrash(true)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-red-300 dark:border-red-900 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-[11px] font-medium transition-colors whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Esvaziar</span>
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onEmptyTrash();
+                        setConfirmEmptyTrash(false);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold whitespace-nowrap"
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>Confirmar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmEmptyTrash(false)}
+                      className="px-1.5 py-0.5 text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 whitespace-nowrap"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {activeView.type !== 'trash' && !selectMode && (
               <button
                 type="button"
                 onClick={onCreateNote}
@@ -212,6 +310,91 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
             )}
           </div>
         </div>
+
+        {/* Batch Actions Bar */}
+        {selectMode && (
+          <div className="p-2 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2 text-[11px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                {visibleSelectedIds.length} selecionada(s)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (visibleSelectedIds.length === notes.length) {
+                    setSelectedIds([]);
+                  } else {
+                    setSelectedIds(notes.map((n) => n.id));
+                  }
+                }}
+                className="text-emerald-700 dark:text-emerald-400 font-semibold hover:underline"
+              >
+                {visibleSelectedIds.length === notes.length ? 'Desmarcar todas' : 'Marcar todas'}
+              </button>
+            </div>
+            {visibleSelectedIds.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeView.type !== 'trash' ? (
+                  <>
+                    <select
+                      defaultValue=""
+                      onChange={(e) => {
+                        if (!e.target.value) return;
+                        onBatchMoveNotebook(visibleSelectedIds, e.target.value);
+                        setSelectMode(false);
+                        setSelectedIds([]);
+                      }}
+                      className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 max-w-[140px]"
+                    >
+                      <option value="" disabled>
+                        Mover p/ caderno...
+                      </option>
+                      {notebooks.map((nb) => (
+                        <option key={nb.id} value={nb.id}>
+                          {nb.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onBatchFavorite(visibleSelectedIds);
+                        setSelectMode(false);
+                        setSelectedIds([]);
+                      }}
+                      className="px-2 py-1 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 font-medium"
+                    >
+                      Favoritar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onBatchTrash(visibleSelectedIds);
+                        setSelectMode(false);
+                        setSelectedIds([]);
+                      }}
+                      className="px-2 py-1 rounded border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 font-medium"
+                    >
+                      Lixeira
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onBatchRestore(visibleSelectedIds);
+                      setSelectMode(false);
+                      setSelectedIds([]);
+                    }}
+                    className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold"
+                  >
+                    Restaurar selecionadas
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Notes List */}
@@ -257,6 +440,9 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
             const nbName = notebookMap.get(note.notebookId)?.name || 'Geral';
             const snippet = note.contentText.trim() || 'Nota em branco';
             const words = countWords(note.contentText);
+            const taskProgress = note.hasChecklist ? getChecklistProgress(note.contentHtml) : null;
+            const dueBadge = getDueDateStatus(note.dueDate);
+            const isCheckedBatch = visibleSelectedIds.includes(note.id);
             const draggedNote = draggedNoteId ? notes.find((n) => n.id === draggedNoteId) : null;
             const samePinGroup = draggedNote ? Boolean(draggedNote.isPinned) === Boolean(note.isPinned) : false;
             const isDragOver = dragOverNoteId === note.id && draggedNoteId !== note.id && samePinGroup;
@@ -286,7 +472,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                   </div>
                 )}
                 <div
-                  draggable={canReorder}
+                  draggable={canReorder && !selectMode}
                   onDragStart={(e) => {
                     setDraggedNoteId(note.id);
                     e.dataTransfer.effectAllowed = 'move';
@@ -309,25 +495,52 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                     setDraggedNoteId(null);
                     setDragOverNoteId(null);
                   }}
-                  onClick={() => onSelectNote(note.id)}
+                  onClick={() => {
+                    if (selectMode) {
+                      toggleSelectId(note.id);
+                    } else {
+                      onSelectNote(note.id);
+                    }
+                  }}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      onSelectNote(note.id);
+                      if (selectMode) toggleSelectId(note.id);
+                      else onSelectNote(note.id);
                     }
                   }}
                   className={`group flex items-stretch gap-2 px-2.5 py-3.5 cursor-pointer transition-colors ${
                     isDragOver ? 'border-t-2 border-t-emerald-500' : ''
                   } ${draggedNoteId === note.id ? 'opacity-45' : ''} ${
-                    isSelected
+                    isCheckedBatch
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50'
+                      : isSelected
                       ? 'bg-emerald-50/80 dark:bg-emerald-950/35'
                       : 'hover:bg-slate-50 dark:hover:bg-slate-900/60'
                   }`}
                 >
+                  {selectMode && (
+                    <div
+                      className="flex items-center justify-center shrink-0 pl-1"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleSelectId(note.id);
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isCheckedBatch}
+                        onChange={() => {}}
+                        aria-label={`Selecionar ${note.title || 'nota'}`}
+                        className="w-4 h-4 accent-emerald-600 cursor-pointer"
+                      />
+                    </div>
+                  )}
+
                   {/* Left Edge Drag Handle / Touch Move Controls */}
-                  {canReorder && (
+                  {canReorder && !selectMode && (
                     <div
                       className="flex flex-col items-center justify-center shrink-0 w-5 text-slate-400"
                       onClick={(e) => e.stopPropagation()}
@@ -421,14 +634,47 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                       {snippet}
                     </p>
 
-                    <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-500 truncate">
-                      <span className="truncate">{nbName}</span>
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-slate-500 dark:text-slate-500">
+                      <span className="truncate max-w-[95px]">{nbName}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono tabular-nums shrink-0">
                         {formatShortDate(note.updatedAt)}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono tabular-nums shrink-0">{words} pal.</span>
+                      {taskProgress && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={`inline-flex items-center gap-0.5 font-mono tabular-nums shrink-0 ${
+                              taskProgress.done === taskProgress.total
+                                ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                                : ''
+                            }`}
+                          >
+                            <CheckSquare className="w-3 h-3" />
+                            <span>
+                              {taskProgress.done}/{taskProgress.total}
+                            </span>
+                          </span>
+                        </>
+                      )}
+                      {dueBadge && (
+                        <span
+                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                            dueBadge.tone === 'overdue'
+                              ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                              : dueBadge.tone === 'today'
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                              : dueBadge.tone === 'soon'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          <CalendarClock className="w-2.5 h-2.5" />
+                          <span>{dueBadge.label}</span>
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
