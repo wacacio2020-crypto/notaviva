@@ -247,6 +247,7 @@ export function createDefaultLocalVault(): VaultData {
           'Suas anotações sincronizadas na nuvem e offline. Entre com sua conta Google na barra lateral para salvar no Cloud Firestore.',
         tags: ['guia', 'firestore', 'netlify'],
         isFavorite: true,
+        isPinned: true,
         isTrashed: false,
         hasChecklist: true,
         orderIndex: 0,

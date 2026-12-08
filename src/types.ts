@@ -14,6 +14,7 @@ export interface Note {
   contentText: string;
   tags: string[];
   isFavorite: boolean;
+  isPinned?: boolean;
   isTrashed: boolean;
   hasChecklist: boolean;
   orderIndex?: number;

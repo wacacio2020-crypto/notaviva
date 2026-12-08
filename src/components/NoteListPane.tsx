@@ -4,6 +4,7 @@ import {
   ArrowUpDown,
   GripVertical,
   Menu,
+  Pin,
   Plus,
   Search,
   Star,
@@ -24,6 +25,7 @@ interface NoteListPaneProps {
   onSortChange: (sort: SortOption) => void;
   onSelectNote: (id: string) => void;
   onToggleFavorite: (id: string) => void;
+  onTogglePin: (id: string) => void;
   onReorderNotes: (orderedIds: string[]) => void;
   onCreateNote: () => void;
   onOpenMobileSidebar: () => void;
@@ -41,6 +43,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   onSortChange,
   onSelectNote,
   onToggleFavorite,
+  onTogglePin,
   onReorderNotes,
   onCreateNote,
   onOpenMobileSidebar,
@@ -81,6 +84,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   function moveNoteByOffset(index: number, offset: -1 | 1) {
     const targetIndex = index + offset;
     if (targetIndex < 0 || targetIndex >= notes.length) return;
+    if (Boolean(notes[index].isPinned) !== Boolean(notes[targetIndex].isPinned)) return;
     const ids = notes.map((n) => n.id);
     const [moved] = ids.splice(index, 1);
     ids.splice(targetIndex, 0, moved);
@@ -96,14 +100,18 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
       setDragOverNoteId(null);
       return;
     }
-    const ids = notes.map((n) => n.id);
-    const fromIdx = ids.indexOf(draggedNoteId);
-    const toIdx = ids.indexOf(targetId);
-    if (fromIdx === -1 || toIdx === -1) {
+    const fromIdx = notes.findIndex((n) => n.id === draggedNoteId);
+    const toIdx = notes.findIndex((n) => n.id === targetId);
+    if (
+      fromIdx === -1 ||
+      toIdx === -1 ||
+      Boolean(notes[fromIdx].isPinned) !== Boolean(notes[toIdx].isPinned)
+    ) {
       setDraggedNoteId(null);
       setDragOverNoteId(null);
       return;
     }
+    const ids = notes.map((n) => n.id);
     const [moved] = ids.splice(fromIdx, 1);
     ids.splice(toIdx, 0, moved);
     if (sortBy !== 'manual') {
@@ -249,133 +257,182 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
             const nbName = notebookMap.get(note.notebookId)?.name || 'Geral';
             const snippet = note.contentText.trim() || 'Nota em branco';
             const words = countWords(note.contentText);
-            const isDragOver = dragOverNoteId === note.id && draggedNoteId !== note.id;
+            const draggedNote = draggedNoteId ? notes.find((n) => n.id === draggedNoteId) : null;
+            const samePinGroup = draggedNote ? Boolean(draggedNote.isPinned) === Boolean(note.isPinned) : false;
+            const isDragOver = dragOverNoteId === note.id && draggedNoteId !== note.id && samePinGroup;
+            const hasPinnedNotes = activeView.type !== 'trash' && notes.some((n) => n.isPinned);
+            const hasUnpinnedNotes = activeView.type !== 'trash' && notes.some((n) => !n.isPinned);
+            const isFirstPinned = hasPinnedNotes && index === 0 && Boolean(note.isPinned);
+            const isFirstUnpinned =
+              hasPinnedNotes &&
+              hasUnpinnedNotes &&
+              !note.isPinned &&
+              (index === 0 || Boolean(notes[index - 1]?.isPinned));
+            const canMoveUp = index > 0 && Boolean(notes[index - 1]?.isPinned) === Boolean(note.isPinned);
+            const canMoveDown =
+              index < notes.length - 1 && Boolean(notes[index + 1]?.isPinned) === Boolean(note.isPinned);
 
             return (
-              <div
-                key={note.id}
-                draggable={canReorder}
-                onDragStart={(e) => {
-                  setDraggedNoteId(note.id);
-                  e.dataTransfer.effectAllowed = 'move';
-                  e.dataTransfer.setData('text/plain', note.id);
-                }}
-                onDragOver={(e) => {
-                  if (!canReorder || !draggedNoteId) return;
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = 'move';
-                  if (dragOverNoteId !== note.id) {
-                    setDragOverNoteId(note.id);
-                  }
-                }}
-                onDrop={(e) => {
-                  if (!canReorder) return;
-                  e.preventDefault();
-                  handleDropOnNote(note.id);
-                }}
-                onDragEnd={() => {
-                  setDraggedNoteId(null);
-                  setDragOverNoteId(null);
-                }}
-                onClick={() => onSelectNote(note.id)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelectNote(note.id);
-                  }
-                }}
-                className={`group flex items-stretch gap-2 px-2.5 py-3.5 cursor-pointer transition-colors ${
-                  isDragOver ? 'border-t-2 border-t-emerald-500' : ''
-                } ${draggedNoteId === note.id ? 'opacity-45' : ''} ${
-                  isSelected
-                    ? 'bg-emerald-50/80 dark:bg-emerald-950/35'
-                    : 'hover:bg-slate-50 dark:hover:bg-slate-900/60'
-                }`}
-              >
-                {/* Left Edge Drag Handle / Touch Move Controls */}
-                {canReorder && (
-                  <div
-                    className="flex flex-col items-center justify-center shrink-0 w-5 text-slate-400"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {touchReorderMode ? (
-                      <div className="flex flex-col gap-1">
-                        <button
-                          type="button"
-                          disabled={index === 0}
-                          onClick={() => moveNoteByOffset(index, -1)}
-                          aria-label="Mover nota para cima"
-                          className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-25 text-slate-600 dark:text-slate-300"
-                        >
-                          <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={index === notes.length - 1}
-                          onClick={() => moveNoteByOffset(index, 1)}
-                          aria-label="Mover nota para baixo"
-                          className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-25 text-slate-600 dark:text-slate-300"
-                        >
-                          <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ) : (
-                      <span
-                        title="Arraste para reordenar"
-                        className="opacity-35 group-hover:opacity-90 cursor-grab active:cursor-grabbing py-1"
-                      >
-                        <GripVertical className="w-4 h-4" />
-                      </span>
-                    )}
+              <React.Fragment key={note.id}>
+                {isFirstPinned && (
+                  <div className="px-3 py-1.5 bg-slate-50 dark:bg-slate-900/70 text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                    <Pin className="w-3 h-3" />
+                    <span>Fixadas</span>
                   </div>
                 )}
-
-                {/* Card Content */}
-                <div className="flex-1 min-w-0 pr-1.5">
-                  <div className="flex items-start justify-between gap-2 mb-1">
-                    <h2
-                      className={`text-sm font-semibold leading-snug line-clamp-1 ${
-                        isSelected
-                          ? 'text-emerald-950 dark:text-emerald-200'
-                          : 'text-slate-900 dark:text-slate-100'
-                      }`}
-                    >
-                      {note.title.trim() || 'Nota sem título'}
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleFavorite(note.id);
-                      }}
-                      aria-label={note.isFavorite ? 'Remover dos favoritos' : 'Marcar como favorita'}
-                      className={`shrink-0 p-0.5 rounded transition-opacity ${
-                        note.isFavorite
-                          ? 'text-amber-500 opacity-100'
-                          : 'text-slate-400 opacity-0 group-hover:opacity-100 hover:text-amber-500'
-                      }`}
-                    >
-                      <Star className={`w-3.5 h-3.5 ${note.isFavorite ? 'fill-amber-500' : ''}`} />
-                    </button>
+                {isFirstUnpinned && (
+                  <div className="px-3 py-1.5 bg-slate-50 dark:bg-slate-900/70 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Outras notas
                   </div>
+                )}
+                <div
+                  draggable={canReorder}
+                  onDragStart={(e) => {
+                    setDraggedNoteId(note.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', note.id);
+                  }}
+                  onDragOver={(e) => {
+                    if (!canReorder || !draggedNoteId || !samePinGroup) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverNoteId !== note.id) {
+                      setDragOverNoteId(note.id);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    if (!canReorder) return;
+                    e.preventDefault();
+                    handleDropOnNote(note.id);
+                  }}
+                  onDragEnd={() => {
+                    setDraggedNoteId(null);
+                    setDragOverNoteId(null);
+                  }}
+                  onClick={() => onSelectNote(note.id)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectNote(note.id);
+                    }
+                  }}
+                  className={`group flex items-stretch gap-2 px-2.5 py-3.5 cursor-pointer transition-colors ${
+                    isDragOver ? 'border-t-2 border-t-emerald-500' : ''
+                  } ${draggedNoteId === note.id ? 'opacity-45' : ''} ${
+                    isSelected
+                      ? 'bg-emerald-50/80 dark:bg-emerald-950/35'
+                      : 'hover:bg-slate-50 dark:hover:bg-slate-900/60'
+                  }`}
+                >
+                  {/* Left Edge Drag Handle / Touch Move Controls */}
+                  {canReorder && (
+                    <div
+                      className="flex flex-col items-center justify-center shrink-0 w-5 text-slate-400"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {touchReorderMode ? (
+                        <div className="flex flex-col gap-1">
+                          <button
+                            type="button"
+                            disabled={!canMoveUp}
+                            onClick={() => moveNoteByOffset(index, -1)}
+                            aria-label="Mover nota para cima"
+                            className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-25 text-slate-600 dark:text-slate-300"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canMoveDown}
+                            onClick={() => moveNoteByOffset(index, 1)}
+                            aria-label="Mover nota para baixo"
+                            className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 disabled:opacity-25 text-slate-600 dark:text-slate-300"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <span
+                          title="Arraste para reordenar"
+                          className="opacity-35 group-hover:opacity-90 cursor-grab active:cursor-grabbing py-1"
+                        >
+                          <GripVertical className="w-4 h-4" />
+                        </span>
+                      )}
+                    </div>
+                  )}
 
-                  <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed mb-2">
-                    {snippet}
-                  </p>
+                  {/* Card Content */}
+                  <div className="flex-1 min-w-0 pr-1.5">
+                    <div className="flex items-start justify-between gap-2 mb-1">
+                      <h2
+                        className={`text-sm font-semibold leading-snug line-clamp-1 ${
+                          isSelected
+                            ? 'text-emerald-950 dark:text-emerald-200'
+                            : 'text-slate-900 dark:text-slate-100'
+                        }`}
+                      >
+                        {note.title.trim() || 'Nota sem título'}
+                      </h2>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {activeView.type !== 'trash' && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onTogglePin(note.id);
+                            }}
+                            title={note.isPinned ? 'Desafixar nota' : 'Fixar nota no topo'}
+                            aria-label={note.isPinned ? 'Desafixar nota' : 'Fixar nota no topo'}
+                            className={`shrink-0 p-0.5 rounded transition-opacity ${
+                              note.isPinned
+                                ? 'text-emerald-600 dark:text-emerald-400 opacity-100'
+                                : 'text-slate-400 opacity-60 md:opacity-0 md:group-hover:opacity-100 hover:text-emerald-600 dark:hover:text-emerald-400'
+                            }`}
+                          >
+                            <Pin
+                              className={`w-3.5 h-3.5 ${
+                                note.isPinned ? 'fill-emerald-600 dark:fill-emerald-400' : ''
+                              }`}
+                            />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleFavorite(note.id);
+                          }}
+                          aria-label={note.isFavorite ? 'Remover dos favoritos' : 'Marcar como favorita'}
+                          className={`shrink-0 p-0.5 rounded transition-opacity ${
+                            note.isFavorite
+                              ? 'text-amber-500 opacity-100'
+                              : 'text-slate-400 opacity-60 md:opacity-0 md:group-hover:opacity-100 hover:text-amber-500'
+                          }`}
+                        >
+                          <Star className={`w-3.5 h-3.5 ${note.isFavorite ? 'fill-amber-500' : ''}`} />
+                        </button>
+                      </div>
+                    </div>
 
-                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-500 truncate">
-                    <span className="truncate">{nbName}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums shrink-0">
-                      {formatShortDate(note.updatedAt)}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums shrink-0">{words} pal.</span>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed mb-2">
+                      {snippet}
+                    </p>
+
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-500 truncate">
+                      <span className="truncate">{nbName}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums shrink-0">
+                        {formatShortDate(note.updatedAt)}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums shrink-0">{words} pal.</span>
+                    </div>
                   </div>
                 </div>
-              </div>
+              </React.Fragment>
             );
           })
         )}

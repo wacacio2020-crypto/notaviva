@@ -83,6 +83,7 @@ class VaultDatabase:
                 content_text TEXT NOT NULL,
                 tags_json TEXT NOT NULL DEFAULT '[]',
                 is_favorite INTEGER NOT NULL DEFAULT 0,
+                is_pinned INTEGER NOT NULL DEFAULT 0,
                 is_trashed INTEGER NOT NULL DEFAULT 0,
                 order_index REAL NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
@@ -92,6 +93,10 @@ class VaultDatabase:
         )
         try:
             cur.execute("ALTER TABLE notes ADD COLUMN order_index REAL NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
+        try:
+            cur.execute("ALTER TABLE notes ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0")
         except sqlite3.OperationalError:
             pass
         self.conn.commit()
@@ -109,8 +114,8 @@ class VaultDatabase:
             )
             cur.execute(
                 """
-                INSERT INTO notes (id, notebook_id, title, content_html, content_text, tags_json, is_favorite, is_trashed, order_index, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO notes (id, notebook_id, title, content_html, content_text, tags_json, is_favorite, is_pinned, is_trashed, order_index, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     str(uuid.uuid4()),
@@ -123,6 +128,7 @@ class VaultDatabase:
                     "<li>Arraste as notas na lista ou use Subir/Descer para reorganizar</li></ul>",
                     "Motor nativo independente de navegador. Funciona 100% offline no seu computador.",
                     json.dumps(["bem-vindo", "desktop"]),
+                    1,
                     1,
                     0,
                     0.0,
@@ -166,7 +172,7 @@ class VaultDatabase:
             query += " AND (title LIKE ? OR content_text LIKE ? OR tags_json LIKE ?)"
             params.extend([like, like, like])
 
-        query += " ORDER BY order_index ASC, updated_at DESC"
+        query += " ORDER BY is_trashed ASC, is_pinned DESC, order_index ASC, updated_at DESC"
         cur.execute(query, params)
         return [dict(row) for row in cur.fetchall()]
 
@@ -184,20 +190,20 @@ class VaultDatabase:
         min_order = float(cur.fetchone()[0]) - 10.0
         self.conn.execute(
             """
-            INSERT INTO notes (id, notebook_id, title, content_html, content_text, tags_json, is_favorite, is_trashed, order_index, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
+            INSERT INTO notes (id, notebook_id, title, content_html, content_text, tags_json, is_favorite, is_pinned, is_trashed, order_index, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?)
             """,
             (note_id, notebook_id, title, "<p></p>", "", "[]", min_order, now, now),
         )
         self.conn.commit()
         return note_id
 
-    def update_note(self, note_id: str, title: str, content_html: str, content_text: str, notebook_id: str, tags: List[str], is_favorite: bool, is_trashed: bool):
+    def update_note(self, note_id: str, title: str, content_html: str, content_text: str, notebook_id: str, tags: List[str], is_favorite: bool, is_trashed: bool, is_pinned: bool = False):
         now = utc_now_iso()
         self.conn.execute(
             """
             UPDATE notes
-            SET title = ?, content_html = ?, content_text = ?, notebook_id = ?, tags_json = ?, is_favorite = ?, is_trashed = ?, updated_at = ?
+            SET title = ?, content_html = ?, content_text = ?, notebook_id = ?, tags_json = ?, is_favorite = ?, is_pinned = ?, is_trashed = ?, updated_at = ?
             WHERE id = ?
             """,
             (
@@ -207,6 +213,7 @@ class VaultDatabase:
                 notebook_id,
                 json.dumps(tags, ensure_ascii=False),
                 1 if is_favorite else 0,
+                1 if is_pinned else 0,
                 1 if is_trashed else 0,
                 now,
                 note_id,
@@ -262,6 +269,7 @@ class VaultDatabase:
                     "contentText": n["content_text"],
                     "tags": json.loads(n["tags_json"] or "[]"),
                     "isFavorite": bool(n["is_favorite"]),
+                    "isPinned": bool(n["is_pinned"]),
                     "isTrashed": bool(n["is_trashed"]),
                     "hasChecklist": "checkbox" in (n["content_html"] or ""),
                     "orderIndex": n["order_index"],
@@ -295,8 +303,8 @@ class VaultDatabase:
             if not existing:
                 self.conn.execute(
                     """
-                    INSERT INTO notes (id, notebook_id, title, content_html, content_text, tags_json, is_favorite, is_trashed, order_index, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO notes (id, notebook_id, title, content_html, content_text, tags_json, is_favorite, is_pinned, is_trashed, order_index, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         n["id"],
@@ -306,6 +314,7 @@ class VaultDatabase:
                         n["contentText"],
                         json.dumps(n.get("tags", []), ensure_ascii=False),
                         1 if n.get("isFavorite") else 0,
+                        1 if n.get("isPinned") else 0,
                         1 if n.get("isTrashed") else 0,
                         order_val,
                         n["createdAt"],
@@ -316,7 +325,7 @@ class VaultDatabase:
                 self.conn.execute(
                     """
                     UPDATE notes
-                    SET notebook_id = ?, title = ?, content_html = ?, content_text = ?, tags_json = ?, is_favorite = ?, is_trashed = ?, order_index = ?, updated_at = ?
+                    SET notebook_id = ?, title = ?, content_html = ?, content_text = ?, tags_json = ?, is_favorite = ?, is_pinned = ?, is_trashed = ?, order_index = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
@@ -326,6 +335,7 @@ class VaultDatabase:
                         n["contentText"],
                         json.dumps(n.get("tags", []), ensure_ascii=False),
                         1 if n.get("isFavorite") else 0,
+                        1 if n.get("isPinned") else 0,
                         1 if n.get("isTrashed") else 0,
                         order_val,
                         n["updatedAt"],
@@ -535,6 +545,11 @@ class NotaVivaMainWindow(QMainWindow):
         self.edit_lock_btn.clicked.connect(self.toggle_editing_mode)
         meta_row.addWidget(self.edit_lock_btn)
 
+        self.pin_btn = QPushButton("Fixar")
+        self.pin_btn.setCheckable(True)
+        self.pin_btn.clicked.connect(self.toggle_pin_current_note)
+        meta_row.addWidget(self.pin_btn)
+
         self.fav_btn = QPushButton("Favoritar")
         self.fav_btn.setCheckable(True)
         self.fav_btn.clicked.connect(self.toggle_favorite_current_note)
@@ -570,15 +585,23 @@ class NotaVivaMainWindow(QMainWindow):
     def _apply_styles(self):
         self.setStyleSheet(
             """
-            QMainWindow { background: #ffffff; color: #0f172a; }
-            QToolBar { background: #f8fafc; border-bottom: 1px solid #e2e8f0; padding: 4px; spacing: 6px; }
-            QListWidget { border: 1px solid #e2e8f0; border-radius: 6px; background: #ffffff; outline: none; }
-            QListWidget::item { padding: 8px 10px; border-bottom: 1px solid #f1f5f9; }
-            QListWidget::item:selected { background: #ecfdf5; color: #15803d; font-weight: 600; }
-            QLineEdit, QComboBox { border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px; background: #ffffff; }
-            QTextEdit { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; font-size: 14px; line-height: 1.5; background: #ffffff; }
-            QPushButton { border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 12px; background: #f8fafc; }
+            QMainWindow, QWidget { background: #020617; color: #e2e8f0; }
+            QToolBar { background: #0f172a; border-bottom: 1px solid #1e293b; padding: 4px; spacing: 6px; }
+            QToolBar QToolButton { color: #e2e8f0; padding: 4px 8px; border-radius: 4px; }
+            QToolBar QToolButton:hover { background: #1e293b; }
+            QToolBar QToolButton:disabled { color: #475569; }
+            QListWidget { border: 1px solid #1e293b; border-radius: 6px; background: #0f172a; color: #e2e8f0; outline: none; }
+            QListWidget::item { padding: 8px 10px; border-bottom: 1px solid #1e293b; }
+            QListWidget::item:selected { background: #064e3b; color: #6ee7b7; font-weight: 600; }
+            QLineEdit, QComboBox { border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; background: #0f172a; color: #f8fafc; }
+            QComboBox QAbstractItemView { background: #0f172a; color: #f8fafc; selection-background-color: #064e3b; }
+            QTextEdit { border: 1px solid #1e293b; border-radius: 8px; padding: 12px; font-size: 14px; line-height: 1.5; background: #020617; color: #e2e8f0; }
+            QPushButton { border: 1px solid #334155; border-radius: 6px; padding: 6px 12px; background: #0f172a; color: #e2e8f0; }
+            QPushButton:hover { background: #1e293b; }
+            QPushButton:disabled { color: #475569; border-color: #1e293b; }
             QPushButton:checked { background: #16a34a; color: #ffffff; border-color: #15803d; }
+            QStatusBar { background: #0f172a; color: #94a3b8; border-top: 1px solid #1e293b; }
+            QSplitter::handle { background: #1e293b; }
             """
         )
 
@@ -615,9 +638,10 @@ class NotaVivaMainWindow(QMainWindow):
         selected_row = -1
         for idx, n in enumerate(notes):
             title = n["title"].strip() or "Nota sem título"
+            pin_prefix = "📌 " if n.get("is_pinned") else ""
             star_prefix = "★ " if n["is_favorite"] else ""
             snippet = (n["content_text"] or "").strip().replace("\\n", " ")[:65]
-            item = QListWidgetItem(f"{star_prefix}{title}\\n{snippet}")
+            item = QListWidgetItem(f"{pin_prefix}{star_prefix}{title}\\n{snippet}")
             item.setData(Qt.UserRole, n["id"])
             self.notes_list.addItem(item)
             if n["id"] == self.current_note_id:
@@ -687,6 +711,7 @@ class NotaVivaMainWindow(QMainWindow):
             self.title_input.setText("")
             self.editor.setHtml("")
             self.tags_input.setText("")
+            self.pin_btn.setChecked(False)
             self.fav_btn.setChecked(False)
             self.title_input.setEnabled(False)
             self.editor.setEnabled(False)
@@ -705,6 +730,8 @@ class NotaVivaMainWindow(QMainWindow):
         self.editor.setHtml(note["content_html"])
         tags = json.loads(note["tags_json"] or "[]")
         self.tags_input.setText(", ".join(tags))
+        self.pin_btn.setChecked(bool(note.get("is_pinned")))
+        self.pin_btn.setEnabled(not bool(note["is_trashed"]))
         self.fav_btn.setChecked(bool(note["is_favorite"]))
         self.trash_btn.setText("Restaurar" if note["is_trashed"] else "Mover p/ Lixeira")
 
@@ -762,6 +789,7 @@ class NotaVivaMainWindow(QMainWindow):
             tags,
             self.fav_btn.isChecked(),
             bool(note["is_trashed"]),
+            self.pin_btn.isChecked(),
         )
         self.status_bar.showMessage("Salvo localmente no SQLite", 2500)
         self.refresh_notes_preserving_lock()
@@ -770,6 +798,26 @@ class NotaVivaMainWindow(QMainWindow):
         prev_editing = self.is_editing
         self._unlock_next_load = prev_editing
         self.refresh_notes()
+
+    def toggle_pin_current_note(self):
+        if not self.current_note_id:
+            return
+        note = self.db.get_note(self.current_note_id)
+        if not note or note["is_trashed"]:
+            return
+        self.db.update_note(
+            note["id"],
+            note["title"],
+            note["content_html"],
+            note["content_text"],
+            note["notebook_id"],
+            json.loads(note["tags_json"] or "[]"),
+            bool(note["is_favorite"]),
+            bool(note["is_trashed"]),
+            self.pin_btn.isChecked(),
+        )
+        self.status_bar.showMessage("Fixação atualizada", 2000)
+        self.refresh_notes_preserving_lock()
 
     def toggle_favorite_current_note(self):
         if not self.current_note_id:
@@ -786,6 +834,7 @@ class NotaVivaMainWindow(QMainWindow):
             json.loads(note["tags_json"] or "[]"),
             self.fav_btn.isChecked(),
             bool(note["is_trashed"]),
+            bool(note.get("is_pinned")),
         )
         self.status_bar.showMessage("Favoritos atualizados", 2000)
         self.refresh_notes_preserving_lock()
@@ -828,6 +877,7 @@ class NotaVivaMainWindow(QMainWindow):
                 json.loads(note["tags_json"] or "[]"),
                 bool(note["is_favorite"]),
                 False,
+                False,
             )
             self.status_bar.showMessage("Nota restaurada", 2500)
         else:
@@ -838,8 +888,9 @@ class NotaVivaMainWindow(QMainWindow):
                 note["content_text"],
                 note["notebook_id"],
                 json.loads(note["tags_json"] or "[]"),
-                bool(note["is_favorite"]),
+                False,
                 True,
+                False,
             )
             self.status_bar.showMessage("Nota movida para a lixeira", 2500)
         self.refresh_notes()

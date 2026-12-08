@@ -97,6 +97,10 @@
           "type": "boolean",
           "description": "Indica se a nota está favoritada"
         },
+        "isPinned": {
+          "type": "boolean",
+          "description": "Indica se a nota está fixada no topo da lista"
+        },
         "isTrashed": {
           "type": "boolean",
           "description": "Indica se a nota está na lixeira"

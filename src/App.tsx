@@ -62,11 +62,10 @@ export default function App() {
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(THEME_KEY);
-      if (saved === 'dark') return true;
       if (saved === 'light') return false;
-      return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+      return true;
     } catch {
-      return false;
+      return true;
     }
   });
 
@@ -245,6 +244,11 @@ export default function App() {
     });
 
     return [...list].sort((a, b) => {
+      if (activeView.type !== 'trash') {
+        const aPin = Boolean(a.isPinned);
+        const bPin = Boolean(b.isPinned);
+        if (aPin !== bPin) return aPin ? -1 : 1;
+      }
       if (sortBy === 'manual') {
         const aOrder = typeof a.orderIndex === 'number' ? a.orderIndex : Number.MAX_SAFE_INTEGER;
         const bOrder = typeof b.orderIndex === 'number' ? b.orderIndex : Number.MAX_SAFE_INTEGER;
@@ -315,6 +319,7 @@ export default function App() {
         contentHtml: noteToSave.contentHtml,
         tags: noteToSave.tags,
         isFavorite: noteToSave.isFavorite,
+        isPinned: Boolean(noteToSave.isPinned),
         isTrashed: noteToSave.isTrashed,
       });
       if (lastSavedHashRef.current.get(noteToSave.id) === hash) {
@@ -601,7 +606,7 @@ export default function App() {
   }
 
   function handleMoveToTrash(id: string) {
-    handleUpdateNote(id, { isTrashed: true, isFavorite: false });
+    handleUpdateNote(id, { isTrashed: true, isFavorite: false, isPinned: false });
     setIsEditing(false);
     setMobileShowEditor(false);
   }
@@ -648,6 +653,12 @@ export default function App() {
     const note = vault.notes.find((n) => n.id === id);
     if (!note) return;
     handleUpdateNote(id, { isFavorite: !note.isFavorite });
+  }
+
+  function handleTogglePin(id: string) {
+    const note = vault.notes.find((n) => n.id === id);
+    if (!note || note.isTrashed) return;
+    handleUpdateNote(id, { isPinned: !note.isPinned });
   }
 
   async function handleReorderNotes(orderedIds: string[]) {
@@ -853,6 +864,7 @@ export default function App() {
               setMobileShowEditor(true);
             }}
             onToggleFavorite={handleToggleFavorite}
+            onTogglePin={handleTogglePin}
             onReorderNotes={handleReorderNotes}
             onCreateNote={handleCreateNote}
             onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}

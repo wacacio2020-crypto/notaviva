@@ -60,7 +60,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'notebookId', 'title', 'contentHtml', 'contentText',
-          'tags', 'isFavorite', 'isTrashed', 'hasChecklist', 'orderIndex', 'createdAt', 'updatedAt'
+          'tags', 'isFavorite', 'isPinned', 'isTrashed', 'hasChecklist', 'orderIndex', 'createdAt', 'updatedAt'
         ])
         && data.id == noteId
         && isValidId(data.id)
@@ -75,6 +75,7 @@ service cloud.firestore {
         && data.contentText.size() <= 150000
         && isValidTags(data.tags)
         && data.isFavorite is bool
+        && (!('isPinned' in data) || data.isPinned is bool)
         && data.isTrashed is bool
         && data.hasChecklist is bool
         && (!('orderIndex' in data) || (data.orderIndex is number && data.orderIndex >= -1000000000 && data.orderIndex <= 100000000000000))
@@ -130,10 +131,11 @@ service cloud.firestore {
         && (
           incoming().diff(existing()).affectedKeys().hasOnly([
             'notebookId', 'title', 'contentHtml', 'contentText', 'tags',
-            'isFavorite', 'isTrashed', 'hasChecklist', 'orderIndex', 'updatedAt'
+            'isFavorite', 'isPinned', 'isTrashed', 'hasChecklist', 'orderIndex', 'updatedAt'
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['isTrashed', 'isFavorite', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['isTrashed', 'isFavorite', 'isPinned', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'updatedAt'])
         );
 

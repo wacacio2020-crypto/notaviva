@@ -16,6 +16,7 @@ import {
   Lock,
   Minus,
   Pencil,
+  Pin,
   Plus,
   Quote,
   Redo2,
@@ -473,6 +474,26 @@ ${sanitizeHtml(note.contentHtml)}
                   <span>Editar</span>
                 </>
               )}
+            </button>
+          )}
+
+          {!note.isTrashed && (
+            <button
+              type="button"
+              onClick={() => onUpdateNote(note.id, { isPinned: !note.isPinned })}
+              title={note.isPinned ? 'Desafixar nota do topo' : 'Fixar nota no topo'}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                note.isPinned
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                  : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
+              }`}
+            >
+              <Pin
+                className={`w-3.5 h-3.5 ${
+                  note.isPinned ? 'fill-emerald-600 text-emerald-600 dark:fill-emerald-400 dark:text-emerald-400' : ''
+                }`}
+              />
+              <span className="hidden lg:inline">{note.isPinned ? 'Fixada' : 'Fixar'}</span>
             </button>
           )}
 
