@@ -2014,7 +2014,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   return (
     <main className="relative flex-1 flex flex-col h-full min-w-0 bg-white dark:bg-slate-950 print:h-auto print:overflow-visible print:bg-white print:text-slate-900">
       {/* Top Breadcrumb & Actions Bar */}
-      <header className="flex items-center justify-between gap-2 sm:gap-3 px-4 sm:px-6 h-14 border-b border-slate-200 dark:border-slate-800 shrink-0 print:hidden">
+      <header className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 px-4 sm:px-6 min-h-14 py-2 border-b border-slate-200 dark:border-slate-800 shrink-0 print:hidden">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -2055,7 +2055,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1 shrink-0 relative">
+        <div className="flex flex-wrap items-center gap-1 relative">
           {!note.isTrashed && !note.isLocked && (
             <button
               type="button"

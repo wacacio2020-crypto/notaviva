@@ -922,7 +922,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                     }}
                     className={`group relative flex items-stretch gap-2 cursor-pointer transition-[background-color,transform] duration-150 ${
                       isGridMode
-                        ? 'rounded-xl border border-slate-200 dark:border-slate-800 p-3'
+                        ? 'rounded-xl border p-3'
                         : listDensity === 'compact'
                         ? 'px-2.5 py-2'
                         : 'px-2.5 py-3.5'
@@ -930,9 +930,15 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                       draggedNoteId === note.id ? 'opacity-45' : ''
                     } ${
                       isCheckedBatch
-                        ? 'bg-emerald-50 dark:bg-emerald-950/50'
+                        ? isGridMode
+                          ? 'border-sky-500 dark:border-sky-400 bg-sky-50 dark:bg-sky-950/60'
+                          : 'bg-sky-50 dark:bg-sky-950/55 ring-1 ring-inset ring-sky-500/60 dark:ring-sky-400/60'
                         : isSelected
-                        ? 'bg-emerald-50 dark:bg-emerald-950/55'
+                        ? isGridMode
+                          ? 'border-emerald-500 dark:border-emerald-400 ring-1 ring-emerald-500/60 dark:ring-emerald-400/75 bg-emerald-100 dark:bg-emerald-900/75 shadow-sm'
+                          : 'bg-emerald-100 dark:bg-emerald-900/75 ring-1 ring-inset ring-emerald-500/80 dark:ring-emerald-400/85'
+                        : isGridMode
+                        ? 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-900/60'
                         : 'bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-900/60'
                     }`}
                   >
@@ -996,7 +1002,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                       <h2
                         className={`text-sm font-semibold leading-snug line-clamp-1 flex items-center gap-1 ${
                           isSelected
-                            ? 'text-emerald-950 dark:text-emerald-200'
+                            ? 'text-emerald-950 dark:text-white'
                             : 'text-slate-900 dark:text-slate-100'
                         }`}
                       >
@@ -1052,15 +1058,23 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
 
                     {listDensity !== 'compact' && (
                       <p
-                        className={`text-xs text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed mb-2 transition-all ${
-                          privacyBlur ? 'blur-[4px] group-hover:blur-none select-none' : ''
-                        }`}
+                        className={`text-xs line-clamp-2 leading-relaxed mb-2 transition-all ${
+                          isSelected
+                            ? 'text-emerald-900/85 dark:text-emerald-100/90'
+                            : 'text-slate-600 dark:text-slate-400'
+                        } ${privacyBlur ? 'blur-[4px] group-hover:blur-none select-none' : ''}`}
                       >
                         {snippet}
                       </p>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-slate-500 dark:text-slate-500">
+                    <div
+                      className={`flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] ${
+                        isSelected
+                          ? 'text-emerald-800/85 dark:text-emerald-200/85'
+                          : 'text-slate-500 dark:text-slate-500'
+                      }`}
+                    >
                       <span className="truncate max-w-[95px]">{nbName}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono tabular-nums shrink-0">

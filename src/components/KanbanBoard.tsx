@@ -277,14 +277,20 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                             setDropColKey(null);
                           }}
                           onClick={() => onSelectNote(note.id)}
-                          className={`group rounded-lg border p-3 bg-white dark:bg-slate-950 cursor-pointer transition-all shadow-xs ${
+                          className={`group rounded-lg border p-3 cursor-pointer transition-all shadow-xs ${
                             isSel
-                              ? 'border-emerald-500 ring-1 ring-emerald-500/40'
-                              : 'border-slate-200 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-emerald-700'
+                              ? 'bg-emerald-100 dark:bg-emerald-900/75 border-emerald-500 dark:border-emerald-400 ring-1 ring-emerald-500/65 dark:ring-emerald-400/75'
+                              : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-emerald-700'
                           } ${draggedId === note.id ? 'opacity-50' : ''}`}
                         >
                           <div className="flex items-start justify-between gap-2 mb-1">
-                            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 line-clamp-2">
+                            <h3
+                              className={`text-sm font-semibold line-clamp-2 ${
+                                isSel
+                                  ? 'text-emerald-950 dark:text-white'
+                                  : 'text-slate-900 dark:text-slate-100'
+                              }`}
+                            >
                               {note.title.trim() || 'Nota sem título'}
                             </h3>
                             <div className="flex items-center gap-1 shrink-0">
