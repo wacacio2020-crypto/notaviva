@@ -74,7 +74,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Note, Notebook, NoteRecurrence } from '../types';
+import type { Note, Notebook, NotePriority, NoteRecurrence } from '../types';
 import { sendNoteByEmail } from '../utils/emailExport';
 import {
   exportNoteAsPng,
@@ -2988,86 +2988,135 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                   </button>
                 ))}
 
-              {/* Due Date & Recurrence Control */}
-              {!note.isTrashed && (canEdit || note.dueDate) && (
+              {/* Priority & Due Date / Recurrence Controls */}
+              {!note.isTrashed && (canEdit || note.dueDate || note.priority) && (
                 <div className="ml-auto flex flex-wrap items-center gap-1.5 text-xs print:hidden">
-                  <CalendarClock className="w-3.5 h-3.5 text-slate-400" />
                   {canEdit ? (
-                    <>
-                      <input
-                        type="date"
-                        value={note.dueDate || ''}
-                        onChange={(e) =>
-                          onUpdateNote(note.id, {
-                            dueDate: e.target.value ? e.target.value : null,
-                          })
-                        }
-                        aria-label="Data de prazo ou lembrete"
-                        className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-[11px] focus:outline-none focus:border-emerald-600"
-                      />
-                      {note.dueDate && (
-                        <>
-                          <select
-                            value={note.recurrence || ''}
-                            onChange={(e) =>
-                              onUpdateNote(note.id, {
-                                recurrence: (e.target.value || null) as NoteRecurrence | null,
-                              })
-                            }
-                            aria-label="Recorrência do prazo"
-                            className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-[11px]"
-                          >
-                            <option value="">Sem repetir</option>
-                            <option value="weekly">Semanal</option>
-                            <option value="monthly">Mensal</option>
-                          </select>
-                          {note.recurrence && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onUpdateNote(note.id, {
-                                  dueDate: shiftDueDate(note.dueDate, note.recurrence!),
-                                })
-                              }
-                              title="Avançar prazo para o próximo ciclo"
-                              className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-medium"
-                            >
-                              Próximo ciclo
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdateNote(note.id, { dueDate: null, recurrence: null })
-                            }
-                            title="Remover prazo"
-                            aria-label="Remover prazo"
-                            className="p-0.5 text-slate-400 hover:text-red-600"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </>
-                      )}
-                    </>
+                    <select
+                      value={note.priority || ''}
+                      onChange={(e) =>
+                        onUpdateNote(note.id, {
+                          priority: (e.target.value || null) as NotePriority | null,
+                        })
+                      }
+                      aria-label="Prioridade da nota"
+                      title="Definir prioridade da nota"
+                      className={`px-2 py-0.5 rounded border text-[11px] focus:outline-none focus:border-emerald-600 ${
+                        note.priority === 'high'
+                          ? 'border-red-300 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/50 dark:text-red-300 font-semibold'
+                          : note.priority === 'medium'
+                          ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300 font-medium'
+                          : note.priority === 'low'
+                          ? 'border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-300'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <option value="">Prioridade: Normal</option>
+                      <option value="high">Prioridade: Alta</option>
+                      <option value="medium">Prioridade: Média</option>
+                      <option value="low">Prioridade: Baixa</option>
+                    </select>
                   ) : (
-                    dueBadge && (
+                    note.priority && (
                       <span
                         className={`px-2 py-0.5 rounded font-semibold text-[11px] ${
-                          dueBadge.tone === 'overdue'
+                          note.priority === 'high'
                             ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
-                            : dueBadge.tone === 'today'
+                            : note.priority === 'medium'
                             ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                            : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
                         }`}
                       >
-                        Prazo: {dueBadge.label}
-                        {note.recurrence === 'weekly'
-                          ? ' · Semanal'
-                          : note.recurrence === 'monthly'
-                          ? ' · Mensal'
-                          : ''}
+                        {note.priority === 'high'
+                          ? 'Alta prioridade'
+                          : note.priority === 'medium'
+                          ? 'Média prioridade'
+                          : 'Baixa prioridade'}
                       </span>
                     )
+                  )}
+
+                  {(canEdit || note.dueDate) && (
+                    <>
+                      <CalendarClock className="w-3.5 h-3.5 text-slate-400" />
+                      {canEdit ? (
+                        <>
+                          <input
+                            type="date"
+                            value={note.dueDate || ''}
+                            onChange={(e) =>
+                              onUpdateNote(note.id, {
+                                dueDate: e.target.value ? e.target.value : null,
+                              })
+                            }
+                            aria-label="Data de prazo ou lembrete"
+                            className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-[11px] focus:outline-none focus:border-emerald-600"
+                          />
+                          {note.dueDate && (
+                            <>
+                              <select
+                                value={note.recurrence || ''}
+                                onChange={(e) =>
+                                  onUpdateNote(note.id, {
+                                    recurrence: (e.target.value || null) as NoteRecurrence | null,
+                                  })
+                                }
+                                aria-label="Recorrência do prazo"
+                                className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-[11px]"
+                              >
+                                <option value="">Sem repetir</option>
+                                <option value="weekly">Semanal</option>
+                                <option value="monthly">Mensal</option>
+                              </select>
+                              {note.recurrence && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateNote(note.id, {
+                                      dueDate: shiftDueDate(note.dueDate, note.recurrence!),
+                                    })
+                                  }
+                                  title="Avançar prazo para o próximo ciclo"
+                                  className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-medium"
+                                >
+                                  Próximo ciclo
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateNote(note.id, { dueDate: null, recurrence: null })
+                                }
+                                title="Remover prazo"
+                                aria-label="Remover prazo"
+                                className="p-0.5 text-slate-400 hover:text-red-600"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </>
+                          )}
+                        </>
+                      ) : (
+                        dueBadge && (
+                          <span
+                            className={`px-2 py-0.5 rounded font-semibold text-[11px] ${
+                              dueBadge.tone === 'overdue'
+                                ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                                : dueBadge.tone === 'today'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            }`}
+                          >
+                            Prazo: {dueBadge.label}
+                            {note.recurrence === 'weekly'
+                              ? ' · Semanal'
+                              : note.recurrence === 'monthly'
+                              ? ' · Mensal'
+                              : ''}
+                          </span>
+                        )
+                      )}
+                    </>
                   )}
                 </div>
               )}

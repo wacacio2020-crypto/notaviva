@@ -37,7 +37,7 @@ import {
 } from '../utils/noteHelpers';
 import type { ListDensity, ListViewLayout } from '../utils/userPrefs';
 
-export type QuickSearchFilter = 'none' | 'image' | 'link' | 'untagged' | 'today' | 'overdue';
+export type QuickSearchFilter = 'none' | 'image' | 'link' | 'untagged' | 'today' | 'overdue' | 'priority';
 
 interface NoteListPaneProps {
   widthPx?: number;
@@ -237,6 +237,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   }
 
   const filterChips: Array<{ id: QuickSearchFilter; label: string }> = [
+    { id: 'priority', label: 'Prioridade' },
     { id: 'image', label: 'Imagem' },
     { id: 'link', label: 'Link' },
     { id: 'untagged', label: 'Sem tag' },
@@ -960,6 +961,19 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                             </span>
                           </span>
                         </>
+                      )}
+                      {note.priority && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                            note.priority === 'high'
+                              ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                              : note.priority === 'medium'
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                              : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                          }`}
+                        >
+                          {note.priority === 'high' ? 'Alta' : note.priority === 'medium' ? 'Média' : 'Baixa'}
+                        </span>
                       )}
                       {dueBadge && (
                         <span

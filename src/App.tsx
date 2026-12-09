@@ -392,6 +392,7 @@ export default function App() {
         if (activeView.type === 'tag' && !note.tags.includes(activeView.tag)) return false;
       }
 
+      if (quickFilter === 'priority' && !note.priority) return false;
       if (quickFilter === 'image' && !note.contentHtml.includes('<img')) return false;
       if (quickFilter === 'link' && !note.contentHtml.includes('<a ')) return false;
       if (quickFilter === 'untagged' && note.tags.length > 0) return false;
