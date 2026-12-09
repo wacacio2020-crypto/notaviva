@@ -5,10 +5,12 @@ import {
   AlignRight,
   Archive,
   ArchiveRestore,
+  ArrowDown,
   ArrowDownWideNarrow,
   ArrowLeft,
   ArrowRightLeft,
   ArrowUp,
+  AudioLines,
   Bold,
   CalendarClock,
   Check,
@@ -22,6 +24,8 @@ import {
   Columns2,
   Copy,
   Download,
+  Fingerprint,
+  GitBranch,
   Heading1,
   Heading2,
   Heading3,
@@ -31,9 +35,12 @@ import {
   IndentDecrease,
   IndentIncrease,
   Italic,
+  KeyRound,
   Link2,
   List,
+  ListChecks,
   ListOrdered,
+  ListRestart,
   ListTree,
   ListX,
   Lock,
@@ -51,13 +58,17 @@ import {
   Pencil,
   Pin,
   Plus,
+  Presentation,
   Printer,
   Quote,
   Redo2,
   RemoveFormatting,
   RotateCcw,
   Search,
+  ShieldCheck,
+  Sigma,
   Smile,
+  Square,
   Star,
   Strikethrough,
   Subscript,
@@ -76,6 +87,17 @@ import {
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Note, Notebook, NotePriority, NoteRecurrence } from '../types';
 import { sendNoteByEmail } from '../utils/emailExport';
+import {
+  hasBiometricEnrollment,
+  hasBiometricNotePassword,
+  saveBiometricNotePassword,
+  unlockNotePasswordWithBiometrics,
+} from '../utils/biometrics';
+import {
+  decryptNoteHtml,
+  encryptNoteHtml,
+  isNoteEncryptedHtml,
+} from '../utils/noteCrypto';
 import {
   exportNoteAsPng,
   exportStyledNoteHtml,
@@ -96,6 +118,7 @@ import {
   sanitizeHtml,
 } from '../utils/noteHelpers';
 import type { EditorFontFamily, EditorLineHeight } from '../utils/userPrefs';
+import { NoteRichPreviews } from './RichBlocksViewer';
 import { PomodoroWidget } from './WorkspaceExtrasModals';
 
 interface RichEditorProps {
@@ -112,6 +135,7 @@ interface RichEditorProps {
   compactToolbar: boolean;
   spellcheck: boolean;
   typewriterScroll: boolean;
+  simpleMode?: boolean;
   onToggleFocusMode: () => void;
   onSetEditing: (editing: boolean) => void;
   onSelectNote: (id: string) => void;
@@ -122,6 +146,8 @@ interface RichEditorProps {
   onCreateNote: () => void;
   onDuplicateNote: (id: string) => void;
   onSaveAsTemplate: (note: Note) => void;
+  onOpenPresentation: () => void;
+  onOpenEncryptModal: (mode: 'encrypt' | 'remove', note: Note, currentPlainHtml: string) => void;
   onMobileBack: () => void;
 }
 
@@ -182,6 +208,8 @@ const SLASH_COMMANDS = [
   { id: 'accordion', label: 'Bloco expansível', hint: 'Seção recolhível' },
   { id: 'table', label: 'Tabela 3×3', hint: 'Grade editável' },
   { id: 'code', label: 'Bloco de código', hint: 'Monoespaçado escuro' },
+  { id: 'mermaid', label: 'Diagrama Mermaid', hint: 'Fluxograma automático' },
+  { id: 'math', label: 'Fórmula LaTeX', hint: 'Equação matemática' },
   { id: 'hr', label: 'Linha divisória', hint: 'Separador horizontal' },
 ] as const;
 
@@ -199,6 +227,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   compactToolbar,
   spellcheck,
   typewriterScroll,
+  simpleMode = false,
   onToggleFocusMode,
   onSetEditing,
   onSelectNote,
@@ -209,6 +238,8 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   onCreateNote,
   onDuplicateNote,
   onSaveAsTemplate,
+  onOpenPresentation,
+  onOpenEncryptModal,
   onMobileBack,
 }) => {
   const editorRef = useRef<HTMLDivElement>(null);
@@ -221,6 +252,10 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const activeTodoRowRef = useRef<HTMLElement | null>(null);
   const hoveredPreRef = useRef<HTMLPreElement | null>(null);
   const speechRecRef = useRef<{ stop: () => void } | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const sessionPasswordMapRef = useRef<Map<string, string>>(new Map());
 
   const [newTag, setNewTag] = useState('');
   const [showLinkPopover, setShowLinkPopover] = useState(false);
@@ -251,6 +286,13 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const [wordGoalDraft, setWordGoalDraft] = useState('');
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isDictating, setIsDictating] = useState(false);
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [audioSeconds, setAudioSeconds] = useState(0);
+  const [decryptedSessionMap, setDecryptedSessionMap] = useState<Record<string, string>>({});
+  const [unlockPwInput, setUnlockPwInput] = useState('');
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [isUnlocking, setIsUnlocking] = useState(false);
+  const [rememberBioOnUnlock, setRememberBioOnUnlock] = useState(false);
   const [preCopyPos, setPreCopyPos] = useState<{ top: number; right: number } | null>(null);
   const [preCopied, setPreCopied] = useState(false);
   const [findQuery, setFindQuery] = useState('');
@@ -428,7 +470,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [note]);
 
-  // Cleanup speech/dictation on unmount or note change
+  // Cleanup speech/dictation/audio recording on unmount or note change
   useEffect(() => {
     return () => {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -437,6 +479,14 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       setIsSpeaking(false);
       speechRecRef.current?.stop();
       setIsDictating(false);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      if (audioTimerRef.current) {
+        clearInterval(audioTimerRef.current);
+        audioTimerRef.current = null;
+      }
+      setIsRecordingAudio(false);
     };
   }, [note?.id]);
 
@@ -495,7 +545,14 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     return () => document.removeEventListener('selectionchange', onSelectionChange);
   }, [note?.id]);
 
-  // Sync editor DOM when switching note or receiving external sync update
+  const isNoteEncrypted = note ? isNoteEncryptedHtml(note.contentHtml) : false;
+  const sessionDecryptedHtml = note && isNoteEncrypted ? decryptedSessionMap[note.id] || null : null;
+  const isSealedEncryptedView = Boolean(note && isNoteEncrypted && !sessionDecryptedHtml);
+  const effectiveContentHtml = note
+    ? sessionDecryptedHtml ?? (note.contentHtml || '<p></p>')
+    : '<p></p>';
+
+  // Sync editor DOM when switching note, decrypting in session, or receiving external sync update
   useEffect(() => {
     const el = editorRef.current;
     if (!el || !note) {
@@ -504,12 +561,21 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       return;
     }
 
+    if (isNoteEncryptedHtml(note.contentHtml) && !decryptedSessionMap[note.id]) {
+      lastLoadedNoteIdRef.current = note.id;
+      lastLoadedUpdatedAtRef.current = note.updatedAt;
+      setUnlockPwInput('');
+      setUnlockError(null);
+      return;
+    }
+
+    const htmlToLoad = decryptedSessionMap[note.id] || note.contentHtml || '<p></p>';
     const isDifferentNote = lastLoadedNoteIdRef.current !== note.id;
     const isExternalUpdate =
       lastLoadedUpdatedAtRef.current !== note.updatedAt && document.activeElement !== el;
 
-    if (isDifferentNote || isExternalUpdate) {
-      el.innerHTML = sanitizeHtml(note.contentHtml || '<p></p>');
+    if (isDifferentNote || isExternalUpdate || (decryptedSessionMap[note.id] && el.innerHTML !== sanitizeHtml(htmlToLoad) && document.activeElement !== el)) {
+      el.innerHTML = sanitizeHtml(htmlToLoad);
       lastLoadedNoteIdRef.current = note.id;
       lastLoadedUpdatedAtRef.current = note.updatedAt;
       setConfirmPermanentDelete(false);
@@ -523,6 +589,9 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       setShowTocMenu(false);
       setShowVersionsBar(false);
       setShowSlashMenu(false);
+      setUnlockPwInput('');
+      setUnlockError(null);
+      setRememberBioOnUnlock(false);
       selectedImgRef.current = null;
       setSelectedImgWidth(null);
       setPreCopyPos(null);
@@ -532,7 +601,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         setShowBackToTop(false);
       }
     }
-  }, [note]);
+  }, [note, decryptedSessionMap]);
 
   const headings = useMemo(
     () => (note ? extractNoteHeadings(note.contentHtml) : []),
@@ -574,8 +643,16 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   }, [note, allUniqueTags]);
 
   const splitReferenceNote = useMemo(
-    () => (splitNoteId ? allNotes.find((n) => n.id === splitNoteId) ?? null : null),
-    [allNotes, splitNoteId]
+    () => (splitNoteId && !simpleMode ? allNotes.find((n) => n.id === splitNoteId) ?? null : null),
+    [allNotes, splitNoteId, simpleMode]
+  );
+
+  const visibleSlashCommands = useMemo(
+    () =>
+      simpleMode
+        ? SLASH_COMMANDS.filter((c) => ['h1', 'h2', 'h3', 'todo', 'table', 'hr'].includes(c.id))
+        : SLASH_COMMANDS,
+    [simpleMode]
   );
 
   if (!note) {
@@ -601,7 +678,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     );
   }
 
-  const canEdit = isEditing && !note.isTrashed && !note.isLocked;
+  const canEdit = isEditing && !note.isTrashed && !note.isLocked && !isSealedEncryptedView;
   const currentNotebook = notebooks.find((nb) => nb.id === note.notebookId);
   const words = countWords(note.contentText);
   const chars = note.contentText.length;
@@ -626,7 +703,20 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       }
     });
 
+    el.querySelectorAll<HTMLElement>('.nv-math').forEach((mathEl) => {
+      const cleanedTex = (mathEl.textContent || '').replace(/^\$\$|\$\$$/g, '').trim();
+      mathEl.setAttribute('data-tex', cleanedTex);
+    });
+
     const cleanHtml = sanitizeHtml(el.innerHTML);
+
+    // If this note is E2E encrypted and temporarily unlocked in session memory,
+    // keep edits strictly in memory until the user clicks "Salvar criptografado".
+    if (isNoteEncrypted) {
+      setDecryptedSessionMap((prev) => ({ ...prev, [note.id]: cleanHtml }));
+      return;
+    }
+
     const plain = htmlToPlainText(cleanHtml);
     const hasChecklist = cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'");
     const updatedIso = new Date().toISOString();
@@ -737,6 +827,207 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     const html = '<pre><code>// bloco de código</code></pre><p><br></p>';
     document.execCommand('insertHTML', false, html);
     emitContentChange();
+  }
+
+  function insertMermaidBlock() {
+    const el = editorRef.current;
+    if (!el || !canEdit) return;
+    el.focus();
+    const html =
+      '<pre class="nv-mermaid" data-lang="mermaid"><code>graph TD\n  A[Ideia] --&gt; B[Rascunho]\n  B --&gt; C[Concluído]</code></pre><p><br></p>';
+    document.execCommand('insertHTML', false, html);
+    emitContentChange();
+  }
+
+  function insertMathBlock() {
+    const el = editorRef.current;
+    if (!el || !canEdit) return;
+    el.focus();
+    const html = '<div class="nv-math" data-tex="E = mc^2">$$E = mc^2$$</div><p><br></p>';
+    document.execCommand('insertHTML', false, html);
+    emitContentChange();
+  }
+
+  async function handleUnlockEncryptedNote(e: React.FormEvent) {
+    e.preventDefault();
+    if (!note || !unlockPwInput) return;
+    setIsUnlocking(true);
+    setUnlockError(null);
+    try {
+      const decrypted = await decryptNoteHtml(note.contentHtml, unlockPwInput);
+      const cleanDecrypted = sanitizeHtml(decrypted);
+      sessionPasswordMapRef.current.set(note.id, unlockPwInput);
+      if (rememberBioOnUnlock && hasBiometricEnrollment()) {
+        await saveBiometricNotePassword(note.id, unlockPwInput).catch(() => {});
+      }
+      setDecryptedSessionMap((prev) => ({ ...prev, [note.id]: cleanDecrypted }));
+      setUnlockPwInput('');
+      setRememberBioOnUnlock(false);
+      requestAnimationFrame(() => {
+        if (editorRef.current) {
+          editorRef.current.innerHTML = cleanDecrypted;
+        }
+      });
+    } catch (err) {
+      setUnlockError(err instanceof Error ? err.message : 'Senha incorreta.');
+    } finally {
+      setIsUnlocking(false);
+    }
+  }
+
+  async function handleBiometricUnlockNote() {
+    if (!note) return;
+    setIsUnlocking(true);
+    setUnlockError(null);
+    try {
+      const savedPw = await unlockNotePasswordWithBiometrics(note.id);
+      if (!savedPw) {
+        setUnlockError('Nenhuma senha biométrica salva para esta nota neste aparelho.');
+        return;
+      }
+      const decrypted = await decryptNoteHtml(note.contentHtml, savedPw);
+      const cleanDecrypted = sanitizeHtml(decrypted);
+      sessionPasswordMapRef.current.set(note.id, savedPw);
+      setDecryptedSessionMap((prev) => ({ ...prev, [note.id]: cleanDecrypted }));
+      requestAnimationFrame(() => {
+        if (editorRef.current) {
+          editorRef.current.innerHTML = cleanDecrypted;
+        }
+      });
+    } catch (err) {
+      setUnlockError(err instanceof Error ? err.message : 'Falha na leitura biométrica.');
+    } finally {
+      setIsUnlocking(false);
+    }
+  }
+
+  async function handleSaveAndSealEncryptedNote() {
+    if (!note) return;
+    const sessionPw = sessionPasswordMapRef.current.get(note.id);
+    const plainHtml =
+      editorRef.current && canEdit
+        ? sanitizeHtml(editorRef.current.innerHTML)
+        : sessionDecryptedHtml || '<p></p>';
+    if (!sessionPw) {
+      onOpenEncryptModal('encrypt', note, plainHtml);
+      return;
+    }
+    const sealed = await encryptNoteHtml(plainHtml, sessionPw);
+    onUpdateNote(note.id, {
+      contentHtml: sealed,
+      contentText: '🔒 Conteúdo protegido com criptografia AES-256-GCM.',
+      hasChecklist: false,
+    });
+    setDecryptedSessionMap((prev) => {
+      const next = { ...prev };
+      delete next[note.id];
+      return next;
+    });
+    onSetEditing(false);
+  }
+
+  function handleHideEncryptedNoteAgain() {
+    if (!note) return;
+    sessionPasswordMapRef.current.delete(note.id);
+    setDecryptedSessionMap((prev) => {
+      const next = { ...prev };
+      delete next[note.id];
+      return next;
+    });
+    onSetEditing(false);
+  }
+
+  async function handleToggleAudioRecording() {
+    if (!canEdit) return;
+    if (isRecordingAudio) {
+      mediaRecorderRef.current?.stop();
+      setIsRecordingAudio(false);
+      if (audioTimerRef.current) {
+        clearInterval(audioTimerRef.current);
+        audioTimerRef.current = null;
+      }
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setEditorError('Gravação de áudio não suportada neste navegador ou dispositivo.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((m) =>
+        MediaRecorder.isTypeSupported(m)
+      );
+      const recorder = new MediaRecorder(
+        stream,
+        preferredMime ? { mimeType: preferredMime, audioBitsPerSecond: 20_000 } : { audioBitsPerSecond: 20_000 }
+      );
+      audioChunksRef.current = [];
+      let totalBytes = 0;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          totalBytes += ev.data.size;
+          audioChunksRef.current.push(ev.data);
+          if (totalBytes > 95_000 && recorder.state === 'recording') {
+            recorder.stop();
+          }
+        }
+      };
+
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (audioTimerRef.current) {
+          clearInterval(audioTimerRef.current);
+          audioTimerRef.current = null;
+        }
+        setIsRecordingAudio(false);
+
+        const blob = new Blob(audioChunksRef.current, {
+          type: recorder.mimeType || 'audio/webm',
+        });
+        if (blob.size === 0) return;
+
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          if (!dataUrl.startsWith('data:audio/')) {
+            setEditorError('Formato de áudio inválido.');
+            return;
+          }
+          if (dataUrl.length > 150_000) {
+            setEditorError('Áudio excedeu o limite seguro de armazenamento por nota (tente gravações até 35s).');
+            return;
+          }
+          const mins = String(Math.floor(audioSeconds / 60)).padStart(2, '0');
+          const secs = String(audioSeconds % 60).padStart(2, '0');
+          editorRef.current?.focus();
+          document.execCommand(
+            'insertHTML',
+            false,
+            `<div class="nv-audio-block"><p><strong>🎙️ Nota de áudio (${mins}:${secs})</strong></p><audio controls src="${dataUrl}"></audio></div><p><br></p>`
+          );
+          emitContentChange();
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      mediaRecorderRef.current = recorder;
+      setAudioSeconds(0);
+      setIsRecordingAudio(true);
+      recorder.start(1000);
+      audioTimerRef.current = setInterval(() => {
+        setAudioSeconds((s) => {
+          if (s + 1 >= 45 && recorder.state === 'recording') {
+            recorder.stop();
+          }
+          return s + 1;
+        });
+      }, 1000);
+    } catch {
+      setEditorError('Permissão de microfone negada ou microfone indisponível.');
+    }
   }
 
   function insertInlineCode() {
@@ -972,6 +1263,38 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     }
   }
 
+  function uncheckAllChecklistItems() {
+    const el = editorRef.current;
+    if (!el || !canEdit) return;
+    const todos = Array.from(el.querySelectorAll<HTMLElement>('.nv-todo'));
+    let changed = 0;
+    for (const row of todos) {
+      const cb = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      if (cb && (cb.checked || row.getAttribute('data-checked') === 'true')) {
+        cb.checked = false;
+        cb.removeAttribute('checked');
+        row.setAttribute('data-checked', 'false');
+        changed += 1;
+      }
+    }
+    if (changed > 0) {
+      emitContentChange();
+    }
+  }
+
+  function moveActiveTodoRow(offset: -1 | 1) {
+    const row = activeTodoRowRef.current;
+    if (!row || !canEdit) return;
+    const sibling = offset === -1 ? row.previousElementSibling : row.nextElementSibling;
+    if (!sibling || !sibling.classList.contains('nv-todo')) return;
+    if (offset === -1) {
+      row.parentElement?.insertBefore(row, sibling);
+    } else {
+      row.parentElement?.insertBefore(sibling, row);
+    }
+    emitContentChange();
+  }
+
   function jumpToHeading(occurrence: number) {
     const el = editorRef.current;
     if (!el) return;
@@ -1123,6 +1446,12 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         break;
       case 'code':
         insertCodeBlock();
+        break;
+      case 'mermaid':
+        insertMermaidBlock();
+        break;
+      case 'math':
+        insertMathBlock();
         break;
       case 'hr':
         runCommand('insertHorizontalRule');
@@ -1294,17 +1623,18 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       }
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSlashIndex((i) => (i + 1) % SLASH_COMMANDS.length);
+        setSlashIndex((i) => (i + 1) % visibleSlashCommands.length);
         return;
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setSlashIndex((i) => (i - 1 + SLASH_COMMANDS.length) % SLASH_COMMANDS.length);
+        setSlashIndex((i) => (i - 1 + visibleSlashCommands.length) % visibleSlashCommands.length);
         return;
       }
       if (e.key === 'Enter') {
         e.preventDefault();
-        executeSlashCommand(SLASH_COMMANDS[slashIndex].id);
+        const chosen = visibleSlashCommands[slashIndex] ?? visibleSlashCommands[0];
+        if (chosen) executeSlashCommand(chosen.id);
         return;
       }
     }
@@ -1802,59 +2132,63 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              if (splitNoteId) {
-                setSplitNoteId(null);
-              } else if (linkableNotes.length > 0) {
-                setSplitNoteId(linkableNotes[0].id);
-              }
-            }}
-            disabled={linkableNotes.length === 0}
-            title="Comparar com outra nota lado a lado"
-            className={`hidden lg:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 ${
-              splitNoteId
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
-                : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
-            }`}
-          >
-            <Columns2 className="w-3.5 h-3.5" />
-          </button>
+          {!simpleMode && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  if (splitNoteId) {
+                    setSplitNoteId(null);
+                  } else if (linkableNotes.length > 0) {
+                    setSplitNoteId(linkableNotes[0].id);
+                  }
+                }}
+                disabled={linkableNotes.length === 0}
+                title="Comparar com outra nota lado a lado"
+                className={`hidden lg:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 ${
+                  splitNoteId
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
+                }`}
+              >
+                <Columns2 className="w-3.5 h-3.5" />
+              </button>
 
-          <button
-            type="button"
-            onClick={onToggleFocusMode}
-            title={isFocusMode ? 'Mostrar painéis laterais' : 'Modo Foco (tela inteira + Pomodoro)'}
-            className={`hidden md:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
-              isFocusMode
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
-                : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
-            }`}
-          >
-            {isFocusMode ? (
-              <PanelLeftOpen className="w-3.5 h-3.5" />
-            ) : (
-              <PanelLeftClose className="w-3.5 h-3.5" />
-            )}
-          </button>
+              <button
+                type="button"
+                onClick={onToggleFocusMode}
+                title={isFocusMode ? 'Mostrar painéis laterais' : 'Modo Foco (tela inteira + Pomodoro)'}
+                className={`hidden md:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                  isFocusMode
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
+                }`}
+              >
+                {isFocusMode ? (
+                  <PanelLeftOpen className="w-3.5 h-3.5" />
+                ) : (
+                  <PanelLeftClose className="w-3.5 h-3.5" />
+                )}
+              </button>
 
-          <button
-            type="button"
-            onClick={togglePageWidth}
-            title={pageWidth === 'full' ? 'Centralizar coluna de leitura' : 'Ajustar texto à largura total'}
-            className={`hidden md:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
-              pageWidth === 'centered'
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
-                : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
-            }`}
-          >
-            {pageWidth === 'centered' ? (
-              <Maximize2 className="w-3.5 h-3.5" />
-            ) : (
-              <Minimize2 className="w-3.5 h-3.5" />
-            )}
-          </button>
+              <button
+                type="button"
+                onClick={togglePageWidth}
+                title={pageWidth === 'full' ? 'Centralizar coluna de leitura' : 'Ajustar texto à largura total'}
+                className={`hidden md:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                  pageWidth === 'centered'
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
+                }`}
+              >
+                {pageWidth === 'centered' ? (
+                  <Maximize2 className="w-3.5 h-3.5" />
+                ) : (
+                  <Minimize2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -1944,6 +2278,44 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             <Star className={`w-3.5 h-3.5 ${note.isFavorite ? 'fill-amber-500 text-amber-500' : ''}`} />
           </button>
 
+          {!simpleMode && !isSealedEncryptedView && (
+            <button
+              type="button"
+              onClick={onOpenPresentation}
+              title="Apresentar nota em tela cheia (Modo Slides)"
+              aria-label="Apresentar slides"
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Presentation className="w-3.5 h-3.5" />
+            </button>
+          )}
+
+          {!note.isTrashed && !isSealedEncryptedView && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenEncryptModal(
+                  isNoteEncrypted ? 'remove' : 'encrypt',
+                  note,
+                  editorRef.current ? sanitizeHtml(editorRef.current.innerHTML) : effectiveContentHtml
+                )
+              }
+              title={
+                isNoteEncrypted
+                  ? 'Gerenciar ou remover criptografia AES-256'
+                  : 'Criptografar conteúdo com senha (AES-256)'
+              }
+              aria-label="Criptografia AES-256"
+              className={`hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                isNoteEncrypted
+                  ? 'border-emerald-400 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                  : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
+              }`}
+            >
+              {isNoteEncrypted ? <ShieldCheck className="w-3.5 h-3.5" /> : <KeyRound className="w-3.5 h-3.5" />}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleToggleSpeak}
@@ -1987,6 +2359,36 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             </button>
             {showExportMenu && (
               <div className="absolute right-0 mt-1.5 w-60 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg py-1 z-30">
+                {!simpleMode && !isSealedEncryptedView && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      onOpenPresentation();
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium"
+                  >
+                    <Presentation className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>Apresentar como slides</span>
+                  </button>
+                )}
+                {!note.isTrashed && !isSealedEncryptedView && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      onOpenEncryptModal(
+                        isNoteEncrypted ? 'remove' : 'encrypt',
+                        note,
+                        editorRef.current ? sanitizeHtml(editorRef.current.innerHTML) : effectiveContentHtml
+                      );
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <span>{isNoteEncrypted ? 'Remover criptografia AES-256' : 'Criptografar nota (AES-256)'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleSendByEmail}
@@ -2008,7 +2410,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                     <span>Duplicar nota</span>
                   </button>
                 )}
-                {!note.isTrashed && (
+                {!simpleMode && !note.isTrashed && (
                   <button
                     type="button"
                     onClick={() => {
@@ -2226,9 +2628,11 @@ export const RichEditor: React.FC<RichEditorProps> = ({
           <ToolbarBtn onClick={() => runCommand('strikeThrough')} title="Tachado">
             <Strikethrough className="w-4 h-4" />
           </ToolbarBtn>
-          <ToolbarBtn onClick={insertInlineCode} title="Código em linha (`texto`)">
-            <Code className="w-4 h-4" />
-          </ToolbarBtn>
+          {!simpleMode && (
+            <ToolbarBtn onClick={insertInlineCode} title="Código em linha (`texto`)">
+              <Code className="w-4 h-4" />
+            </ToolbarBtn>
+          )}
           <ToolbarBtn
             onClick={() => {
               setShowHighlightBar((v) => !v);
@@ -2284,12 +2688,16 @@ export const RichEditor: React.FC<RichEditorProps> = ({
               >
                 <Palette className="w-4 h-4" />
               </ToolbarBtn>
-              <ToolbarBtn onClick={() => runCommand('subscript')} title="Subscrito">
-                <Subscript className="w-4 h-4" />
-              </ToolbarBtn>
-              <ToolbarBtn onClick={() => runCommand('superscript')} title="Sobrescrito">
-                <Superscript className="w-4 h-4" />
-              </ToolbarBtn>
+              {!simpleMode && (
+                <>
+                  <ToolbarBtn onClick={() => runCommand('subscript')} title="Subscrito">
+                    <Subscript className="w-4 h-4" />
+                  </ToolbarBtn>
+                  <ToolbarBtn onClick={() => runCommand('superscript')} title="Sobrescrito">
+                    <Superscript className="w-4 h-4" />
+                  </ToolbarBtn>
+                </>
+              )}
 
               <Divider />
 
@@ -2302,24 +2710,30 @@ export const RichEditor: React.FC<RichEditorProps> = ({
               <ToolbarBtn onClick={() => runCommand('justifyRight')} title="Alinhar à direita">
                 <AlignRight className="w-4 h-4" />
               </ToolbarBtn>
-              <ToolbarBtn onClick={() => runCommand('justifyFull')} title="Justificar texto">
-                <AlignJustify className="w-4 h-4" />
-              </ToolbarBtn>
-              <ToolbarBtn onClick={() => runCommand('indent')} title="Aumentar recuo (Tab)">
-                <IndentIncrease className="w-4 h-4" />
-              </ToolbarBtn>
-              <ToolbarBtn onClick={() => runCommand('outdent')} title="Diminuir recuo (Shift+Tab)">
-                <IndentDecrease className="w-4 h-4" />
-              </ToolbarBtn>
+              {!simpleMode && (
+                <>
+                  <ToolbarBtn onClick={() => runCommand('justifyFull')} title="Justificar texto">
+                    <AlignJustify className="w-4 h-4" />
+                  </ToolbarBtn>
+                  <ToolbarBtn onClick={() => runCommand('indent')} title="Aumentar recuo (Tab)">
+                    <IndentIncrease className="w-4 h-4" />
+                  </ToolbarBtn>
+                  <ToolbarBtn onClick={() => runCommand('outdent')} title="Diminuir recuo (Shift+Tab)">
+                    <IndentDecrease className="w-4 h-4" />
+                  </ToolbarBtn>
+                </>
+              )}
 
               <Divider />
 
-              <ToolbarBtn
-                onClick={convertSelectionLinesToChecklist}
-                title="Transformar linhas selecionadas em checklist"
-              >
-                <Plus className="w-4 h-4" />
-              </ToolbarBtn>
+              {!simpleMode && (
+                <ToolbarBtn
+                  onClick={convertSelectionLinesToChecklist}
+                  title="Transformar linhas selecionadas em checklist"
+                >
+                  <Plus className="w-4 h-4" />
+                </ToolbarBtn>
+              )}
               {note.hasChecklist && (
                 <>
                   <ToolbarBtn
@@ -2327,6 +2741,12 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                     title="Mover tarefas concluídas para o final"
                   >
                     <ArrowDownWideNarrow className="w-4 h-4" />
+                  </ToolbarBtn>
+                  <ToolbarBtn
+                    onClick={uncheckAllChecklistItems}
+                    title="Desmarcar todas as tarefas da nota"
+                  >
+                    <ListRestart className="w-4 h-4" />
                   </ToolbarBtn>
                   <ToolbarBtn
                     onClick={clearCompletedChecklistItems}
@@ -2342,15 +2762,25 @@ export const RichEditor: React.FC<RichEditorProps> = ({
               <ToolbarBtn onClick={() => runCommand('formatBlock', 'BLOCKQUOTE')} title="Citação">
                 <Quote className="w-4 h-4" />
               </ToolbarBtn>
-              <ToolbarBtn onClick={() => setShowCalloutBar((v) => !v)} title="Bloco Callout destacado">
-                <MessageSquareWarning className="w-4 h-4" />
-              </ToolbarBtn>
-              <ToolbarBtn onClick={insertAccordionBlock} title="Bloco expansível (Acordeão)">
-                <ChevronsUpDown className="w-4 h-4" />
-              </ToolbarBtn>
-              <ToolbarBtn onClick={insertCodeBlock} title="Bloco de código">
-                <Code2 className="w-4 h-4" />
-              </ToolbarBtn>
+              {!simpleMode && (
+                <>
+                  <ToolbarBtn onClick={() => setShowCalloutBar((v) => !v)} title="Bloco Callout destacado">
+                    <MessageSquareWarning className="w-4 h-4" />
+                  </ToolbarBtn>
+                  <ToolbarBtn onClick={insertAccordionBlock} title="Bloco expansível (Acordeão)">
+                    <ChevronsUpDown className="w-4 h-4" />
+                  </ToolbarBtn>
+                  <ToolbarBtn onClick={insertCodeBlock} title="Bloco de código">
+                    <Code2 className="w-4 h-4" />
+                  </ToolbarBtn>
+                  <ToolbarBtn onClick={insertMermaidBlock} title="Inserir Diagrama Mermaid">
+                    <GitBranch className="w-4 h-4" />
+                  </ToolbarBtn>
+                  <ToolbarBtn onClick={insertMathBlock} title="Inserir Fórmula Matemática (LaTeX)">
+                    <Sigma className="w-4 h-4" />
+                  </ToolbarBtn>
+                </>
+              )}
               <ToolbarBtn onClick={() => runCommand('insertHorizontalRule')} title="Linha divisória">
                 <Minus className="w-4 h-4" />
               </ToolbarBtn>
@@ -2361,11 +2791,21 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                 <Clock className="w-4 h-4" />
               </ToolbarBtn>
               <ToolbarBtn
+                onClick={handleToggleAudioRecording}
+                title={isRecordingAudio ? 'Parar e inserir nota de áudio' : 'Gravar nota de áudio (até 45s)'}
+              >
+                {isRecordingAudio ? (
+                  <Square className="w-4 h-4 text-red-600" />
+                ) : (
+                  <AudioLines className="w-4 h-4" />
+                )}
+              </ToolbarBtn>
+              <ToolbarBtn
                 onClick={handleToggleDictation}
                 title={isDictating ? 'Parar ditado por voz' : 'Ditar texto por voz (pt-BR)'}
               >
                 {isDictating ? (
-                  <MicOff className="w-4 h-4 text-red-600 animate-pulse" />
+                  <MicOff className="w-4 h-4 text-red-600" />
                 ) : (
                   <Mic className="w-4 h-4" />
                 )}
@@ -2422,36 +2862,115 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         </div>
       )}
 
-      {/* Move Active Checklist Task To Another Note */}
-      {canEdit && activeTodoText && linkableNotes.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 px-4 sm:px-6 py-1.5 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-xs shrink-0 print:hidden">
-          <ArrowRightLeft className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-          <span className="text-slate-600 dark:text-slate-300 truncate max-w-[220px]">
-            Mover "{activeTodoText}" para:
-          </span>
-          <select
-            value={moveTodoTargetId}
-            onChange={(e) => setMoveTodoTargetId(e.target.value)}
-            className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs max-w-[200px]"
-          >
-            <option value="">Selecionar nota destino...</option>
-            {linkableNotes.map((n) => (
-              <option key={n.id} value={n.id}>
-                {n.title.trim() || 'Nota sem título'}
-              </option>
-            ))}
-          </select>
+      {/* Voice Audio Recording Status Strip */}
+      {isRecordingAudio && (
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-2 bg-red-50 dark:bg-red-950/35 border-b border-red-200 dark:border-red-900 text-xs shrink-0 print:hidden">
+          <div className="flex items-center gap-2 font-semibold text-red-700 dark:text-red-300">
+            <AudioLines className="w-4 h-4" />
+            <span>
+              Gravando nota de áudio...{' '}
+              <span className="font-mono">
+                {String(Math.floor(audioSeconds / 60)).padStart(2, '0')}:
+                {String(audioSeconds % 60).padStart(2, '0')} / 00:45
+              </span>
+            </span>
+          </div>
           <button
             type="button"
-            disabled={!moveTodoTargetId}
-            onMouseDown={(e) => {
-              e.preventDefault();
-              if (moveTodoTargetId) handleMoveActiveTodoToNote(moveTodoTargetId);
-            }}
-            className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-semibold"
+            onClick={handleToggleAudioRecording}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-semibold"
           >
-            Mover tarefa
+            <Square className="w-3 h-3" />
+            <span>Parar e inserir</span>
           </button>
+        </div>
+      )}
+
+      {/* E2E Decrypted Session Banner */}
+      {isNoteEncrypted && sessionDecryptedHtml && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-2 bg-emerald-50 dark:bg-emerald-950/40 border-b border-emerald-200 dark:border-emerald-900 text-xs shrink-0 print:hidden">
+          <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-200 font-medium">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>Descriptografada apenas nesta sessão. Alterações ficam protegidas localmente.</span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleSaveAndSealEncryptedNote}
+              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+            >
+              Salvar criptografado
+            </button>
+            <button
+              type="button"
+              onClick={handleHideEncryptedNoteAgain}
+              className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-medium"
+            >
+              Ocultar novamente
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Reorder / Move Active Checklist Task */}
+      {canEdit && activeTodoText && (
+        <div className="flex flex-wrap items-center gap-2 px-4 sm:px-6 py-1.5 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-xs shrink-0 print:hidden">
+          <ListChecks className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+          <span className="text-slate-600 dark:text-slate-300 truncate max-w-[180px]">
+            Tarefa: "{activeTodoText}"
+          </span>
+          <div className="inline-flex items-center rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950">
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                moveActiveTodoRow(-1);
+              }}
+              title="Subir tarefa"
+              className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <ArrowUp className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                moveActiveTodoRow(1);
+              }}
+              title="Descer tarefa"
+              className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 border-l border-slate-200 dark:border-slate-800"
+            >
+              <ArrowDown className="w-3 h-3" />
+            </button>
+          </div>
+          {linkableNotes.length > 0 && (
+            <>
+              <ArrowRightLeft className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-1" />
+              <select
+                value={moveTodoTargetId}
+                onChange={(e) => setMoveTodoTargetId(e.target.value)}
+                className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs max-w-[180px]"
+              >
+                <option value="">Enviar para outra nota...</option>
+                {linkableNotes.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.title.trim() || 'Nota sem título'}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!moveTodoTargetId}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  if (moveTodoTargetId) handleMoveActiveTodoToNote(moveTodoTargetId);
+                }}
+                className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-semibold"
+              >
+                Mover
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -2907,7 +3426,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                   Esc
                 </button>
               </div>
-              {SLASH_COMMANDS.map((cmd, idx) => (
+              {visibleSlashCommands.map((cmd, idx) => (
                 <button
                   key={cmd.id}
                   type="button"
@@ -3122,23 +3641,94 @@ export const RichEditor: React.FC<RichEditorProps> = ({
               )}
             </div>
 
-            {/* Rich ContentEditable Surface */}
-            <div
-              ref={editorRef}
-              contentEditable={canEdit}
-              spellCheck={spellcheck}
-              suppressContentEditableWarning
-              onInput={emitContentChange}
-              onClick={handleEditorClick}
-              onMouseMove={handleEditorMouseMove}
-              onMouseLeave={() => {
-                hoveredPreRef.current = null;
-                setPreCopyPos(null);
-              }}
-              onKeyDown={handleEditorKeyDown}
-              onPaste={handlePaste}
-              className={`notaviva-editor nv-font-${fontSize} nv-family-${editorFontFamily} nv-leading-${editorLineHeight} min-h-[360px] text-slate-800 dark:text-slate-200 print:text-slate-900`}
-            />
+            {/* Sealed E2E Encrypted Unlock Screen OR Rich ContentEditable Surface */}
+            {isSealedEncryptedView ? (
+              <div className="my-6 p-6 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/25 max-w-md space-y-4">
+                <div className="flex items-center gap-2.5">
+                  <KeyRound className="w-5 h-5 text-amber-600 shrink-0" />
+                  <div>
+                    <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                      Conteúdo protegido com AES-256-GCM
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      {hasBiometricNotePassword(note.id)
+                        ? 'Use sua biometria ou digite a senha para descriptografar localmente.'
+                        : 'Digite sua senha para descriptografar localmente nesta sessão.'}
+                    </p>
+                  </div>
+                </div>
+                {hasBiometricNotePassword(note.id) && (
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      disabled={isUnlocking}
+                      onClick={handleBiometricUnlockNote}
+                      className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+                    >
+                      <Fingerprint className="w-4 h-4 shrink-0" />
+                      <span>{isUnlocking ? 'Verificando...' : 'Desbloquear com digital / rosto'}</span>
+                    </button>
+                    <div className="text-[11px] text-center text-slate-500 dark:text-slate-400">
+                      ou digite sua senha abaixo
+                    </div>
+                  </div>
+                )}
+                <form onSubmit={handleUnlockEncryptedNote} className="space-y-2.5">
+                  <input
+                    type="password"
+                    value={unlockPwInput}
+                    onChange={(e) => setUnlockPwInput(e.target.value)}
+                    placeholder="Senha da nota..."
+                    autoFocus={!hasBiometricNotePassword(note.id)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-emerald-600"
+                  />
+                  {hasBiometricEnrollment() && !hasBiometricNotePassword(note.id) && (
+                    <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={rememberBioOnUnlock}
+                        onChange={(e) => setRememberBioOnUnlock(e.target.checked)}
+                        className="w-4 h-4 accent-emerald-600"
+                      />
+                      <span>Lembrar na biometria deste aparelho</span>
+                    </label>
+                  )}
+                  {unlockError && (
+                    <p className="text-xs text-red-600 dark:text-red-400 font-medium">
+                      {unlockError}
+                    </p>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={isUnlocking || !unlockPwInput}
+                    className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
+                  >
+                    <Unlock className="w-3.5 h-3.5" />
+                    <span>{isUnlocking ? 'Descriptografando...' : 'Descriptografar'}</span>
+                  </button>
+                </form>
+              </div>
+            ) : (
+              <>
+                <div
+                  ref={editorRef}
+                  contentEditable={canEdit}
+                  spellCheck={spellcheck}
+                  suppressContentEditableWarning
+                  onInput={emitContentChange}
+                  onClick={handleEditorClick}
+                  onMouseMove={handleEditorMouseMove}
+                  onMouseLeave={() => {
+                    hoveredPreRef.current = null;
+                    setPreCopyPos(null);
+                  }}
+                  onKeyDown={handleEditorKeyDown}
+                  onPaste={handlePaste}
+                  className={`notaviva-editor nv-font-${fontSize} nv-family-${editorFontFamily} nv-leading-${editorLineHeight} min-h-[360px] text-slate-800 dark:text-slate-200 print:text-slate-900`}
+                />
+                <NoteRichPreviews contentHtml={effectiveContentHtml} />
+              </>
+            )}
 
             {/* Backlinks Panel */}
             {backlinkNotes.length > 0 && (
@@ -3251,68 +3841,73 @@ export const RichEditor: React.FC<RichEditorProps> = ({
           <span>{chars} caracteres</span>
           <span aria-hidden="true">·</span>
           <span>{readMins} min leitura</span>
-          <span aria-hidden="true">·</span>
 
-          {showWordGoalInput ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const parsed = Number(wordGoalDraft);
-                onUpdateNote(note.id, {
-                  wordGoal: Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null,
-                });
-                setShowWordGoalInput(false);
-              }}
-              className="inline-flex items-center gap-1"
-            >
-              <input
-                type="number"
-                min={0}
-                max={100000}
-                value={wordGoalDraft}
-                onChange={(e) => setWordGoalDraft(e.target.value)}
-                placeholder="Ex: 500"
-                autoFocus
-                className="w-16 px-1.5 py-0.5 rounded border border-emerald-600 bg-white dark:bg-slate-900 text-[11px]"
-              />
-              <button type="submit" className="text-emerald-600 font-semibold">
-                OK
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowWordGoalInput(false)}
-                className="text-slate-400"
-              >
-                ×
-              </button>
-            </form>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setWordGoalDraft(wordGoal ? String(wordGoal) : '500');
-                setShowWordGoalInput(true);
-              }}
-              title="Definir meta de palavras para esta nota"
-              className="inline-flex items-center gap-1.5 hover:text-emerald-600 dark:hover:text-emerald-400"
-            >
-              <Target className="w-3 h-3" />
-              {wordGoal ? (
-                <span className="inline-flex items-center gap-1.5">
-                  <span>
-                    Meta {words}/{wordGoal} ({wordGoalPct}%)
-                  </span>
-                  <span className="w-12 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden inline-block">
-                    <span
-                      className="block h-full bg-emerald-600 rounded-full"
-                      style={{ width: `${wordGoalPct}%` }}
-                    />
-                  </span>
-                </span>
+          {!simpleMode && (
+            <>
+              <span aria-hidden="true">·</span>
+
+              {showWordGoalInput ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const parsed = Number(wordGoalDraft);
+                    onUpdateNote(note.id, {
+                      wordGoal: Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null,
+                    });
+                    setShowWordGoalInput(false);
+                  }}
+                  className="inline-flex items-center gap-1"
+                >
+                  <input
+                    type="number"
+                    min={0}
+                    max={100000}
+                    value={wordGoalDraft}
+                    onChange={(e) => setWordGoalDraft(e.target.value)}
+                    placeholder="Ex: 500"
+                    autoFocus
+                    className="w-16 px-1.5 py-0.5 rounded border border-emerald-600 bg-white dark:bg-slate-900 text-[11px]"
+                  />
+                  <button type="submit" className="text-emerald-600 font-semibold">
+                    OK
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowWordGoalInput(false)}
+                    className="text-slate-400"
+                  >
+                    ×
+                  </button>
+                </form>
               ) : (
-                <span>Meta</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWordGoalDraft(wordGoal ? String(wordGoal) : '500');
+                    setShowWordGoalInput(true);
+                  }}
+                  title="Definir meta de palavras para esta nota"
+                  className="inline-flex items-center gap-1.5 hover:text-emerald-600 dark:hover:text-emerald-400"
+                >
+                  <Target className="w-3 h-3" />
+                  {wordGoal ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>
+                        Meta {words}/{wordGoal} ({wordGoalPct}%)
+                      </span>
+                      <span className="w-12 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden inline-block">
+                        <span
+                          className="block h-full bg-emerald-600 rounded-full"
+                          style={{ width: `${wordGoalPct}%` }}
+                        />
+                      </span>
+                    </span>
+                  ) : (
+                    <span>Meta</span>
+                  )}
+                </button>
               )}
-            </button>
+            </>
           )}
         </div>
       </footer>

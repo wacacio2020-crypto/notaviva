@@ -7,6 +7,7 @@ import {
   CalendarClock,
   Check,
   CheckSquare,
+  Columns3,
   Download,
   Eye,
   EyeOff,
@@ -26,7 +27,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type { ActiveView, Note, Notebook, SortOption } from '../types';
 import { exportSelectedNotesZip, getDaysSince } from '../utils/noteExtras';
 import {
@@ -51,15 +52,18 @@ interface NoteListPaneProps {
   listDensity: ListDensity;
   privacyBlur: boolean;
   viewLayout: ListViewLayout;
+  simpleMode?: boolean;
   onToggleDensity: () => void;
   onTogglePrivacyBlur: () => void;
-  onToggleViewLayout: () => void;
+  onChangeViewLayout: (layout: ListViewLayout) => void;
   onQuickFilterChange: (f: QuickSearchFilter) => void;
   onSearchChange: (q: string) => void;
   onSortChange: (sort: SortOption) => void;
   onSelectNote: (id: string) => void;
   onToggleFavorite: (id: string) => void;
   onTogglePin: (id: string) => void;
+  onSwipeTrash: (id: string) => void;
+  onSwipeRestore: (id: string) => void;
   onReorderNotes: (orderedIds: string[]) => void;
   onCreateNote: () => void;
   onEmptyTrash: () => void;
@@ -88,15 +92,18 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   listDensity,
   privacyBlur,
   viewLayout,
+  simpleMode = false,
   onToggleDensity,
   onTogglePrivacyBlur,
-  onToggleViewLayout,
+  onChangeViewLayout,
   onQuickFilterChange,
   onSearchChange,
   onSortChange,
   onSelectNote,
   onToggleFavorite,
   onTogglePin,
+  onSwipeTrash,
+  onSwipeRestore,
   onReorderNotes,
   onCreateNote,
   onEmptyTrash,
@@ -119,6 +126,16 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [fileDropActive, setFileDropActive] = useState(false);
+  const [swipeUi, setSwipeUi] = useState<{ noteId: string; offsetX: number } | null>(null);
+
+  const swipeTouchRef = useRef<{
+    noteId: string;
+    startX: number;
+    startY: number;
+    axis: 'none' | 'x' | 'y';
+    offsetX: number;
+  } | null>(null);
+  const suppressSwipeClickRef = useRef(false);
 
   const notebookMap = new Map(notebooks.map((nb) => [nb.id, nb]));
   const canReorder =
@@ -249,7 +266,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
 
   return (
     <section
-      style={!isGridMode ? { width: widthPx } : undefined}
+      style={!isGridMode ? ({ '--nv-list-w': `${widthPx}px` } as React.CSSProperties) : undefined}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
@@ -266,8 +283,8 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
           setFileDropActive(false);
         }
       }}
-      className={`relative flex flex-col h-full shrink-0 bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 ${
-        isGridMode ? 'w-full md:w-[460px] lg:w-[540px]' : 'w-full'
+      className={`relative flex flex-col h-full shrink-0 bg-white dark:bg-slate-950 border-r-0 md:border-r border-slate-200 dark:border-slate-800 ${
+        isGridMode ? 'w-full md:w-[460px] lg:w-[540px]' : 'nv-responsive-list'
       }`}
     >
       {fileDropActive && (
@@ -294,38 +311,50 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
           </h1>
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={onToggleViewLayout}
-            title={isGridMode ? 'Alternar para lista vertical' : 'Alternar para grade de cartões'}
-            className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            {isGridMode ? <List className="w-3.5 h-3.5" /> : <LayoutGrid className="w-3.5 h-3.5" />}
-          </button>
-          <button
-            type="button"
-            onClick={onToggleDensity}
-            title={listDensity === 'compact' ? 'Modo detalhado (com prévia)' : 'Modo compacto (apenas títulos)'}
-            className={`p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 ${
-              listDensity === 'compact'
-                ? 'text-emerald-600 dark:text-emerald-400'
-                : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            <Rows3 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onTogglePrivacyBlur}
-            title={privacyBlur ? 'Mostrar prévias normalmente' : 'Ofuscar prévias (Modo Privacidade)'}
-            className={`p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 ${
-              privacyBlur
-                ? 'text-emerald-600 dark:text-emerald-400'
-                : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            {privacyBlur ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-          </button>
+          {!simpleMode && (
+            <>
+              <button
+                type="button"
+                onClick={() => onChangeViewLayout(isGridMode ? 'list' : 'grid')}
+                title={isGridMode ? 'Alternar para lista vertical' : 'Alternar para grade de cartões'}
+                className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                {isGridMode ? <List className="w-3.5 h-3.5" /> : <LayoutGrid className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeViewLayout('kanban')}
+                title="Abrir Quadro Kanban"
+                className="p-1.5 rounded-md text-slate-500 hover:text-emerald-600 dark:text-slate-400 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Columns3 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onToggleDensity}
+                title={listDensity === 'compact' ? 'Modo detalhado (com prévia)' : 'Modo compacto (apenas títulos)'}
+                className={`p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 ${
+                  listDensity === 'compact'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <Rows3 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onTogglePrivacyBlur}
+                title={privacyBlur ? 'Mostrar prévias normalmente' : 'Ofuscar prévias (Modo Privacidade)'}
+                className={`p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 ${
+                  privacyBlur
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {privacyBlur ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </>
+          )}
           <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 ml-1">
             {notes.length}
           </span>
@@ -357,7 +386,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
         </div>
 
         {/* Quick Search Filter Chips */}
-        {activeView.type !== 'trash' && (
+        {activeView.type !== 'trash' && !simpleMode && (
           <div className="flex flex-wrap items-center gap-1">
             {filterChips.map((chip) => {
               const active = quickFilter === chip.id;
@@ -390,7 +419,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
           </button>
 
           <div className="flex items-center gap-1.5 flex-wrap justify-end">
-            {notes.length > 0 && (
+            {notes.length > 0 && !simpleMode && (
               <button
                 type="button"
                 onClick={() => {
@@ -409,7 +438,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
               </button>
             )}
 
-            {canReorder && !selectMode && (
+            {canReorder && !selectMode && !simpleMode && (
               <button
                 type="button"
                 onClick={() => {
@@ -749,62 +778,164 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                     Outras notas
                   </div>
                 )}
-                <div
-                  draggable={canReorder && !selectMode}
-                  onDragStart={(e) => {
-                    setDraggedNoteId(note.id);
-                    e.dataTransfer.effectAllowed = 'move';
-                    e.dataTransfer.setData('text/plain', note.id);
-                  }}
-                  onDragOver={(e) => {
-                    if (!canReorder || !draggedNoteId || !samePinGroup) return;
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = 'move';
-                    if (dragOverNoteId !== note.id) {
-                      setDragOverNoteId(note.id);
+                <div className="relative overflow-hidden">
+                  {!isGridMode && swipeUi?.noteId === note.id && Math.abs(swipeUi.offsetX) > 4 && (
+                    <div
+                      aria-hidden="true"
+                      className={`absolute inset-0 flex items-center justify-between px-4 text-xs font-semibold text-white ${
+                        swipeUi.offsetX > 0 ? 'bg-emerald-600' : 'bg-red-600'
+                      }`}
+                    >
+                      {swipeUi.offsetX > 0 ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          {activeView.type === 'trash' ? (
+                            <>
+                              <RotateCcw className="w-4 h-4" />
+                              <span>{swipeUi.offsetX >= 72 ? 'Solte para restaurar' : 'Restaurar'}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Pin className="w-4 h-4" />
+                              <span>
+                                {swipeUi.offsetX >= 72
+                                  ? note.isPinned
+                                    ? 'Solte para desafixar'
+                                    : 'Solte para fixar'
+                                  : note.isPinned
+                                  ? 'Desafixar'
+                                  : 'Fixar'}
+                              </span>
+                            </>
+                          )}
+                        </span>
+                      ) : (
+                        <span className="ml-auto inline-flex items-center gap-1.5">
+                          <span>{swipeUi.offsetX <= -72 ? 'Solte para excluir' : 'Lixeira'}</span>
+                          <Trash2 className="w-4 h-4" />
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <div
+                    style={
+                      !isGridMode && swipeUi?.noteId === note.id && swipeUi.offsetX !== 0
+                        ? { transform: `translateX(${swipeUi.offsetX}px)` }
+                        : undefined
                     }
-                  }}
-                  onDrop={(e) => {
-                    if (!canReorder) return;
-                    e.preventDefault();
-                    handleDropOnNote(note.id);
-                  }}
-                  onDragEnd={() => {
-                    setDraggedNoteId(null);
-                    setDragOverNoteId(null);
-                  }}
-                  onClick={() => {
-                    if (selectMode) {
-                      toggleSelectId(note.id);
-                    } else {
-                      onSelectNote(note.id);
-                    }
-                  }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
+                    onTouchStart={(e) => {
+                      if (isGridMode || selectMode || touchReorderMode || e.touches.length !== 1) return;
+                      const t = e.touches[0];
+                      swipeTouchRef.current = {
+                        noteId: note.id,
+                        startX: t.clientX,
+                        startY: t.clientY,
+                        axis: 'none',
+                        offsetX: 0,
+                      };
+                    }}
+                    onTouchMove={(e) => {
+                      const st = swipeTouchRef.current;
+                      if (!st || st.noteId !== note.id || e.touches.length !== 1) return;
+                      const t = e.touches[0];
+                      const dx = t.clientX - st.startX;
+                      const dy = t.clientY - st.startY;
+                      if (st.axis === 'none') {
+                        if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+                          st.axis = 'y';
+                          return;
+                        }
+                        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                          st.axis = 'x';
+                        }
+                      }
+                      if (st.axis === 'x') {
+                        const minSwipe = activeView.type === 'trash' ? 0 : -110;
+                        const clamped = Math.max(minSwipe, Math.min(110, dx));
+                        st.offsetX = clamped;
+                        setSwipeUi({ noteId: note.id, offsetX: clamped });
+                      }
+                    }}
+                    onTouchEnd={() => {
+                      const st = swipeTouchRef.current;
+                      swipeTouchRef.current = null;
+                      if (!st || st.noteId !== note.id) return;
+                      if (st.axis === 'x') {
+                        suppressSwipeClickRef.current = true;
+                        setTimeout(() => {
+                          suppressSwipeClickRef.current = false;
+                        }, 240);
+                        if (st.offsetX >= 72) {
+                          if (activeView.type === 'trash') {
+                            onSwipeRestore(note.id);
+                          } else {
+                            onTogglePin(note.id);
+                          }
+                        } else if (st.offsetX <= -72 && activeView.type !== 'trash') {
+                          onSwipeTrash(note.id);
+                        }
+                      }
+                      setSwipeUi(null);
+                    }}
+                    onTouchCancel={() => {
+                      swipeTouchRef.current = null;
+                      setSwipeUi(null);
+                    }}
+                    draggable={canReorder && !selectMode}
+                    onDragStart={(e) => {
+                      setDraggedNoteId(note.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', note.id);
+                    }}
+                    onDragOver={(e) => {
+                      if (!canReorder || !draggedNoteId || !samePinGroup) return;
                       e.preventDefault();
-                      if (selectMode) toggleSelectId(note.id);
-                      else onSelectNote(note.id);
-                    }
-                  }}
-                  className={`group flex items-stretch gap-2 cursor-pointer transition-colors ${
-                    isGridMode
-                      ? 'rounded-xl border border-slate-200 dark:border-slate-800 p-3'
-                      : listDensity === 'compact'
-                      ? 'px-2.5 py-2'
-                      : 'px-2.5 py-3.5'
-                  } ${isDragOver ? 'border-t-2 border-t-emerald-500' : ''} ${
-                    draggedNoteId === note.id ? 'opacity-45' : ''
-                  } ${
-                    isCheckedBatch
-                      ? 'bg-emerald-50 dark:bg-emerald-950/50'
-                      : isSelected
-                      ? 'bg-emerald-50/80 dark:bg-emerald-950/35'
-                      : 'hover:bg-slate-50 dark:hover:bg-slate-900/60'
-                  }`}
-                >
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverNoteId !== note.id) {
+                        setDragOverNoteId(note.id);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      if (!canReorder) return;
+                      e.preventDefault();
+                      handleDropOnNote(note.id);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedNoteId(null);
+                      setDragOverNoteId(null);
+                    }}
+                    onClick={() => {
+                      if (suppressSwipeClickRef.current) return;
+                      if (selectMode) {
+                        toggleSelectId(note.id);
+                      } else {
+                        onSelectNote(note.id);
+                      }
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        if (selectMode) toggleSelectId(note.id);
+                        else onSelectNote(note.id);
+                      }
+                    }}
+                    className={`group relative flex items-stretch gap-2 cursor-pointer transition-[background-color,transform] duration-150 ${
+                      isGridMode
+                        ? 'rounded-xl border border-slate-200 dark:border-slate-800 p-3'
+                        : listDensity === 'compact'
+                        ? 'px-2.5 py-2'
+                        : 'px-2.5 py-3.5'
+                    } ${isDragOver ? 'border-t-2 border-t-emerald-500' : ''} ${
+                      draggedNoteId === note.id ? 'opacity-45' : ''
+                    } ${
+                      isCheckedBatch
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50'
+                        : isSelected
+                        ? 'bg-emerald-50 dark:bg-emerald-950/55'
+                        : 'bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-900/60'
+                    }`}
+                  >
                   {selectMode && (
                     <div
                       className="flex items-center justify-center shrink-0 pl-1"
@@ -992,6 +1123,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                         </span>
                       )}
                     </div>
+                  </div>
                   </div>
                 </div>
               </React.Fragment>

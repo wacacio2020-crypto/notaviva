@@ -804,7 +804,30 @@ export const AppearanceAndPrintModal: React.FC<{
             </div>
           </div>
 
-          <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+          <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+            <label className="flex items-start justify-between gap-3 p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/25 cursor-pointer">
+              <div>
+                <div className="font-semibold text-emerald-900 dark:text-emerald-300">
+                  Modo Simples (Limpeza visual)
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                  Esconde Kanban, Grafo, Apresentação, Fórmulas e botões extras para foco total no essencial.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={prefs.simpleMode}
+                onChange={(e) =>
+                  onUpdatePrefs({
+                    simpleMode: e.target.checked,
+                    ...(e.target.checked && prefs.viewLayout === 'kanban'
+                      ? { viewLayout: 'list' }
+                      : {}),
+                  })
+                }
+                className="w-4 h-4 mt-0.5 accent-emerald-600 shrink-0"
+              />
+            </label>
             <label className="flex items-center justify-between gap-2 cursor-pointer">
               <span>Barra de formatação compacta</span>
               <input

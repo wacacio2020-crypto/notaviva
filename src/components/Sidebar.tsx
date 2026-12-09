@@ -4,10 +4,12 @@ import {
   BookOpen,
   CalendarClock,
   CalendarDays,
+  CalendarPlus,
   CheckSquare,
   ChevronDown,
   ClipboardPaste,
   Cloud,
+  Command,
   Download,
   FileText,
   FileUp,
@@ -19,6 +21,7 @@ import {
   LogOut,
   MonitorDown,
   Moon,
+  Network,
   NotebookPen,
   Palette,
   Pencil,
@@ -59,7 +62,7 @@ interface SidebarProps {
   onCreateNotebook: (name: string, color: string) => void;
   onEditNotebookModal: (nb: Notebook) => void;
   onDeleteNotebook: (id: string) => void;
-  onOpenDesktopModal: () => void;
+  onOpenDesktopModal: (tab?: 'android' | 'desktop' | 'selfhost' | 'backup' | 'import') => void;
   onOpenShortcutsModal: () => void;
   onLockOrConfigPin: () => void;
   onOpenTagManager: () => void;
@@ -67,9 +70,14 @@ interface SidebarProps {
   onOpenScratchpad: () => void;
   onOpenAppearanceModal: () => void;
   onOpenWhatsNewModal: () => void;
+  onOpenDailyNote: () => void;
+  onOpenCommandPalette: () => void;
+  onOpenKnowledgeGraph: () => void;
   onSyncNow: () => void;
   isSyncing: boolean;
   isDark: boolean;
+  simpleMode?: boolean;
+  onToggleSimpleMode: () => void;
   onToggleTheme: () => void;
   isOpenMobile: boolean;
   onCloseMobile: () => void;
@@ -104,9 +112,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenScratchpad,
   onOpenAppearanceModal,
   onOpenWhatsNewModal,
+  onOpenDailyNote,
+  onOpenCommandPalette,
+  onOpenKnowledgeGraph,
   onSyncNow,
   isSyncing,
   isDark,
+  simpleMode = false,
+  onToggleSimpleMode,
   onToggleTheme,
   isOpenMobile,
   onCloseMobile,
@@ -166,8 +179,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const sidebarContent = (
     <aside
-      style={{ width: widthPx }}
-      className="flex flex-col h-full shrink-0 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none max-w-[85vw]"
+      style={{ '--nv-sidebar-w': `${widthPx}px` } as React.CSSProperties}
+      className="nv-responsive-sidebar flex flex-col h-full shrink-0 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none max-w-[85vw]"
     >
       {/* Top Brand & Utility Row */}
       <div className="flex items-center justify-between px-4 h-14 border-b border-slate-200 dark:border-slate-800 shrink-0">
@@ -251,6 +264,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <ChevronDown className="w-4 h-4" />
           </button>
         </div>
+
+        {!simpleMode && (
+          <div className="grid grid-cols-2 gap-1.5 mt-2">
+            <button
+              type="button"
+              onClick={() => {
+                onOpenDailyNote();
+                onCloseMobile();
+              }}
+              title="Abrir ou criar automaticamente a nota diária de hoje"
+              className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
+            >
+              <CalendarPlus className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span className="truncate">Nota de Hoje</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onCloseMobile();
+                onOpenCommandPalette();
+              }}
+              title="Paleta de comandos (Ctrl+Shift+P)"
+              className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
+            >
+              <Command className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="truncate">Comandos</span>
+            </button>
+          </div>
+        )}
 
         {showTemplatesMenu && (
           <div className="absolute left-3 right-3 mt-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg py-1 z-30 max-h-80 overflow-y-auto">
@@ -376,7 +418,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="text-xs font-mono tabular-nums opacity-70">{allCount}</span>
           </button>
 
-          {recentCount > 0 && (
+          {!simpleMode && recentCount > 0 && (
             <button
               type="button"
               onClick={() => selectAndClose({ type: 'recent' })}
@@ -426,37 +468,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="text-xs font-mono tabular-nums opacity-70">{tasksCount}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => selectAndClose({ type: 'due' })}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap ${
-              activeView.type === 'due'
-                ? 'bg-emerald-50 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:text-emerald-300'
-                : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
-            }`}
-          >
-            <span className="flex items-center gap-2.5 truncate">
-              <CalendarClock className="w-4 h-4 shrink-0 opacity-80" />
-              <span className="truncate">Prazos</span>
-            </span>
-            <span className="text-xs font-mono tabular-nums opacity-70">{dueCount}</span>
-          </button>
+          {!simpleMode && (
+            <>
+              <button
+                type="button"
+                onClick={() => selectAndClose({ type: 'due' })}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap ${
+                  activeView.type === 'due'
+                    ? 'bg-emerald-50 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 truncate">
+                  <CalendarClock className="w-4 h-4 shrink-0 opacity-80" />
+                  <span className="truncate">Prazos</span>
+                </span>
+                <span className="text-xs font-mono tabular-nums opacity-70">{dueCount}</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => selectAndClose({ type: 'archived' })}
-            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap ${
-              activeView.type === 'archived'
-                ? 'bg-emerald-50 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:text-emerald-300'
-                : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
-            }`}
-          >
-            <span className="flex items-center gap-2.5 truncate">
-              <Archive className="w-4 h-4 shrink-0 opacity-80" />
-              <span className="truncate">Arquivo</span>
-            </span>
-            <span className="text-xs font-mono tabular-nums opacity-70">{archivedCount}</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => selectAndClose({ type: 'archived' })}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap ${
+                  activeView.type === 'archived'
+                    ? 'bg-emerald-50 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 truncate">
+                  <Archive className="w-4 h-4 shrink-0 opacity-80" />
+                  <span className="truncate">Arquivo</span>
+                </span>
+                <span className="text-xs font-mono tabular-nums opacity-70">{archivedCount}</span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -687,64 +733,99 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Bottom Workspace Tools, Account & Desktop */}
       <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
-        {/* Compact Productivity & Customization Strip */}
-        <div className="grid grid-cols-5 gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              onOpenScratchpad();
-              onCloseMobile();
-            }}
-            title="Rascunho Rápido"
-            className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-          >
-            <NotebookPen className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onOpenInsightsModal('stats');
-              onCloseMobile();
-            }}
-            title="Estatísticas do Cofre"
-            className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-          >
-            <BarChart3 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onOpenInsightsModal('calendar');
-              onCloseMobile();
-            }}
-            title="Calendário de Notas e Prazos"
-            className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-          >
-            <CalendarDays className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onOpenAppearanceModal();
-              onCloseMobile();
-            }}
-            title="Temas, fontes, leitura e impressão"
-            className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-          >
-            <Palette className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onOpenWhatsNewModal();
-              onCloseMobile();
-            }}
-            title="Recursos e novidades do NotaViva"
-            className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-          </button>
-        </div>
+        {simpleMode ? (
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                onOpenAppearanceModal();
+                onCloseMobile();
+              }}
+              className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 text-xs font-medium hover:border-emerald-500"
+            >
+              <Palette className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span>Aparência</span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleSimpleMode}
+              className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md border border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 text-xs font-semibold"
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>Modo Completo</span>
+            </button>
+          </div>
+        ) : (
+          /* Compact Productivity & Customization Strip */
+          <div className="grid grid-cols-6 gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                onOpenScratchpad();
+                onCloseMobile();
+              }}
+              title="Rascunho Rápido"
+              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+            >
+              <NotebookPen className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenKnowledgeGraph();
+                onCloseMobile();
+              }}
+              title="Grafo de Conhecimento"
+              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+            >
+              <Network className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenInsightsModal('stats');
+                onCloseMobile();
+              }}
+              title="Estatísticas do Cofre"
+              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenInsightsModal('calendar');
+                onCloseMobile();
+              }}
+              title="Calendário de Notas e Prazos"
+              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+            >
+              <CalendarDays className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenAppearanceModal();
+                onCloseMobile();
+              }}
+              title="Temas, fontes, leitura e Modo Simples"
+              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+            >
+              <Palette className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenWhatsNewModal();
+                onCloseMobile();
+              }}
+              title="Recursos e novidades do NotaViva"
+              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {authReady && (
           user ? (
@@ -794,17 +875,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <PWAInstallButton compact />
 
-        <button
-          type="button"
-          onClick={() => {
-            onOpenDesktopModal();
-            onCloseMobile();
-          }}
-          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-600 dark:hover:border-emerald-500 text-slate-800 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap"
-        >
-          <MonitorDown className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span className="truncate">Android (APK), Desktop & Backup</span>
-        </button>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              onOpenDesktopModal('import');
+              onCloseMobile();
+            }}
+            className="flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-600 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap"
+          >
+            <FileUp className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span className="truncate">Importar</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onOpenDesktopModal('android');
+              onCloseMobile();
+            }}
+            className="flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-600 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap"
+          >
+            <MonitorDown className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span className="truncate">Apps & Backup</span>
+          </button>
+        </div>
       </div>
     </aside>
   );

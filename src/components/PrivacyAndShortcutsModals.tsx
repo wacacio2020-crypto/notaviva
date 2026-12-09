@@ -1,5 +1,12 @@
-import { KeyRound, Keyboard, Lock, ShieldCheck, Trash2, X } from 'lucide-react';
-import React, { useState } from 'react';
+import { Fingerprint, KeyRound, Keyboard, Lock, ShieldCheck, Trash2, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  enrollBiometrics,
+  hasBiometricEnrollment,
+  isBiometricsSupported,
+  removeBiometrics,
+  verifyBiometrics,
+} from '../utils/biometrics';
 import { clearPrivacyPin, hasPrivacyPin, savePrivacyPin, verifyPrivacyPin } from '../utils/noteExtras';
 
 export const PinLockScreen: React.FC<{
@@ -8,6 +15,19 @@ export const PinLockScreen: React.FC<{
   const [pinInput, setPinInput] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const [bioReady, setBioReady] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    if (hasBiometricEnrollment()) {
+      isBiometricsSupported().then((supported) => {
+        if (mounted) setBioReady(supported);
+      });
+    }
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -25,6 +45,24 @@ export const PinLockScreen: React.FC<{
     }
   }
 
+  async function handleBiometricUnlock() {
+    setChecking(true);
+    setErrorMsg(null);
+    try {
+      const ok = await verifyBiometrics();
+      if (ok) {
+        setPinInput('');
+        onUnlock();
+      } else {
+        setErrorMsg('Biometria não reconhecida ou cancelada. Use seu PIN.');
+      }
+    } catch {
+      setErrorMsg('Falha na biometria. Digite seu PIN.');
+    } finally {
+      setChecking(false);
+    }
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950 text-white">
       <form
@@ -37,13 +75,15 @@ export const PinLockScreen: React.FC<{
         <div>
           <h2 className="font-display text-lg font-bold text-white">NotaViva Protegido</h2>
           <p className="text-xs text-slate-400 mt-1">
-            Digite seu PIN de privacidade para visualizar suas notas.
+            {bioReady
+              ? 'Use sua biometria ou digite seu PIN de privacidade.'
+              : 'Digite seu PIN de privacidade para visualizar suas notas.'}
           </p>
         </div>
         <input
           type="password"
           inputMode="numeric"
-          autoFocus
+          autoFocus={!bioReady}
           maxLength={8}
           value={pinInput}
           onChange={(e) => setPinInput(e.target.value)}
@@ -54,10 +94,21 @@ export const PinLockScreen: React.FC<{
         <button
           type="submit"
           disabled={checking || !pinInput.trim()}
-          className="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
+          className="w-full min-h-[44px] py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
         >
-          {checking ? 'Verificando...' : 'Desbloquear'}
+          {checking ? 'Verificando...' : 'Desbloquear com PIN'}
         </button>
+        {bioReady && (
+          <button
+            type="button"
+            disabled={checking}
+            onClick={handleBiometricUnlock}
+            className="w-full min-h-[44px] py-2.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+          >
+            <Fingerprint className="w-4 h-4 shrink-0" />
+            <span>Desbloquear com biometria</span>
+          </button>
+        )}
       </form>
     </div>
   );
@@ -67,13 +118,23 @@ export const PinConfigModal: React.FC<{
   isOpen: boolean;
   onClose: () => void;
   onLockNow: () => void;
+  userLabel?: string;
   autoLockMinutes: 0 | 5 | 15 | 30;
   onChangeAutoLockMinutes: (mins: 0 | 5 | 15 | 30) => void;
-}> = ({ isOpen, onClose, onLockNow, autoLockMinutes, onChangeAutoLockMinutes }) => {
+}> = ({ isOpen, onClose, onLockNow, userLabel, autoLockMinutes, onChangeAutoLockMinutes }) => {
   const [pinConfigured, setPinConfigured] = useState(() => hasPrivacyPin());
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [bioSupported, setBioSupported] = useState(false);
+  const [bioEnrolled, setBioEnrolled] = useState(() => hasBiometricEnrollment());
+  const [bioBusy, setBioBusy] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setBioEnrolled(hasBiometricEnrollment());
+    isBiometricsSupported().then(setBioSupported);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -101,17 +162,41 @@ export const PinConfigModal: React.FC<{
     setFeedback('PIN removido.');
   }
 
+  async function handleEnableBiometrics() {
+    setBioBusy(true);
+    setFeedback(null);
+    try {
+      await enrollBiometrics(userLabel || 'Usuário NotaViva');
+      setBioEnrolled(true);
+      setFeedback('Biometria ativada neste aparelho para desbloqueio rápido!');
+    } catch (err) {
+      setFeedback(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível ativar a biometria neste aparelho.'
+      );
+    } finally {
+      setBioBusy(false);
+    }
+  }
+
+  async function handleDisableBiometrics() {
+    await removeBiometrics();
+    setBioEnrolled(false);
+    setFeedback('Biometria removida deste dispositivo.');
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60">
       <div
         role="dialog"
         aria-modal="true"
-        className="w-full max-w-sm bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden"
+        className="w-full max-w-sm bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
       >
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 shrink-0">
           <div className="flex items-center gap-2 font-display font-bold text-sm text-slate-900 dark:text-white">
             <KeyRound className="w-4 h-4 text-emerald-600" />
-            <span>Trava de Privacidade (PIN)</span>
+            <span>Privacidade, PIN & Biometria</span>
           </div>
           <button
             type="button"
@@ -123,16 +208,16 @@ export const PinConfigModal: React.FC<{
           </button>
         </div>
 
-        <div className="p-5 space-y-4 text-xs text-slate-600 dark:text-slate-300">
+        <div className="p-5 space-y-4 text-xs text-slate-600 dark:text-slate-300 overflow-y-auto">
           <p className="leading-relaxed">
-            Proteja a visualização das suas notas neste dispositivo sempre que se afastar do computador ou celular.
+            Proteja suas notas com PIN e ative a biometria (digital ou rosto) para destravar a tela e notas criptografadas rapidamente neste aparelho.
           </p>
 
           {pinConfigured && (
             <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-300">
                 <ShieldCheck className="w-4 h-4" />
-                <span>PIN ativo neste dispositivo</span>
+                <span>PIN ativo</span>
               </span>
               <div className="flex items-center gap-1.5">
                 <button
@@ -156,6 +241,52 @@ export const PinConfigModal: React.FC<{
               </div>
             </div>
           )}
+
+          {/* Biometrics Card */}
+          <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+                <Fingerprint className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Biometria do aparelho</span>
+              </span>
+              {bioEnrolled ? (
+                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  Ativada
+                </span>
+              ) : (
+                <span className="text-[11px] text-slate-400">
+                  {bioSupported ? 'Disponível' : 'Indisponível'}
+                </span>
+              )}
+            </div>
+            {bioEnrolled ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Digital/rosto pronto para PIN e notas AES-256.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleDisableBiometrics}
+                  className="px-2.5 py-1 rounded border border-red-300 dark:border-red-900 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 font-medium shrink-0"
+                >
+                  Remover
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={!bioSupported || bioBusy}
+                onClick={handleEnableBiometrics}
+                className="w-full py-2 rounded-lg border border-emerald-600 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 disabled:opacity-45 font-semibold transition-colors"
+              >
+                {bioBusy
+                  ? 'Confirmando biometria...'
+                  : bioSupported
+                  ? 'Ativar desbloqueio por digital / rosto'
+                  : 'Biometria não suportada neste navegador'}
+              </button>
+            )}
+          </div>
 
           <form onSubmit={handleSavePin} className="space-y-2.5">
             <div>
@@ -225,6 +356,7 @@ export const ShortcutsModal: React.FC<{
   if (!isOpen) return null;
 
   const keyboardList = [
+    { keys: 'Ctrl + Shift + P', desc: 'Abrir Paleta de Comandos global' },
     { keys: 'Ctrl + K', desc: 'Buscar em todas as notas' },
     { keys: 'Ctrl + F', desc: 'Buscar e substituir dentro da nota aberta' },
     { keys: 'Ctrl + ;', desc: 'Inserir data e hora atual no cursor' },

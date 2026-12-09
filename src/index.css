@@ -12,9 +12,35 @@
     --nv-accent-soft: rgba(16, 185, 129, 0.12);
   }
 
+  html,
+  body,
+  #root {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
   body {
     font-family: var(--font-sans);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  .nv-responsive-sidebar {
+    width: min(85vw, 300px);
+  }
+
+  .nv-responsive-list {
+    width: 100%;
+  }
+
+  @media (min-width: 768px) {
+    .nv-responsive-sidebar {
+      width: var(--nv-sidebar-w, 256px);
+    }
+
+    .nv-responsive-list {
+      width: var(--nv-list-w, 336px);
+    }
   }
 
   h1, h2, h3, .font-display {
@@ -186,6 +212,41 @@
   cursor: pointer;
   font-weight: 600;
   margin-bottom: 0.25rem;
+}
+
+.notaviva-editor .nv-audio-block {
+  margin: 0.875rem 0;
+  padding: 0.65rem 0.875rem;
+  border-radius: 0.625rem;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background-color: rgba(148, 163, 184, 0.07);
+}
+
+.notaviva-editor .nv-audio-block audio {
+  width: 100%;
+  height: 36px;
+}
+
+.notaviva-editor .nv-math {
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+  padding: 0.625rem 0.875rem;
+  margin: 0.75rem 0;
+  border-radius: 0.5rem;
+  border: 1px dashed rgba(16, 185, 129, 0.45);
+  background-color: rgba(16, 185, 129, 0.06);
+}
+
+.notaviva-editor pre.nv-mermaid {
+  background-color: #0b1220;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.notaviva-editor .nv-e2e-locked {
+  padding: 1rem 1.25rem;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background-color: rgba(245, 158, 11, 0.08);
 }
 
 .notaviva-editor pre {

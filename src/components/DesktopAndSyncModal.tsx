@@ -20,12 +20,16 @@ import {
   buildBackupZipBlob,
   type EmailBackupSchedule,
 } from '../utils/emailExport';
+import {
+  parseEvernoteEnexFile,
+  parseMarkdownOrNotionZip,
+} from '../utils/importers';
 import { formatFullDate } from '../utils/noteHelpers';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface DesktopAndSyncModalProps {
   isOpen: boolean;
-  initialTab?: 'android' | 'desktop' | 'selfhost' | 'backup';
+  initialTab?: 'android' | 'desktop' | 'selfhost' | 'backup' | 'import';
   onClose: () => void;
   vault: VaultData;
   userEmail?: string | null;
@@ -64,17 +68,22 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
   onImportVault,
   onImportTextFiles,
 }) => {
-  const [activeTab, setActiveTab] = useState<'android' | 'desktop' | 'selfhost' | 'backup'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'android' | 'desktop' | 'selfhost' | 'backup' | 'import'>(initialTab);
   const [urlInput, setUrlInput] = useState(syncServerUrl || window.location.origin);
   const [savedUrlNotice, setSavedUrlNotice] = useState(false);
   const [copiedAppUrl, setCopiedAppUrl] = useState(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
+  const [extImportFeedback, setExtImportFeedback] = useState<string | null>(null);
+  const [isImportingExt, setIsImportingExt] = useState(false);
   const [emailBackupFeedback, setEmailBackupFeedback] = useState<string | null>(null);
   const [isSendingEmailBackup, setIsSendingEmailBackup] = useState(false);
   const [isBuildingDesktopZip, setIsBuildingDesktopZip] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textFilesInputRef = useRef<HTMLInputElement>(null);
+  const enexInputRef = useRef<HTMLInputElement>(null);
+  const obsidianZipInputRef = useRef<HTMLInputElement>(null);
+  const notionZipInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -288,6 +297,17 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
             }`}
           >
             E-mail & Backup
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('import')}
+            className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+              activeTab === 'import'
+                ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+            }`}
+          >
+            Importar (Evernote / Notion)
           </button>
         </div>
 
@@ -608,6 +628,174 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
                   <p className="text-xs text-emerald-700 dark:text-emerald-400">{importFeedback}</p>
                 )}
               </div>
+            </div>
+          )}
+
+          {activeTab === 'import' && (
+            <div className="space-y-4">
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                Migre suas anotações diretamente de outros aplicativos preservando cadernos, checklists, tags e tabelas.
+              </p>
+
+              {/* Evernote (.enex) */}
+              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2.5">
+                <h3 className="font-semibold text-slate-900 dark:text-white text-sm">
+                  1. Importar do Evernote (.enex)
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  No Evernote, exporte um caderno como arquivo <code className="font-mono">.enex</code> e envie abaixo. Checklists e tags são preservados.
+                </p>
+                <button
+                  type="button"
+                  disabled={isImportingExt}
+                  onClick={() => enexInputRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Selecionar arquivo .enex</span>
+                </button>
+                <input
+                  ref={enexInputRef}
+                  type="file"
+                  accept=".enex,text/xml,application/xml"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setIsImportingExt(true);
+                    setExtImportFeedback(null);
+                    try {
+                      const imported = await parseEvernoteEnexFile(file);
+                      if (imported.notes.length === 0) {
+                        setExtImportFeedback('Nenhuma nota encontrada dentro do arquivo .enex.');
+                      } else {
+                        onImportVault(imported);
+                        setExtImportFeedback(
+                          `Evernote importado: ${imported.notes.length} nota(s) adicionada(s)!`
+                        );
+                      }
+                    } catch {
+                      setExtImportFeedback('Falha ao ler arquivo .enex.');
+                    } finally {
+                      setIsImportingExt(false);
+                    }
+                  }}
+                />
+              </div>
+
+              {/* Obsidian (.zip or .md) */}
+              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2.5">
+                <h3 className="font-semibold text-slate-900 dark:text-white text-sm">
+                  2. Importar do Obsidian (.zip do cofre ou arquivos .md)
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Compacte a pasta do seu cofre Obsidian em <code className="font-mono">.zip</code> para resolver automaticamente links internos <code className="font-mono">[[WikiLinks]]</code>, subpastas e tags YAML/hashtags.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={isImportingExt}
+                    onClick={() => obsidianZipInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-emerald-500 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 text-xs font-semibold"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Importar pacote Obsidian (.zip)</span>
+                  </button>
+                  {onImportTextFiles && (
+                    <button
+                      type="button"
+                      disabled={isImportingExt}
+                      onClick={() => textFilesInputRef.current?.click()}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-white dark:hover:bg-slate-900"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Arquivos .md avulsos</span>
+                    </button>
+                  )}
+                </div>
+                <input
+                  ref={obsidianZipInputRef}
+                  type="file"
+                  accept=".zip,application/zip"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setIsImportingExt(true);
+                    setExtImportFeedback(null);
+                    try {
+                      const imported = await parseMarkdownOrNotionZip(file, 'obsidian');
+                      if (imported.notes.length === 0) {
+                        setExtImportFeedback('Nenhum arquivo Markdown encontrado no .zip.');
+                      } else {
+                        onImportVault(imported);
+                        setExtImportFeedback(
+                          `Obsidian importado: ${imported.notes.length} nota(s) e ${imported.notebooks.length} caderno(s)!`
+                        );
+                      }
+                    } catch {
+                      setExtImportFeedback('Falha ao processar pacote Obsidian.');
+                    } finally {
+                      setIsImportingExt(false);
+                    }
+                  }}
+                />
+              </div>
+
+              {/* Notion (.zip) */}
+              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2.5">
+                <h3 className="font-semibold text-slate-900 dark:text-white text-sm">
+                  3. Importar do Notion (.zip Markdown & CSV)
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  No Notion, use <em>Export → Markdown & CSV</em> e selecione o arquivo <code className="font-mono">.zip</code> gerado. Os sufixos hexadecimais de IDs são limpos e bancos <code className="font-mono">.csv</code> viram tabelas editáveis.
+                </p>
+                <button
+                  type="button"
+                  disabled={isImportingExt}
+                  onClick={() => notionZipInputRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-500 text-xs font-semibold"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Importar exportação do Notion (.zip)</span>
+                </button>
+                <input
+                  ref={notionZipInputRef}
+                  type="file"
+                  accept=".zip,application/zip"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setIsImportingExt(true);
+                    setExtImportFeedback(null);
+                    try {
+                      const imported = await parseMarkdownOrNotionZip(file, 'notion');
+                      if (imported.notes.length === 0) {
+                        setExtImportFeedback('Nenhuma página compatível encontrada no .zip do Notion.');
+                      } else {
+                        onImportVault(imported);
+                        setExtImportFeedback(
+                          `Notion importado: ${imported.notes.length} nota(s) e ${imported.notebooks.length} caderno(s)!`
+                        );
+                      }
+                    } catch {
+                      setExtImportFeedback('Falha ao importar pacote do Notion.');
+                    } finally {
+                      setIsImportingExt(false);
+                    }
+                  }}
+                />
+              </div>
+
+              {extImportFeedback && (
+                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  {extImportFeedback}
+                </p>
+              )}
             </div>
           )}
         </div>

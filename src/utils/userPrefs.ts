@@ -6,7 +6,7 @@ export type AccentColorId = 'emerald' | 'blue' | 'violet' | 'amber' | 'slate';
 export type EditorFontFamily = 'sans' | 'serif' | 'mono';
 export type EditorLineHeight = 'compact' | 'normal' | 'relaxed';
 export type ListDensity = 'detailed' | 'compact';
-export type ListViewLayout = 'list' | 'grid';
+export type ListViewLayout = 'list' | 'grid' | 'kanban';
 
 export interface UserPreferences {
   themeMode: AppThemeMode;
@@ -14,6 +14,7 @@ export interface UserPreferences {
   listDensity: ListDensity;
   privacyBlur: boolean;
   viewLayout: ListViewLayout;
+  simpleMode: boolean;
   compactToolbar: boolean;
   autoLockMinutes: 0 | 5 | 15 | 30;
   sidebarWidth: number;
@@ -44,6 +45,7 @@ export const DEFAULT_PREFS: UserPreferences = {
   listDensity: 'detailed',
   privacyBlur: false,
   viewLayout: 'list',
+  simpleMode: false,
   compactToolbar: false,
   autoLockMinutes: 0,
   sidebarWidth: 256,

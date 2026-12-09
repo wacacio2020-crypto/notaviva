@@ -1,6 +1,14 @@
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CommandPaletteModal,
+  EncryptNoteModal,
+  KnowledgeGraphModal,
+  PresentationModal,
+  type QuickCommandItem,
+} from './components/AdvancedWorkspaceModals';
 import { DesktopAndSyncModal } from './components/DesktopAndSyncModal';
+import { KanbanBoard, type KanbanStatusKey } from './components/KanbanBoard';
 import { NoteListPane, type QuickSearchFilter } from './components/NoteListPane';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import {
@@ -33,7 +41,12 @@ import {
   updateFirestoreNote,
   updateFirestoreNotebook,
 } from './services/firestoreVault';
-import type { ActiveView, Note, Notebook, SortOption, VaultData } from './types';
+import type { ActiveView, Note, Notebook, NotePriority, SortOption, VaultData } from './types';
+import {
+  clearBiometricNotePassword,
+  hasBiometricEnrollment,
+  saveBiometricNotePassword,
+} from './utils/biometrics';
 import {
   type EmailBackupSchedule,
   getLocalDateKey,
@@ -42,6 +55,10 @@ import {
   saveEmailBackupSchedule,
   sendFullBackupByEmail,
 } from './utils/emailExport';
+import {
+  decryptNoteHtml,
+  encryptNoteHtml,
+} from './utils/noteCrypto';
 import {
   getDaysSince,
   hasPrivacyPin,
@@ -103,13 +120,22 @@ export default function App() {
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'offline'>('saved');
   const [isSyncing, setIsSyncing] = useState(false);
   const [isDesktopModalOpen, setIsDesktopModalOpen] = useState(false);
-  const [desktopModalTab, setDesktopModalTab] = useState<'android' | 'desktop' | 'selfhost' | 'backup'>('android');
+  const [desktopModalTab, setDesktopModalTab] = useState<'android' | 'desktop' | 'selfhost' | 'backup' | 'import'>('android');
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [mobileShowEditor, setMobileShowEditor] = useState(false);
+  const [kanbanShowEditor, setKanbanShowEditor] = useState(false);
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [isPinLocked, setIsPinLocked] = useState<boolean>(() => hasPrivacyPin());
   const [isPinConfigOpen, setIsPinConfigOpen] = useState(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isPresentationOpen, setIsPresentationOpen] = useState(false);
+  const [isKnowledgeGraphOpen, setIsKnowledgeGraphOpen] = useState(false);
+  const [encryptModalTarget, setEncryptModalTarget] = useState<{
+    mode: 'encrypt' | 'remove';
+    note: Note;
+    currentPlainHtml: string;
+  } | null>(null);
   const [editingNotebook, setEditingNotebook] = useState<Notebook | null>(null);
   const [isTagManagerOpen, setIsTagManagerOpen] = useState(false);
   const [isInsightsOpen, setIsInsightsOpen] = useState(false);
@@ -347,10 +373,13 @@ export default function App() {
     return unsubscribe;
   }, [authReady, user, syncWithLocalOrSelfHostedServer]);
 
-  // Global Ctrl+K / Cmd+K search shortcut
+  // Global Ctrl+Shift+P (Command Palette) & Ctrl+K / Cmd+K (Search) shortcuts
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((v) => !v);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsFocusMode(false);
         requestAnimationFrame(() => {
@@ -701,6 +730,119 @@ export default function App() {
       updatedAt: now,
     };
 
+    await createAndPersistNote(newNote, true);
+  }
+
+  async function handleOpenDailyNote() {
+    const todayKey = getLocalDateKey();
+    const expectedTitle = `Diário — ${todayKey}`;
+    const existing = vault.notes.find(
+      (n) => !n.isTrashed && n.title.trim() === expectedTitle
+    );
+    if (existing) {
+      setActiveView({ type: 'all' });
+      setSearchQuery('');
+      setQuickFilter('none');
+      setSelectedNoteId(existing.id);
+      setIsEditing(true);
+      setMobileShowEditor(true);
+      setKanbanShowEditor(true);
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const targetNotebookId = await ensureTargetNotebookId(now);
+    if (!targetNotebookId) return;
+
+    // Gather pending checklist items from the most recent prior daily note
+    const previousDaily = vault.notes
+      .filter(
+        (n) =>
+          !n.isTrashed &&
+          (n.tags.includes('diario') || n.title.startsWith('Diário — ')) &&
+          n.title.trim() !== expectedTitle
+      )
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+
+    let inheritedTodosHtml = '';
+    let inheritedCount = 0;
+    if (previousDaily?.contentHtml) {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(previousDaily.contentHtml, 'text/html');
+      const uncheckedRows = Array.from(doc.querySelectorAll('.nv-todo')).filter((row) => {
+        const cb = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        return !(cb?.hasAttribute('checked') || row.getAttribute('data-checked') === 'true');
+      });
+      if (uncheckedRows.length > 0) {
+        inheritedCount = uncheckedRows.length;
+        inheritedTodosHtml = uncheckedRows.map((row) => row.outerHTML).join('');
+      }
+    }
+
+    const formattedBr = new Date().toLocaleDateString('pt-BR', {
+      weekday: 'long',
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric',
+    });
+
+    const rawHtml =
+      `<h1>${formattedBr}</h1>` +
+      `<h2>🎯 Foco de Hoje</h2><p>Escreva sua principal prioridade do dia...</p>` +
+      `<h2>✅ Tarefas do Dia</h2>` +
+      (inheritedTodosHtml ||
+        `<div class="nv-todo" data-checked="false"><input type="checkbox" /> <span class="nv-todo-text">Definir prioridades da manhã</span></div>`) +
+      `<h2>📝 Anotações & Gratidão</h2><p><br></p>`;
+
+    const cleanHtml = sanitizeHtml(rawHtml);
+    const dailyNote: Note = {
+      id: `note-${crypto.randomUUID()}`,
+      notebookId: targetNotebookId,
+      title: expectedTitle,
+      contentHtml: cleanHtml,
+      contentText: htmlToPlainText(cleanHtml),
+      tags: ['diario'],
+      isFavorite: false,
+      isTrashed: false,
+      hasChecklist: true,
+      orderIndex: getMinOrderIndex() - 10,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await createAndPersistNote(dailyNote, true);
+    if (inheritedCount > 0) {
+      setActionToast(
+        `Nota de Hoje criada com ${inheritedCount} tarefa(s) pendente(s) herdada(s)!`
+      );
+    }
+  }
+
+  async function handleCreateInKanbanColumn(colPatch: {
+    priority?: NotePriority | null;
+    statusTag?: KanbanStatusKey;
+  }) {
+    const now = new Date().toISOString();
+    const targetNotebookId = await ensureTargetNotebookId(now);
+    if (!targetNotebookId) return;
+
+    const tags = colPatch.statusTag ? [colPatch.statusTag] : [];
+    const newNote: Note = {
+      id: `note-${crypto.randomUUID()}`,
+      notebookId: targetNotebookId,
+      title: 'Novo cartão',
+      contentHtml: '<p></p>',
+      contentText: '',
+      tags,
+      priority: colPatch.priority ?? null,
+      isFavorite: false,
+      isTrashed: false,
+      hasChecklist: false,
+      orderIndex: getMinOrderIndex() - 10,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setKanbanShowEditor(true);
     await createAndPersistNote(newNote, true);
   }
 
@@ -1636,9 +1778,84 @@ export default function App() {
 
   const emailBackupDue = isEmailBackupDue(emailSchedule);
 
+  const quickCommands = useMemo<QuickCommandItem[]>(
+    () => [
+      {
+        id: 'new-note',
+        label: 'Nova nota em branco',
+        hint: 'Criar nota',
+        run: () => handleCreateNote('blank'),
+      },
+      {
+        id: 'daily-note',
+        label: 'Abrir / Criar Nota de Hoje',
+        hint: 'Diário automático',
+        run: () => handleOpenDailyNote(),
+      },
+      {
+        id: 'kanban-view',
+        label:
+          prefs.viewLayout === 'kanban' ? 'Voltar para Lista de Notas' : 'Abrir Quadro Kanban',
+        hint: 'Visualização',
+        run: () => {
+          setKanbanShowEditor(false);
+          updatePrefs({ viewLayout: prefs.viewLayout === 'kanban' ? 'list' : 'kanban' });
+        },
+      },
+      {
+        id: 'knowledge-graph',
+        label: 'Abrir Grafo de Conhecimento',
+        hint: 'Mapa de conexões',
+        run: () => setIsKnowledgeGraphOpen(true),
+      },
+      {
+        id: 'presentation',
+        label: 'Apresentar nota atual como Slides',
+        hint: 'Tela cheia',
+        run: () => {
+          if (selectedNote) setIsPresentationOpen(true);
+        },
+      },
+      {
+        id: 'scratchpad',
+        label: 'Abrir Rascunho Rápido',
+        hint: 'Bloco flutuante',
+        run: () => setIsScratchpadOpen(true),
+      },
+      {
+        id: 'import-apps',
+        label: 'Importar do Evernote, Obsidian ou Notion',
+        hint: '.enex / .zip / .md',
+        run: () => {
+          setDesktopModalTab('import');
+          setIsDesktopModalOpen(true);
+        },
+      },
+      {
+        id: 'toggle-theme',
+        label: prefs.themeMode === 'dark' ? 'Mudar para Tema Claro' : 'Mudar para Tema Escuro',
+        hint: 'Aparência',
+        run: () => updatePrefs({ themeMode: prefs.themeMode === 'dark' ? 'light' : 'dark' }),
+      },
+      {
+        id: 'toggle-simple-mode',
+        label: prefs.simpleMode
+          ? 'Ativar Modo Completo'
+          : 'Ativar Modo Simples (Limpeza visual)',
+        hint: 'Interface',
+        run: () =>
+          updatePrefs({
+            simpleMode: !prefs.simpleMode,
+            ...(!prefs.simpleMode && prefs.viewLayout === 'kanban' ? { viewLayout: 'list' } : {}),
+          }),
+      },
+    ],
+    [prefs.viewLayout, prefs.themeMode, prefs.simpleMode, selectedNote]
+  );
+
   if (isLoading) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-400">
+      <div className="h-[100dvh] w-full max-w-full overflow-x-hidden flex items-center justify-center bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-400">
         <div className="text-sm font-medium">Carregando seus cadernos...</div>
       </div>
     );
@@ -1646,7 +1863,7 @@ export default function App() {
 
   return (
     <div
-      className={`h-screen w-screen overflow-hidden flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 print:h-auto print:w-full print:overflow-visible print:bg-white print:text-slate-900 ${
+      className={`h-[100dvh] w-full max-w-full overflow-hidden flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 print:h-auto print:w-full print:overflow-visible print:bg-white print:text-slate-900 ${
         !prefs.printIncludeMeta ? 'nv-print-hide-meta' : ''
       } ${prefs.printHideDoneChecklist ? 'nv-print-hide-done' : ''}`}
     >
@@ -1747,6 +1964,7 @@ export default function App() {
                 setActiveView(view);
                 setIsEditing(false);
                 setMobileShowEditor(false);
+                setKanbanShowEditor(false);
               }}
               onCreateNote={handleCreateNote}
               onDeleteCustomTemplate={(id) => setCustomTemplates(deleteCustomTemplate(id))}
@@ -1755,8 +1973,8 @@ export default function App() {
               onCreateNotebook={handleCreateNotebook}
               onEditNotebookModal={(nb) => setEditingNotebook(nb)}
               onDeleteNotebook={handleDeleteNotebook}
-              onOpenDesktopModal={() => {
-                setDesktopModalTab('android');
+              onOpenDesktopModal={(tab = 'android') => {
+                setDesktopModalTab(tab);
                 setIsDesktopModalOpen(true);
               }}
               onOpenShortcutsModal={() => setIsShortcutsOpen(true)}
@@ -1769,11 +1987,23 @@ export default function App() {
               onOpenScratchpad={() => setIsScratchpadOpen(true)}
               onOpenAppearanceModal={() => setIsAppearanceOpen(true)}
               onOpenWhatsNewModal={() => setIsWhatsNewOpen(true)}
+              onOpenDailyNote={handleOpenDailyNote}
+              onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+              onOpenKnowledgeGraph={() => setIsKnowledgeGraphOpen(true)}
               onSyncNow={() => {
                 if (!user) syncWithLocalOrSelfHostedServer();
               }}
               isSyncing={isSyncing}
               isDark={prefs.themeMode === 'dark'}
+              simpleMode={prefs.simpleMode}
+              onToggleSimpleMode={() =>
+                updatePrefs({
+                  simpleMode: !prefs.simpleMode,
+                  ...(!prefs.simpleMode && prefs.viewLayout === 'kanban'
+                    ? { viewLayout: 'list' }
+                    : {}),
+                })
+              }
               onToggleTheme={() =>
                 updatePrefs({ themeMode: prefs.themeMode === 'dark' ? 'light' : 'dark' })
               }
@@ -1789,106 +2019,170 @@ export default function App() {
           </>
         )}
 
-        {!isFocusMode && (
+        {prefs.viewLayout === 'kanban' && !prefs.simpleMode && !kanbanShowEditor && !isFocusMode ? (
+          <KanbanBoard
+            notes={filteredNotes}
+            notebooks={vault.notebooks}
+            selectedNoteId={selectedNoteId}
+            onSelectNote={(id) => {
+              if (id !== selectedNoteId) setIsEditing(false);
+              setSelectedNoteId(id);
+              setMobileShowEditor(true);
+              setKanbanShowEditor(true);
+            }}
+            onUpdateNote={handleUpdateNote}
+            onCreateInColumn={handleCreateInKanbanColumn}
+            onChangeLayout={(layout) => {
+              setKanbanShowEditor(false);
+              updatePrefs({ viewLayout: layout });
+            }}
+            onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
+          />
+        ) : (
           <>
+            {!isFocusMode && !(prefs.viewLayout === 'kanban' && !prefs.simpleMode) && (
+              <>
+                <div
+                  className={`${
+                    mobileShowEditor ? 'hidden md:flex' : 'flex'
+                  } w-full md:w-auto h-full min-w-0 print:hidden`}
+                >
+                  <NoteListPane
+                    widthPx={prefs.listWidth}
+                    notes={filteredNotes}
+                    notebooks={vault.notebooks}
+                    activeView={activeView}
+                    selectedNoteId={selectedNoteId}
+                    searchQuery={searchQuery}
+                    quickFilter={quickFilter}
+                    sortBy={sortBy}
+                    listDensity={prefs.listDensity}
+                    privacyBlur={prefs.privacyBlur}
+                    viewLayout={prefs.viewLayout}
+                    simpleMode={prefs.simpleMode}
+                    onToggleDensity={() =>
+                      updatePrefs({
+                        listDensity: prefs.listDensity === 'detailed' ? 'compact' : 'detailed',
+                      })
+                    }
+                    onTogglePrivacyBlur={() => updatePrefs({ privacyBlur: !prefs.privacyBlur })}
+                    onChangeViewLayout={(layout) => {
+                      setKanbanShowEditor(false);
+                      updatePrefs({ viewLayout: layout });
+                    }}
+                    onQuickFilterChange={setQuickFilter}
+                    onSearchChange={setSearchQuery}
+                    onSortChange={setSortBy}
+                    onSelectNote={(id) => {
+                      if (id !== selectedNoteId) {
+                        setIsEditing(false);
+                      }
+                      setSelectedNoteId(id);
+                      setMobileShowEditor(true);
+                    }}
+                    onToggleFavorite={handleToggleFavorite}
+                    onTogglePin={handleTogglePin}
+                    onSwipeTrash={(id) => handleMoveToTrash(id)}
+                    onSwipeRestore={handleRestoreFromTrash}
+                    onReorderNotes={handleReorderNotes}
+                    onCreateNote={() => handleCreateNote('blank')}
+                    onEmptyTrash={handleEmptyTrash}
+                    onEmptyOldTrash={handleEmptyOldTrash}
+                    onRestoreAllTrash={handleRestoreAllTrash}
+                    onBatchMoveNotebook={handleBatchMoveNotebook}
+                    onBatchFavorite={handleBatchFavorite}
+                    onBatchArchive={handleBatchArchive}
+                    onBatchMerge={handleBatchMerge}
+                    onBatchTrash={handleBatchTrash}
+                    onBatchRestore={handleBatchRestore}
+                    onDropImportFiles={handleImportTextFiles}
+                    onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
+                    searchInputRef={searchInputRef}
+                  />
+                </div>
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  onMouseDown={(e) => startResize('list', e.clientX)}
+                  className="hidden md:block w-1 cursor-col-resize hover:bg-emerald-500/40 active:bg-emerald-600/60 transition-colors shrink-0 print:hidden"
+                />
+              </>
+            )}
+
             <div
               className={`${
-                mobileShowEditor ? 'hidden md:flex' : 'flex'
-              } w-full md:w-auto h-full print:hidden`}
+                mobileShowEditor ||
+                isFocusMode ||
+                (prefs.viewLayout === 'kanban' && !prefs.simpleMode && kanbanShowEditor)
+                  ? 'flex'
+                  : 'hidden md:flex'
+              } flex-1 h-full min-w-0 flex-col print:flex print:w-full print:h-auto print:overflow-visible`}
             >
-              <NoteListPane
-                widthPx={prefs.listWidth}
-                notes={filteredNotes}
+              {prefs.viewLayout === 'kanban' && !prefs.simpleMode && kanbanShowEditor && !isFocusMode && (
+                <div className="px-4 py-1.5 bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs shrink-0 print:hidden">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setKanbanShowEditor(false);
+                      setMobileShowEditor(false);
+                    }}
+                    className="font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                  >
+                    ← Voltar para o Quadro Kanban
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setKanbanShowEditor(false);
+                      updatePrefs({ viewLayout: 'list' });
+                    }}
+                    className="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    Exibir Lista Lateral
+                  </button>
+                </div>
+              )}
+
+              <RichEditor
+                note={selectedNote}
+                allNotes={vault.notes}
                 notebooks={vault.notebooks}
-                activeView={activeView}
-                selectedNoteId={selectedNoteId}
+                userEmail={emailSchedule.recipientEmail || user?.email}
                 searchQuery={searchQuery}
-                quickFilter={quickFilter}
-                sortBy={sortBy}
-                listDensity={prefs.listDensity}
-                privacyBlur={prefs.privacyBlur}
-                viewLayout={prefs.viewLayout}
-                onToggleDensity={() =>
-                  updatePrefs({
-                    listDensity: prefs.listDensity === 'detailed' ? 'compact' : 'detailed',
-                  })
-                }
-                onTogglePrivacyBlur={() => updatePrefs({ privacyBlur: !prefs.privacyBlur })}
-                onToggleViewLayout={() =>
-                  updatePrefs({ viewLayout: prefs.viewLayout === 'list' ? 'grid' : 'list' })
-                }
-                onQuickFilterChange={setQuickFilter}
-                onSearchChange={setSearchQuery}
-                onSortChange={setSortBy}
-                onSelectNote={(id) => {
-                  if (id !== selectedNoteId) {
-                    setIsEditing(false);
-                  }
-                  setSelectedNoteId(id);
-                  setMobileShowEditor(true);
-                }}
-                onToggleFavorite={handleToggleFavorite}
-                onTogglePin={handleTogglePin}
-                onReorderNotes={handleReorderNotes}
+                saveState={user && saveState === 'offline' ? 'saved' : saveState}
+                isEditing={isEditing}
+                isFocusMode={isFocusMode}
+                editorFontFamily={prefs.editorFontFamily}
+                editorLineHeight={prefs.editorLineHeight}
+                compactToolbar={prefs.compactToolbar}
+                spellcheck={prefs.spellcheck}
+                typewriterScroll={prefs.typewriterScroll}
+                simpleMode={prefs.simpleMode}
+                onToggleFocusMode={() => setIsFocusMode((v) => !v)}
+                onSetEditing={setIsEditing}
+                onSelectNote={handleSelectInternalNote}
+                onUpdateNote={handleUpdateNote}
+                onMoveToTrash={handleMoveToTrash}
+                onRestoreFromTrash={handleRestoreFromTrash}
+                onDeleteForever={handleDeleteForever}
                 onCreateNote={() => handleCreateNote('blank')}
-                onEmptyTrash={handleEmptyTrash}
-                onEmptyOldTrash={handleEmptyOldTrash}
-                onRestoreAllTrash={handleRestoreAllTrash}
-                onBatchMoveNotebook={handleBatchMoveNotebook}
-                onBatchFavorite={handleBatchFavorite}
-                onBatchArchive={handleBatchArchive}
-                onBatchMerge={handleBatchMerge}
-                onBatchTrash={handleBatchTrash}
-                onBatchRestore={handleBatchRestore}
-                onDropImportFiles={handleImportTextFiles}
-                onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
-                searchInputRef={searchInputRef}
+                onDuplicateNote={handleDuplicateNote}
+                onSaveAsTemplate={handleSaveNoteAsTemplate}
+                onOpenPresentation={() => {
+                  if (selectedNote) setIsPresentationOpen(true);
+                }}
+                onOpenEncryptModal={(mode, targetNote, currentPlainHtml) =>
+                  setEncryptModalTarget({ mode, note: targetNote, currentPlainHtml })
+                }
+                onMobileBack={() => {
+                  setIsFocusMode(false);
+                  setMobileShowEditor(false);
+                  setKanbanShowEditor(false);
+                }}
               />
             </div>
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              onMouseDown={(e) => startResize('list', e.clientX)}
-              className="hidden md:block w-1 cursor-col-resize hover:bg-emerald-500/40 active:bg-emerald-600/60 transition-colors shrink-0 print:hidden"
-            />
           </>
         )}
-
-        <div
-          className={`${
-            mobileShowEditor || isFocusMode ? 'flex' : 'hidden md:flex'
-          } flex-1 h-full min-w-0 print:flex print:w-full print:h-auto print:overflow-visible`}
-        >
-          <RichEditor
-            note={selectedNote}
-            allNotes={vault.notes}
-            notebooks={vault.notebooks}
-            userEmail={emailSchedule.recipientEmail || user?.email}
-            searchQuery={searchQuery}
-            saveState={user && saveState === 'offline' ? 'saved' : saveState}
-            isEditing={isEditing}
-            isFocusMode={isFocusMode}
-            editorFontFamily={prefs.editorFontFamily}
-            editorLineHeight={prefs.editorLineHeight}
-            compactToolbar={prefs.compactToolbar}
-            spellcheck={prefs.spellcheck}
-            typewriterScroll={prefs.typewriterScroll}
-            onToggleFocusMode={() => setIsFocusMode((v) => !v)}
-            onSetEditing={setIsEditing}
-            onSelectNote={handleSelectInternalNote}
-            onUpdateNote={handleUpdateNote}
-            onMoveToTrash={handleMoveToTrash}
-            onRestoreFromTrash={handleRestoreFromTrash}
-            onDeleteForever={handleDeleteForever}
-            onCreateNote={() => handleCreateNote('blank')}
-            onDuplicateNote={handleDuplicateNote}
-            onSaveAsTemplate={handleSaveNoteAsTemplate}
-            onMobileBack={() => {
-              setIsFocusMode(false);
-              setMobileShowEditor(false);
-            }}
-          />
-        </div>
       </div>
 
       {undoTrashToast && (
@@ -1946,6 +2240,7 @@ export default function App() {
         isOpen={isPinConfigOpen}
         onClose={() => setIsPinConfigOpen(false)}
         onLockNow={() => setIsPinLocked(true)}
+        userLabel={user?.email || user?.displayName || undefined}
         autoLockMinutes={prefs.autoLockMinutes}
         onChangeAutoLockMinutes={(mins) => updatePrefs({ autoLockMinutes: mins })}
       />
@@ -1994,6 +2289,81 @@ export default function App() {
       <WhatsNewModal
         isOpen={isWhatsNewOpen}
         onClose={() => setIsWhatsNewOpen(false)}
+      />
+
+      <CommandPaletteModal
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        notes={vault.notes}
+        notebooks={vault.notebooks}
+        commands={quickCommands}
+        onSelectNote={(id) => {
+          handleSelectInternalNote(id);
+          if (prefs.viewLayout === 'kanban') {
+            setKanbanShowEditor(true);
+          }
+        }}
+        onSelectView={(view) => {
+          setActiveView(view);
+          setIsEditing(false);
+          setMobileShowEditor(false);
+          setKanbanShowEditor(false);
+        }}
+      />
+
+      <PresentationModal
+        note={isPresentationOpen ? selectedNote : null}
+        onClose={() => setIsPresentationOpen(false)}
+      />
+
+      <KnowledgeGraphModal
+        isOpen={isKnowledgeGraphOpen}
+        onClose={() => setIsKnowledgeGraphOpen(false)}
+        notes={vault.notes}
+        notebooks={vault.notebooks}
+        selectedNoteId={selectedNoteId}
+        onSelectNote={(id) => {
+          handleSelectInternalNote(id);
+          if (prefs.viewLayout === 'kanban') {
+            setKanbanShowEditor(true);
+          }
+        }}
+      />
+
+      <EncryptNoteModal
+        isOpen={Boolean(encryptModalTarget)}
+        mode={encryptModalTarget?.mode || 'encrypt'}
+        noteTitle={encryptModalTarget?.note.title || ''}
+        biometricsAvailable={hasBiometricEnrollment()}
+        onClose={() => setEncryptModalTarget(null)}
+        onConfirm={async (password, enableBiometrics) => {
+          if (!encryptModalTarget) return;
+          const { mode, note: targetNote, currentPlainHtml } = encryptModalTarget;
+          if (mode === 'encrypt') {
+            const sealed = await encryptNoteHtml(currentPlainHtml || '<p></p>', password);
+            if (enableBiometrics) {
+              await saveBiometricNotePassword(targetNote.id, password).catch(() => {});
+            }
+            handleUpdateNote(targetNote.id, {
+              contentHtml: sealed,
+              contentText: '🔒 Conteúdo protegido com criptografia AES-256-GCM.',
+              hasChecklist: false,
+            });
+            setIsEditing(false);
+            setActionToast('Nota criptografada com AES-256-GCM!');
+          } else {
+            const validatedDecrypted = await decryptNoteHtml(targetNote.contentHtml, password);
+            clearBiometricNotePassword(targetNote.id);
+            const cleanPlain = sanitizeHtml(currentPlainHtml || validatedDecrypted);
+            handleUpdateNote(targetNote.id, {
+              contentHtml: cleanPlain,
+              contentText: htmlToPlainText(cleanPlain),
+              hasChecklist:
+                cleanPlain.includes('type="checkbox"') || cleanPlain.includes("type='checkbox'"),
+            });
+            setActionToast('Criptografia removida da nota.');
+          }
+        }}
       />
 
       {isPinLocked && <PinLockScreen onUnlock={() => setIsPinLocked(false)} />}
