@@ -187,3 +187,22 @@ export function deleteCustomTemplate(id: string): CustomUserTemplate[] {
   }
   return next;
 }
+
+const WELCOME_SEEN_KEY = 'notaviva_welcome_seen_v1';
+
+export function hasSeenWelcomeModal(): boolean {
+  try {
+    return localStorage.getItem(WELCOME_SEEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markWelcomeModalSeen(): void {
+  try {
+    localStorage.setItem(WELCOME_SEEN_KEY, '1');
+  } catch {
+    // Ignore storage errors
+  }
+}
+

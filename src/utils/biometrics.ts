@@ -1,5 +1,6 @@
 const BIO_CRED_KEY = 'notaviva_bio_cred_v1';
 const BIO_NOTES_KEY = 'notaviva_bio_notes_v1';
+const BIO_LOGIN_KEY = 'notaviva_bio_login_v1';
 const IDB_NAME = 'notaviva_keystore_v1';
 const IDB_STORE = 'keys';
 const IDB_KEY_NAME = 'device-wrap-key';
@@ -191,6 +192,7 @@ export async function removeBiometrics(): Promise<void> {
   try {
     localStorage.removeItem(BIO_CRED_KEY);
     localStorage.removeItem(BIO_NOTES_KEY);
+    localStorage.removeItem(BIO_LOGIN_KEY);
   } catch {
     // Ignore storage issues
   }
@@ -258,4 +260,58 @@ export async function unlockNotePasswordWithBiometrics(noteId: string): Promise<
   const cipherBuf = cipher.buffer.slice(cipher.byteOffset, cipher.byteOffset + cipher.byteLength) as ArrayBuffer;
   const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ivBuf }, key, cipherBuf);
   return new TextDecoder().decode(plainBuf);
+}
+
+export function hasBiometricLoginCredentials(): boolean {
+  if (!hasBiometricEnrollment()) return false;
+  try {
+    return Boolean(localStorage.getItem(BIO_LOGIN_KEY));
+  } catch {
+    return false;
+  }
+}
+
+export function clearBiometricLoginCredentials(): void {
+  try {
+    localStorage.removeItem(BIO_LOGIN_KEY);
+  } catch {
+    // Ignore storage issues
+  }
+}
+
+export async function saveBiometricLoginCredentials(email: string, password: string): Promise<void> {
+  if (!hasBiometricEnrollment()) return;
+  const key = await getOrCreateDeviceWrapKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const payload = JSON.stringify({ email: email.trim(), password });
+  const encoded = new TextEncoder().encode(payload);
+  const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
+
+  const wrapped: WrappedNoteSecret = {
+    ivB64: toBase64Url(iv),
+    cipherB64: toBase64Url(new Uint8Array(cipherBuf)),
+  };
+  localStorage.setItem(BIO_LOGIN_KEY, JSON.stringify(wrapped));
+}
+
+export async function unlockBiometricLoginCredentials(): Promise<{
+  email: string;
+  password: string;
+} | null> {
+  const raw = localStorage.getItem(BIO_LOGIN_KEY);
+  if (!raw) return null;
+
+  const wrapped = JSON.parse(raw) as WrappedNoteSecret;
+  const key = await getOrCreateDeviceWrapKey();
+  const iv = fromBase64Url(wrapped.ivB64);
+  const cipher = fromBase64Url(wrapped.cipherB64);
+  const ivBuf = iv.buffer.slice(iv.byteOffset, iv.byteOffset + iv.byteLength) as ArrayBuffer;
+  const cipherBuf = cipher.buffer.slice(cipher.byteOffset, cipher.byteOffset + cipher.byteLength) as ArrayBuffer;
+  const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ivBuf }, key, cipherBuf);
+  const parsed = JSON.parse(new TextDecoder().decode(plainBuf)) as {
+    email?: string;
+    password?: string;
+  };
+  if (!parsed?.email || !parsed?.password) return null;
+  return { email: parsed.email, password: parsed.password };
 }

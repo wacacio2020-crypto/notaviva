@@ -1,4 +1,13 @@
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CommandPaletteModal,
@@ -8,6 +17,11 @@ import {
   type QuickCommandItem,
 } from './components/AdvancedWorkspaceModals';
 import { DesktopAndSyncModal } from './components/DesktopAndSyncModal';
+import {
+  EmailVerificationScreen,
+  EntryGateScreen,
+  WelcomeOnboardingModal,
+} from './components/EntryAndWelcomeScreens';
 import { KanbanBoard, type KanbanStatusKey } from './components/KanbanBoard';
 import { NoteListPane, type QuickSearchFilter } from './components/NoteListPane';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -44,8 +58,13 @@ import {
 import type { ActiveView, Note, Notebook, NotePriority, SortOption, VaultData } from './types';
 import {
   clearBiometricNotePassword,
+  enrollBiometrics,
   hasBiometricEnrollment,
+  hasBiometricLoginCredentials,
+  saveBiometricLoginCredentials,
   saveBiometricNotePassword,
+  unlockBiometricLoginCredentials,
+  verifyBiometrics,
 } from './utils/biometrics';
 import {
   type EmailBackupSchedule,
@@ -80,10 +99,12 @@ import {
   ACCENT_PALETTES,
   type CustomUserTemplate,
   deleteCustomTemplate,
+  hasSeenWelcomeModal,
   loadCustomTemplates,
   loadLastSession,
   loadRecentNoteIds,
   loadUserPreferences,
+  markWelcomeModalSeen,
   pushRecentNoteId,
   saveCustomTemplate,
   saveLastSession,
@@ -91,11 +112,26 @@ import {
   type UserPreferences,
 } from './utils/userPrefs';
 
+const LOCAL_ENTRY_KEY = 'notaviva_local_entry_v1';
+
 export default function App() {
   const initialSession = useMemo(() => loadLastSession(), []);
 
-  const [user, setUser] = useState<User | null>(null);
+  const [rawUser, setRawUser] = useState<User | null>(null);
+  const [emailVerifiedTick, setEmailVerifiedTick] = useState(0);
+  const user = useMemo(
+    () => (rawUser && rawUser.emailVerified ? rawUser : null),
+    [rawUser, emailVerifiedTick]
+  );
   const [authReady, setAuthReady] = useState(false);
+  const [localSessionAllowed, setLocalSessionAllowed] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(LOCAL_ENTRY_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [showWelcomeModal, setShowWelcomeModal] = useState<boolean>(() => !hasSeenWelcomeModal());
 
   const [vault, setVault] = useState<VaultData>(() => {
     return (
@@ -254,7 +290,7 @@ export default function App() {
   // Subscribe to Firebase Auth state
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
+      setRawUser(firebaseUser);
       setAuthReady(true);
       if (firebaseUser?.email) {
         setEmailSchedule((prev) => {
@@ -499,6 +535,33 @@ export default function App() {
     window.addEventListener('mouseup', onUp);
   }
 
+  function mapFirebaseAuthError(err: unknown): string {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code: unknown }).code)
+        : '';
+    switch (code) {
+      case 'auth/invalid-credential':
+      case 'auth/wrong-password':
+      case 'auth/user-not-found':
+        return 'E-mail ou senha incorretos.';
+      case 'auth/email-already-in-use':
+        return 'Já existe uma conta cadastrada com este e-mail.';
+      case 'auth/weak-password':
+        return 'A senha deve ter pelo menos 6 caracteres.';
+      case 'auth/invalid-email':
+        return 'Endereço de e-mail inválido.';
+      case 'auth/operation-not-allowed':
+        return 'O login por E-mail/Senha ainda não foi ativado no Firebase Console (Authentication → Sign-in method → E-mail/senha).';
+      case 'auth/too-many-requests':
+        return 'Muitas tentativas seguidas. Aguarde alguns instantes e tente novamente.';
+      case 'auth/network-request-failed':
+        return 'Sem conexão com a internet no momento.';
+      default:
+        return err instanceof Error ? err.message : 'Não foi possível concluir a autenticação.';
+    }
+  }
+
   async function handleSignInGoogle() {
     setCloudBannerError(null);
     try {
@@ -513,8 +576,106 @@ export default function App() {
     }
   }
 
+  async function handleSignInWithEmail(
+    email: string,
+    password: string,
+    rememberBiometrics: boolean
+  ) {
+    setCloudBannerError(null);
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+      if (rememberBiometrics) {
+        try {
+          if (!hasBiometricEnrollment()) {
+            await enrollBiometrics(email);
+          }
+          await saveBiometricLoginCredentials(email, password);
+        } catch {
+          // Do not block email login if user cancels biometric enrollment
+        }
+      }
+    } catch (err) {
+      throw new Error(mapFirebaseAuthError(err));
+    }
+  }
+
+  async function handleRegisterWithEmail(
+    email: string,
+    password: string,
+    rememberBiometrics: boolean
+  ) {
+    setCloudBannerError(null);
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      await sendEmailVerification(cred.user).catch(() => {});
+      if (rememberBiometrics) {
+        try {
+          if (!hasBiometricEnrollment()) {
+            await enrollBiometrics(email);
+          }
+          await saveBiometricLoginCredentials(email, password);
+        } catch {
+          // Do not block registration if user cancels biometric enrollment
+        }
+      }
+    } catch (err) {
+      throw new Error(mapFirebaseAuthError(err));
+    }
+  }
+
+  async function handleResetPassword(email: string) {
+    try {
+      await sendPasswordResetEmail(auth, email);
+    } catch (err) {
+      throw new Error(mapFirebaseAuthError(err));
+    }
+  }
+
+  async function handleBiometricEnter() {
+    setCloudBannerError(null);
+    if (hasBiometricEnrollment()) {
+      const ok = await verifyBiometrics();
+      if (!ok) {
+        throw new Error('Verificação biométrica cancelada ou não reconhecida.');
+      }
+      if (hasBiometricLoginCredentials()) {
+        const creds = await unlockBiometricLoginCredentials().catch(() => null);
+        if (creds) {
+          try {
+            await signInWithEmailAndPassword(auth, creds.email, creds.password);
+            return;
+          } catch (err) {
+            throw new Error(mapFirebaseAuthError(err));
+          }
+        }
+      }
+      try {
+        sessionStorage.setItem(LOCAL_ENTRY_KEY, '1');
+      } catch {
+        // Ignore storage failures
+      }
+      setLocalSessionAllowed(true);
+      return;
+    }
+
+    await enrollBiometrics('Usuário NotaViva');
+    try {
+      sessionStorage.setItem(LOCAL_ENTRY_KEY, '1');
+    } catch {
+      // Ignore storage failures
+    }
+    setLocalSessionAllowed(true);
+    setActionToast('Biometria ativada neste aparelho!');
+  }
+
   async function handleSignOut() {
     await signOut(auth);
+    try {
+      sessionStorage.removeItem(LOCAL_ENTRY_KEY);
+    } catch {
+      // Ignore storage failures
+    }
+    setLocalSessionAllowed(false);
     const local = loadLocalVault() || createDefaultLocalVault();
     setVault(local);
     setSelectedNoteId(local.notes[0]?.id ?? null);
@@ -731,6 +892,52 @@ export default function App() {
     };
 
     await createAndPersistNote(newNote, true);
+  }
+
+  function handleDismissWelcomeModal() {
+    markWelcomeModalSeen();
+    setShowWelcomeModal(false);
+  }
+
+  async function handleCreateWelcomeSampleNote() {
+    markWelcomeModalSeen();
+    setShowWelcomeModal(false);
+
+    const now = new Date().toISOString();
+    const targetNotebookId = await ensureTargetNotebookId(now);
+    if (!targetNotebookId) return;
+
+    const rawHtml = `
+      <h1>Guia rápido do NotaViva</h1>
+      <p>Use este espaço para organizar ideias, listas, reuniões e lembretes com sincronização automática.</p>
+      <ul>
+        <li><strong>Criar e editar:</strong> clique em <em>+ Nova Nota</em> ou pressione <strong>Alt+N</strong>.</li>
+        <li><strong>Organizar:</strong> adicione etiquetas (<code>#trabalho</code>, <code>#pessoal</code>) e fixe as notas mais importantes.</li>
+        <li><strong>Buscar rápido:</strong> use a barra de pesquisa ou <strong>Ctrl+K</strong> para encontrar qualquer anotação.</li>
+      </ul>
+      <div class="nv-todo" data-checked="false"><label><input type="checkbox" /> <span>Personalizar meu primeiro caderno</span></label></div>
+      <div class="nv-todo" data-checked="false"><label><input type="checkbox" /> <span>Testar a busca por etiquetas</span></label></div>
+      <div class="nv-todo" data-checked="false"><label><input type="checkbox" /> <span>Conectar conta Google para sincronizar na nuvem</span></label></div>
+    `;
+    const cleanHtml = sanitizeHtml(rawHtml);
+
+    const sampleNote: Note = {
+      id: `note-${crypto.randomUUID()}`,
+      notebookId: targetNotebookId,
+      title: 'Nota de exemplo — Guia rápido do NotaViva',
+      contentHtml: cleanHtml,
+      contentText: htmlToPlainText(cleanHtml),
+      tags: ['guia', 'exemplo'],
+      isFavorite: false,
+      isTrashed: false,
+      hasChecklist: true,
+      orderIndex: getMinOrderIndex() - 10,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await createAndPersistNote(sampleNote, false);
+    setActionToast('Nota de exemplo criada!');
   }
 
   async function handleOpenDailyNote() {
@@ -1849,9 +2056,78 @@ export default function App() {
             ...(!prefs.simpleMode && prefs.viewLayout === 'kanban' ? { viewLayout: 'list' } : {}),
           }),
       },
+      {
+        id: 'open-welcome',
+        label: 'Abrir guia de boas-vindas',
+        hint: 'Ajuda',
+        run: () => setShowWelcomeModal(true),
+      },
     ],
     [prefs.viewLayout, prefs.themeMode, prefs.simpleMode, selectedNote]
   );
+
+  if (isPinLocked) {
+    return <PinLockScreen onUnlock={() => setIsPinLocked(false)} />;
+  }
+
+  if (!authReady) {
+    return (
+      <div className="h-[100dvh] w-full max-w-full overflow-x-hidden flex items-center justify-center bg-[#0d3320] text-emerald-100">
+        <div className="text-sm font-medium">Carregando NotaViva...</div>
+      </div>
+    );
+  }
+
+  if (rawUser && !rawUser.emailVerified && !localSessionAllowed) {
+    return (
+      <EmailVerificationScreen
+        email={rawUser.email || ''}
+        onCheckVerified={async () => {
+          await rawUser.reload();
+          if (auth.currentUser?.emailVerified) {
+            await auth.currentUser.getIdToken(true);
+            setEmailVerifiedTick((t) => t + 1);
+            return true;
+          }
+          return false;
+        }}
+        onResendEmail={async () => {
+          await sendEmailVerification(rawUser);
+        }}
+        onContinueLocal={() => {
+          try {
+            sessionStorage.setItem(LOCAL_ENTRY_KEY, '1');
+          } catch {
+            // Ignore storage failures
+          }
+          setLocalSessionAllowed(true);
+        }}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  if (!user && !localSessionAllowed) {
+    return (
+      <EntryGateScreen
+        onSignInGoogle={handleSignInGoogle}
+        onSignInEmail={handleSignInWithEmail}
+        onRegisterEmail={handleRegisterWithEmail}
+        onResetPassword={handleResetPassword}
+        onBiometricEnter={handleBiometricEnter}
+        onContinueLocal={() => {
+          try {
+            sessionStorage.setItem(LOCAL_ENTRY_KEY, '1');
+          } catch {
+            // Ignore storage failures
+          }
+          setCloudBannerError(null);
+          setLocalSessionAllowed(true);
+        }}
+        errorMessage={cloudBannerError}
+      />
+    );
+  }
 
   if (isLoading) {
     return (
@@ -2364,6 +2640,13 @@ export default function App() {
             setActionToast('Criptografia removida da nota.');
           }
         }}
+      />
+
+      <WelcomeOnboardingModal
+        isOpen={showWelcomeModal}
+        onCreateSampleNote={handleCreateWelcomeSampleNote}
+        onStartEmpty={handleDismissWelcomeModal}
+        onClose={handleDismissWelcomeModal}
       />
 
       {isPinLocked && <PinLockScreen onUnlock={() => setIsPinLocked(false)} />}
