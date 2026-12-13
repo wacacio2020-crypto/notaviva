@@ -1,4 +1,4 @@
-import { Fingerprint, KeyRound, Keyboard, Lock, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Eye, EyeOff, Fingerprint, KeyRound, Keyboard, Lock, ShieldCheck, Trash2, X } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import {
   enrollBiometrics,
@@ -11,8 +11,11 @@ import { clearPrivacyPin, hasPrivacyPin, savePrivacyPin, verifyPrivacyPin } from
 
 export const PinLockScreen: React.FC<{
   onUnlock: () => void;
-}> = ({ onUnlock }) => {
+  userEmail?: string | null;
+  onSignOut?: () => Promise<void> | void;
+}> = ({ onUnlock, userEmail, onSignOut }) => {
   const [pinInput, setPinInput] = useState('');
+  const [showPin, setShowPin] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [bioReady, setBioReady] = useState(false);
@@ -76,37 +79,56 @@ export const PinLockScreen: React.FC<{
           <h2 className="font-display text-lg font-bold text-white">NotaViva Protegido</h2>
           <p className="text-xs text-slate-400 mt-1">
             {bioReady
-              ? 'Use sua biometria ou digite seu PIN de privacidade.'
-              : 'Digite seu PIN de privacidade para visualizar suas notas.'}
+              ? 'Use sua biometria ou digite seu PIN para entrar no caderno.'
+              : 'Digite seu PIN para entrar e visualizar seu caderno.'}
           </p>
         </div>
-        <input
-          type="password"
-          inputMode="numeric"
-          autoFocus={!bioReady}
-          maxLength={8}
-          value={pinInput}
-          onChange={(e) => setPinInput(e.target.value)}
-          placeholder="••••"
-          className="w-full px-4 py-2.5 text-center text-lg font-mono tracking-[0.4em] rounded-lg border border-slate-700 bg-slate-950 text-white focus:outline-none focus:border-emerald-500"
-        />
+        <div className="relative">
+          <input
+            type={showPin ? 'text' : 'password'}
+            inputMode="numeric"
+            autoFocus={!bioReady}
+            maxLength={8}
+            value={pinInput}
+            onChange={(e) => setPinInput(e.target.value)}
+            placeholder="••••"
+            className="w-full pl-10 pr-10 py-2.5 text-center text-lg font-mono tracking-[0.4em] rounded-lg border border-slate-700 bg-slate-950 text-white focus:outline-none focus:border-emerald-500"
+          />
+          <button
+            type="button"
+            onClick={() => setShowPin((v) => !v)}
+            aria-label={showPin ? 'Ocultar PIN' : 'Mostrar PIN'}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white cursor-pointer"
+          >
+            {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+          </button>
+        </div>
         {errorMsg && <p className="text-xs text-red-400">{errorMsg}</p>}
         <button
           type="submit"
           disabled={checking || !pinInput.trim()}
-          className="w-full min-h-[44px] py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
+          className="w-full min-h-[44px] py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold transition-colors cursor-pointer"
         >
-          {checking ? 'Verificando...' : 'Desbloquear com PIN'}
+          {checking ? 'Verificando...' : 'Entrar com PIN'}
         </button>
         {bioReady && (
           <button
             type="button"
             disabled={checking}
             onClick={handleBiometricUnlock}
-            className="w-full min-h-[44px] py-2.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+            className="w-full min-h-[44px] py-2.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <Fingerprint className="w-4 h-4 shrink-0" />
             <span>Desbloquear com biometria</span>
+          </button>
+        )}
+        {userEmail && onSignOut && (
+          <button
+            type="button"
+            onClick={() => void onSignOut()}
+            className="text-[11px] text-slate-400 hover:text-slate-200 underline underline-offset-4 pt-1 cursor-pointer"
+          >
+            Sair da conta ({userEmail})
           </button>
         )}
       </form>
@@ -132,6 +154,7 @@ export const PinConfigModal: React.FC<{
 
   useEffect(() => {
     if (!isOpen) return;
+    setPinConfigured(hasPrivacyPin());
     setBioEnrolled(hasBiometricEnrollment());
     isBiometricsSupported().then(setBioSupported);
   }, [isOpen]);
@@ -153,7 +176,7 @@ export const PinConfigModal: React.FC<{
     setPinConfigured(true);
     setNewPin('');
     setConfirmPin('');
-    setFeedback('PIN configurado! Agora você pode trancar a tela com 1 clique.');
+    setFeedback('PIN configurado! Ele será pedido ao entrar neste caderno na web e no app Android.');
   }
 
   function handleRemovePin() {
@@ -210,7 +233,7 @@ export const PinConfigModal: React.FC<{
 
         <div className="p-5 space-y-4 text-xs text-slate-600 dark:text-slate-300 overflow-y-auto">
           <p className="leading-relaxed">
-            Proteja suas notas com PIN e ative a biometria (digital ou rosto) para destravar a tela e notas criptografadas rapidamente neste aparelho.
+            Proteja a abertura do caderno na web e no app Android com PIN e ative a biometria (digital ou rosto) para destravar a tela e notas criptografadas rapidamente neste aparelho.
           </p>
 
           {pinConfigured && (

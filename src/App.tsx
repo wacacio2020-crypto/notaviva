@@ -92,6 +92,8 @@ import {
   getDaysSince,
   hasPrivacyPin,
   importedHtmlToCleanBody,
+  savePrivacyPin,
+  verifyPrivacyPin,
 } from './utils/noteExtras';
 import {
   createDefaultLocalVault,
@@ -623,6 +625,7 @@ export default function App() {
     setCloudBannerError(null);
     try {
       await signInWithPopup(auth, googleProvider);
+      setIsPinLocked(false);
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Falha no login Google.';
       if (!msg.includes('popup-closed-by-user')) {
@@ -641,6 +644,7 @@ export default function App() {
     setCloudBannerError(null);
     try {
       await signInWithEmailAndPassword(auth, email, password);
+      setIsPinLocked(false);
       if (rememberBiometrics) {
         try {
           if (!hasBiometricEnrollment()) {
@@ -664,6 +668,7 @@ export default function App() {
     setCloudBannerError(null);
     try {
       const cred = await createUserWithEmailAndPassword(auth, email, password);
+      setIsPinLocked(false);
       await sendEmailVerification(cred.user).catch(() => {});
       if (rememberBiometrics) {
         try {
@@ -688,6 +693,34 @@ export default function App() {
     }
   }
 
+  async function handlePinEnter(pin: string) {
+    setCloudBannerError(null);
+    const ok = await verifyPrivacyPin(pin);
+    if (!ok) {
+      throw new Error('PIN incorreto. Tente novamente.');
+    }
+    try {
+      sessionStorage.setItem(LOCAL_ENTRY_KEY, '1');
+    } catch {
+      // Ignore storage failures
+    }
+    setIsPinLocked(false);
+    setLocalSessionAllowed(true);
+  }
+
+  async function handleCreatePinAndEnter(pin: string) {
+    setCloudBannerError(null);
+    await savePrivacyPin(pin);
+    try {
+      sessionStorage.setItem(LOCAL_ENTRY_KEY, '1');
+    } catch {
+      // Ignore storage failures
+    }
+    setIsPinLocked(false);
+    setLocalSessionAllowed(true);
+    setActionToast('PIN salvo! Nas próximas aberturas você já pode entrar direto com ele.');
+  }
+
   async function handleBiometricEnter() {
     setCloudBannerError(null);
     if (hasBiometricEnrollment()) {
@@ -695,6 +728,7 @@ export default function App() {
       if (!ok) {
         throw new Error('Verificação biométrica cancelada ou não reconhecida.');
       }
+      setIsPinLocked(false);
       if (hasBiometricLoginCredentials()) {
         const creds = await unlockBiometricLoginCredentials().catch(() => null);
         if (creds) {
@@ -721,6 +755,7 @@ export default function App() {
     } catch {
       // Ignore storage failures
     }
+    setIsPinLocked(false);
     setLocalSessionAllowed(true);
     setActionToast('Biometria ativada neste aparelho!');
   }
@@ -733,6 +768,7 @@ export default function App() {
       // Ignore storage failures
     }
     setLocalSessionAllowed(false);
+    setIsPinLocked(hasPrivacyPin());
     const local = loadLocalVault() || createDefaultLocalVault();
     setVault(local);
     setSelectedNoteId(local.notes[0]?.id ?? null);
@@ -2272,15 +2308,46 @@ export default function App() {
     [prefs.viewLayout, prefs.themeMode, prefs.simpleMode, selectedNote]
   );
 
-  if (isPinLocked) {
-    return <PinLockScreen onUnlock={() => setIsPinLocked(false)} />;
-  }
-
   if (!authReady) {
     return (
       <div className="h-[100dvh] w-full max-w-full overflow-x-hidden flex items-center justify-center bg-[#0d3320] text-emerald-100">
         <div className="text-sm font-medium">Carregando NotaViva...</div>
       </div>
+    );
+  }
+
+  if (!rawUser && !localSessionAllowed) {
+    return (
+      <EntryGateScreen
+        onSignInGoogle={handleSignInGoogle}
+        onSignInEmail={handleSignInWithEmail}
+        onRegisterEmail={handleRegisterWithEmail}
+        onResetPassword={handleResetPassword}
+        onPinEnter={handlePinEnter}
+        onCreatePinAndEnter={handleCreatePinAndEnter}
+        onBiometricEnter={handleBiometricEnter}
+        onContinueLocal={() => {
+          try {
+            sessionStorage.setItem(LOCAL_ENTRY_KEY, '1');
+          } catch {
+            // Ignore storage failures
+          }
+          setCloudBannerError(null);
+          setIsPinLocked(false);
+          setLocalSessionAllowed(true);
+        }}
+        errorMessage={cloudBannerError}
+      />
+    );
+  }
+
+  if (isPinLocked) {
+    return (
+      <PinLockScreen
+        onUnlock={() => setIsPinLocked(false)}
+        userEmail={rawUser?.email}
+        onSignOut={rawUser ? handleSignOut : undefined}
+      />
     );
   }
 
@@ -2320,6 +2387,8 @@ export default function App() {
         onSignInEmail={handleSignInWithEmail}
         onRegisterEmail={handleRegisterWithEmail}
         onResetPassword={handleResetPassword}
+        onPinEnter={handlePinEnter}
+        onCreatePinAndEnter={handleCreatePinAndEnter}
         onBiometricEnter={handleBiometricEnter}
         onContinueLocal={() => {
           try {
@@ -2328,6 +2397,7 @@ export default function App() {
             // Ignore storage failures
           }
           setCloudBannerError(null);
+          setIsPinLocked(false);
           setLocalSessionAllowed(true);
         }}
         errorMessage={cloudBannerError}
@@ -2940,7 +3010,13 @@ export default function App() {
         }}
       />
 
-      {isPinLocked && <PinLockScreen onUnlock={() => setIsPinLocked(false)} />}
+      {isPinLocked && (
+        <PinLockScreen
+          onUnlock={() => setIsPinLocked(false)}
+          userEmail={user?.email}
+          onSignOut={user ? handleSignOut : undefined}
+        />
+      )}
 
       <OfflineIndicator />
     </div>

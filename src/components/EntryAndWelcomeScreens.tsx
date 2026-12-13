@@ -1,10 +1,11 @@
-import { Eye, EyeOff, Fingerprint, KeyRound, Mail, RefreshCw, X } from 'lucide-react';
+import { Eye, EyeOff, Fingerprint, KeyRound, Lock, Mail, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import {
   hasBiometricEnrollment,
   hasBiometricLoginCredentials,
   isBiometricsSupported,
 } from '../utils/biometrics';
+import { hasPrivacyPin } from '../utils/noteExtras';
 
 function GreenNotebookEmblem({ className = 'w-10 h-10' }: { className?: string }) {
   return (
@@ -50,6 +51,8 @@ interface EntryGateScreenProps {
   onSignInEmail: (email: string, password: string, rememberBiometrics: boolean) => Promise<void>;
   onRegisterEmail: (email: string, password: string, rememberBiometrics: boolean) => Promise<void>;
   onResetPassword: (email: string) => Promise<void>;
+  onPinEnter: (pin: string) => Promise<void>;
+  onCreatePinAndEnter: (pin: string) => Promise<void>;
   onBiometricEnter: () => Promise<void>;
   onContinueLocal: () => void;
   errorMessage?: string | null;
@@ -60,6 +63,8 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
   onSignInEmail,
   onRegisterEmail,
   onResetPassword,
+  onPinEnter,
+  onCreatePinAndEnter,
   onBiometricEnter,
   onContinueLocal,
   errorMessage,
@@ -68,16 +73,22 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [pinConfigured, setPinConfigured] = useState(() => hasPrivacyPin());
+  const [showCreatePinForm, setShowCreatePinForm] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [pinConfirmInput, setPinConfirmInput] = useState('');
+  const [showPin, setShowPin] = useState(false);
   const [rememberBio, setRememberBio] = useState(() => hasBiometricEnrollment());
   const [bioSupported, setBioSupported] = useState(false);
   const [bioEnrolled, setBioEnrolled] = useState(() => hasBiometricEnrollment());
   const [bioHasCloudCreds, setBioHasCloudCreds] = useState(() => hasBiometricLoginCredentials());
-  const [busyAction, setBusyAction] = useState<'google' | 'bio' | 'email' | 'reset' | null>(null);
+  const [busyAction, setBusyAction] = useState<'google' | 'bio' | 'pin' | 'email' | 'reset' | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localInfo, setLocalInfo] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
+    setPinConfigured(hasPrivacyPin());
     setBioEnrolled(hasBiometricEnrollment());
     setBioHasCloudCreds(hasBiometricLoginCredentials());
     isBiometricsSupported().then((supported) => {
@@ -96,6 +107,52 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
     setBusyAction('google');
     try {
       await onSignInGoogle();
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handlePinSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setLocalError(null);
+    setLocalInfo(null);
+    const cleaned = pinInput.trim();
+
+    if (!pinConfigured) {
+      if (cleaned.length < 4 || cleaned.length > 8) {
+        setLocalError('Escolha um PIN de 4 a 8 dígitos ou caracteres.');
+        return;
+      }
+      if (cleaned !== pinConfirmInput.trim()) {
+        setLocalError('Os dois campos do PIN não coincidem.');
+        return;
+      }
+      setBusyAction('pin');
+      try {
+        await onCreatePinAndEnter(cleaned);
+        setPinConfigured(true);
+        setPinInput('');
+        setPinConfirmInput('');
+      } catch (err) {
+        setLocalError(err instanceof Error ? err.message : 'Não foi possível salvar o PIN.');
+      } finally {
+        setBusyAction(null);
+      }
+      return;
+    }
+
+    if (!cleaned) {
+      setLocalError('Digite seu PIN para entrar no caderno.');
+      return;
+    }
+
+    setBusyAction('pin');
+    try {
+      await onPinEnter(cleaned);
+      setPinInput('');
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'PIN incorreto. Tente novamente.');
+      setPinInput('');
     } finally {
       setBusyAction(null);
     }
@@ -184,7 +241,7 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
             NotaViva
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-xs mx-auto">
-            Entre com Google, e-mail e senha ou sua biometria para abrir seus cadernos.
+            Entre com Google, PIN do aparelho, biometria ou e-mail e senha para abrir seus cadernos.
           </p>
         </div>
 
@@ -198,6 +255,126 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
             <GoogleLogoG />
             <span>{busyAction === 'google' ? 'Conectando...' : 'Entrar com o Google'}</span>
           </button>
+
+          {pinConfigured ? (
+            <form
+              onSubmit={handlePinSubmit}
+              className="p-3 rounded-xl bg-slate-100/90 border border-slate-300/90 space-y-2 text-left"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                  <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span>Entrar com PIN deste aparelho</span>
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Ativo</span>
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <input
+                    type={showPin ? 'text' : 'password'}
+                    inputMode="numeric"
+                    maxLength={8}
+                    autoComplete="current-password"
+                    value={pinInput}
+                    onChange={(e) => setPinInput(e.target.value)}
+                    placeholder="PIN (4 a 8 dígitos)"
+                    className="w-full min-h-[40px] pl-3 pr-9 py-1.5 rounded-lg border border-slate-300 bg-white text-sm font-mono tracking-widest text-slate-900 placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPin((v) => !v)}
+                    aria-label={showPin ? 'Ocultar PIN' : 'Mostrar PIN'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <button
+                  type="submit"
+                  disabled={busyAction !== null || !pinInput.trim()}
+                  className="min-h-[40px] px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
+                >
+                  {busyAction === 'pin' ? 'Abrindo...' : 'Entrar'}
+                </button>
+              </div>
+            </form>
+          ) : !showCreatePinForm ? (
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => {
+                setShowCreatePinForm(true);
+                setLocalError(null);
+                setLocalInfo(null);
+              }}
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 border border-slate-300 text-slate-800 text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+            >
+              <Lock className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>Criar PIN para entrar neste aparelho</span>
+            </button>
+          ) : (
+            <form
+              onSubmit={handlePinSubmit}
+              className="p-3 rounded-xl bg-slate-100/90 border border-slate-300 space-y-2 text-left"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                  <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span>Definir PIN de entrada (Web & Android)</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCreatePinForm(false);
+                    setPinInput('');
+                    setPinConfirmInput('');
+                    setLocalError(null);
+                  }}
+                  className="text-[11px] text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+              <div className="relative">
+                <input
+                  type={showPin ? 'text' : 'password'}
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={pinInput}
+                  onChange={(e) => setPinInput(e.target.value)}
+                  placeholder="Crie um PIN (4 a 8 dígitos)"
+                  className="w-full min-h-[40px] pl-3 pr-9 py-1.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPin((v) => !v)}
+                  aria-label={showPin ? 'Ocultar PIN' : 'Mostrar PIN'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              <input
+                type={showPin ? 'text' : 'password'}
+                inputMode="numeric"
+                maxLength={8}
+                value={pinConfirmInput}
+                onChange={(e) => setPinConfirmInput(e.target.value)}
+                placeholder="Confirmar PIN"
+                className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
+              />
+              <button
+                type="submit"
+                disabled={busyAction !== null}
+                className="w-full min-h-[40px] px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                {busyAction === 'pin' ? 'Salvando PIN...' : 'Salvar PIN e entrar no caderno'}
+              </button>
+            </form>
+          )}
 
           {bioSupported ? (
             <button
@@ -354,19 +531,25 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
           </p>
         )}
 
-        <div className="pt-1">
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={onContinueLocal}
-            className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 underline underline-offset-4 py-1 cursor-pointer"
-          >
-            Continuar sem login (modo local)
-          </button>
-        </div>
+        {!pinConfigured ? (
+          <div className="pt-1">
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={onContinueLocal}
+              className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 underline underline-offset-4 py-1 cursor-pointer"
+            >
+              Continuar sem login (modo local)
+            </button>
+          </div>
+        ) : (
+          <p className="text-[11px] text-emerald-800 font-medium pt-0.5">
+            PIN ativo neste aparelho: digite seu PIN acima, use sua biometria ou entre com Google.
+          </p>
+        )}
 
         <div className="pt-2.5 border-t border-slate-200/80 text-[11px] text-slate-500">
-          Somente a sua conta abre as suas anotações sincronizadas na nuvem.
+          Somente a sua conta ou seu PIN deste aparelho abre as suas anotações.
         </div>
       </div>
     </div>
