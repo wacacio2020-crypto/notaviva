@@ -13,7 +13,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import type { Note, Notebook, NotePriority, NoteRecurrence, VaultData } from '../types';
+import type { Note, NoteBgColor, Notebook, NotePriority, NoteRecurrence, VaultData } from '../types';
 import { sanitizeHtml } from '../utils/noteHelpers';
 
 function timestampToIso(value: unknown): string {
@@ -70,6 +70,17 @@ function sanitizeWordGoal(val: unknown): number | null {
     : null;
 }
 
+function sanitizeBgColor(val: unknown): NoteBgColor | null {
+  return val === 'cream' ||
+    val === 'mint' ||
+    val === 'sky' ||
+    val === 'lavender' ||
+    val === 'peach' ||
+    val === 'rose'
+    ? val
+    : null;
+}
+
 export function subscribeToUserVault(
   uid: string,
   onUpdate: (notebooks: Notebook[], notes: Note[]) => void,
@@ -111,6 +122,9 @@ export function subscribeToUserVault(
           color: sanitizeColor(String(data.color || '#16a34a')),
           icon: typeof data.icon === 'string' ? data.icon.slice(0, 16) : '',
           isPinned: Boolean(data.isPinned),
+          parentId: typeof data.parentId === 'string' && data.parentId && data.parentId !== (data.id || d.id)
+            ? data.parentId
+            : null,
           createdAt: timestampToIso(data.createdAt),
           updatedAt: timestampToIso(data.updatedAt),
         };
@@ -152,6 +166,7 @@ export function subscribeToUserVault(
           recurrence: sanitizeRecurrence(data.recurrence),
           priority: sanitizePriority(data.priority),
           wordGoal: sanitizeWordGoal(data.wordGoal),
+          bgColor: sanitizeBgColor(data.bgColor),
           createdAt: timestampToIso(data.createdAt),
           updatedAt: timestampToIso(data.updatedAt),
         };
@@ -177,6 +192,8 @@ export function subscribeToUserVault(
 export async function createFirestoreNotebook(uid: string, nb: Notebook): Promise<void> {
   const safeId = sanitizeId(nb.id);
   const path = `users/${uid}/notebooks/${safeId}`;
+  const rawParent = nb.parentId ? sanitizeId(nb.parentId) : null;
+  const safeParent = rawParent && rawParent !== safeId ? rawParent : null;
   try {
     await setDoc(doc(db, path), {
       id: safeId,
@@ -185,6 +202,7 @@ export async function createFirestoreNotebook(uid: string, nb: Notebook): Promis
       color: sanitizeColor(nb.color),
       icon: (nb.icon || '').slice(0, 16),
       isPinned: Boolean(nb.isPinned),
+      parentId: safeParent,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -199,16 +217,20 @@ export async function updateFirestoreNotebook(
   name: string,
   color: string,
   icon = '',
-  isPinned = false
+  isPinned = false,
+  parentId: string | null = null
 ): Promise<void> {
   const safeId = sanitizeId(id);
   const path = `users/${uid}/notebooks/${safeId}`;
+  const rawParent = parentId ? sanitizeId(parentId) : null;
+  const safeParent = rawParent && rawParent !== safeId ? rawParent : null;
   try {
     await updateDoc(doc(db, path), {
       name: (name.trim() || 'Caderno').slice(0, 100),
       color: sanitizeColor(color),
       icon: icon.slice(0, 16),
       isPinned: Boolean(isPinned),
+      parentId: safeParent,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -220,7 +242,8 @@ export async function deleteFirestoreNotebook(
   uid: string,
   id: string,
   affectedNotes: Note[],
-  fallbackNotebookId: string
+  fallbackNotebookId: string,
+  childNotebookIds: string[] = []
 ): Promise<void> {
   const safeId = sanitizeId(id);
   const safeFallbackId = sanitizeId(fallbackNotebookId);
@@ -233,6 +256,15 @@ export async function deleteFirestoreNotebook(
         notebookId: safeFallbackId,
         updatedAt: serverTimestamp(),
       });
+    }
+    for (const childId of childNotebookIds) {
+      const safeChildId = sanitizeId(childId);
+      if (safeChildId !== safeId) {
+        batch.update(doc(db, `users/${uid}/notebooks/${safeChildId}`), {
+          parentId: null,
+          updatedAt: serverTimestamp(),
+        });
+      }
     }
     batch.delete(doc(db, path));
     await batch.commit();
@@ -266,6 +298,7 @@ export async function createFirestoreNote(uid: string, note: Note): Promise<void
       recurrence: sanitizeRecurrence(note.recurrence),
       priority: sanitizePriority(note.priority),
       wordGoal: sanitizeWordGoal(note.wordGoal),
+      bgColor: sanitizeBgColor(note.bgColor),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -296,6 +329,7 @@ export async function updateFirestoreNote(uid: string, note: Note): Promise<void
       recurrence: sanitizeRecurrence(note.recurrence),
       priority: sanitizePriority(note.priority),
       wordGoal: sanitizeWordGoal(note.wordGoal),
+      bgColor: sanitizeBgColor(note.bgColor),
       updatedAt: serverTimestamp(),
     };
     if (typeof note.orderIndex === 'number') {
@@ -416,9 +450,13 @@ export async function migrateLocalVaultToFirestore(uid: string, localVault: Vaul
   if (notebooksToMigrate.length === 0 && notesToMigrate.length === 0) return;
 
   try {
+    const validNbIds = new Set(notebooksToMigrate.map((nb) => sanitizeId(nb.id)));
     const nbBatch = writeBatch(db);
     for (const nb of notebooksToMigrate) {
       const safeNbId = sanitizeId(nb.id);
+      const rawParent = nb.parentId ? sanitizeId(nb.parentId) : null;
+      const safeParent =
+        rawParent && rawParent !== safeNbId && validNbIds.has(rawParent) ? rawParent : null;
       nbBatch.set(doc(db, `${nbPath}/${safeNbId}`), {
         id: safeNbId,
         ownerId: uid,
@@ -426,6 +464,7 @@ export async function migrateLocalVaultToFirestore(uid: string, localVault: Vaul
         color: sanitizeColor(nb.color),
         icon: (nb.icon || '').slice(0, 16),
         isPinned: Boolean(nb.isPinned),
+        parentId: safeParent,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -434,7 +473,6 @@ export async function migrateLocalVaultToFirestore(uid: string, localVault: Vaul
 
     if (notesToMigrate.length > 0) {
       const fallbackNbId = sanitizeId(notebooksToMigrate[0].id);
-      const validNbIds = new Set(notebooksToMigrate.map((nb) => sanitizeId(nb.id)));
       const notesBatch = writeBatch(db);
       for (const note of notesToMigrate) {
         const safeNoteId = sanitizeId(note.id);
@@ -461,6 +499,7 @@ export async function migrateLocalVaultToFirestore(uid: string, localVault: Vaul
           recurrence: sanitizeRecurrence(note.recurrence),
           priority: sanitizePriority(note.priority),
           wordGoal: sanitizeWordGoal(note.wordGoal),
+          bgColor: sanitizeBgColor(note.bgColor),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });

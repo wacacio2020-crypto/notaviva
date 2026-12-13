@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   AlignCenter,
   AlignJustify,
   AlignLeft,
@@ -13,6 +14,7 @@ import {
   AudioLines,
   Bell,
   Bold,
+  BrainCircuit,
   CalendarClock,
   CalendarPlus,
   Check,
@@ -28,6 +30,7 @@ import {
   Download,
   Fingerprint,
   GitBranch,
+  Hash,
   Heading1,
   Heading2,
   Heading3,
@@ -38,6 +41,7 @@ import {
   IndentIncrease,
   Italic,
   KeyRound,
+  Languages,
   Link2,
   List,
   ListChecks,
@@ -54,10 +58,14 @@ import {
   Minimize2,
   Minus,
   MoreHorizontal,
+  Paintbrush,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
+  Paperclip,
+  PenTool,
   Pencil,
+  PictureInPicture2,
   Pin,
   Plus,
   Presentation,
@@ -66,7 +74,9 @@ import {
   Redo2,
   RemoveFormatting,
   RotateCcw,
+  ScanText,
   Search,
+  Share2,
   ShieldCheck,
   Sigma,
   Smile,
@@ -120,6 +130,16 @@ import {
   sanitizeHtml,
 } from '../utils/noteHelpers';
 import type { EditorFontFamily, EditorLineHeight } from '../utils/userPrefs';
+import {
+  CompareNotesModal,
+  DrawingPadModal,
+  MindMapModal,
+  NOTE_BG_THEMES,
+  SocialCountersModal,
+  TranslateNoteModal,
+  getNoteBgSurfaceClass,
+} from './EditorToolsModals';
+import { OcrExtractModal, ShareNoteModal } from './Category3Modals';
 import { NoteRichPreviews } from './RichBlocksViewer';
 import { PomodoroWidget } from './WorkspaceExtrasModals';
 
@@ -207,6 +227,7 @@ interface RichEditorProps {
   onSaveAsTemplate: (note: Note) => void;
   onOpenPresentation: () => void;
   onOpenEncryptModal: (mode: 'encrypt' | 'remove', note: Note, currentPlainHtml: string) => void;
+  onOpenFloatingNote?: (noteId: string) => void;
   onMobileBack: () => void;
 }
 
@@ -269,6 +290,9 @@ const SLASH_COMMANDS = [
   { id: 'code', label: 'Bloco de código', hint: 'Monoespaçado escuro' },
   { id: 'mermaid', label: 'Diagrama Mermaid', hint: 'Fluxograma automático' },
   { id: 'math', label: 'Fórmula LaTeX', hint: 'Equação matemática' },
+  { id: 'draw', label: 'Desenho à mão', hint: 'Quadro para desenhar' },
+  { id: 'ocr', label: 'Ler texto de imagem (OCR)', hint: 'Extrair texto de foto ou print' },
+  { id: 'attach', label: 'Anexar arquivo', hint: 'PDF, documento ou texto' },
   { id: 'hr', label: 'Linha divisória', hint: 'Separador horizontal' },
 ] as const;
 
@@ -299,14 +323,17 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   onSaveAsTemplate,
   onOpenPresentation,
   onOpenEncryptModal,
+  onOpenFloatingNote,
   onMobileBack,
 }) => {
   const editorRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const lastLoadedNoteIdRef = useRef<string | null>(null);
   const lastLoadedUpdatedAtRef = useRef<string | null>(null);
+  const lastEmittedHtmlRef = useRef<string | null>(null);
   const selectedImgRef = useRef<HTMLImageElement | null>(null);
   const activeTodoRowRef = useRef<HTMLElement | null>(null);
   const hoveredPreRef = useRef<HTMLPreElement | null>(null);
@@ -364,6 +391,19 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
   const [copiedNotice, setCopiedNotice] = useState(false);
   const [editorError, setEditorError] = useState<string | null>(null);
+  const [showBgColorBar, setShowBgColorBar] = useState(false);
+  const [showDrawingModal, setShowDrawingModal] = useState(false);
+  const [showCompareModal, setShowCompareModal] = useState(false);
+  const [showMindMapModal, setShowMindMapModal] = useState(false);
+  const [showSocialModal, setShowSocialModal] = useState(false);
+  const [showTranslateModal, setShowTranslateModal] = useState(false);
+  const [showOcrModal, setShowOcrModal] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [pendingRemoteConflict, setPendingRemoteConflict] = useState<{
+    contentHtml: string;
+    updatedAt: string;
+  } | null>(null);
+  const [toolSelectionSnapshot, setToolSelectionSnapshot] = useState('');
 
   const [pageWidth, setPageWidth] = useState<'full' | 'centered'>(() => {
     try {
@@ -617,26 +657,53 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     if (!el || !note) {
       lastLoadedNoteIdRef.current = null;
       lastLoadedUpdatedAtRef.current = null;
+      lastEmittedHtmlRef.current = null;
+      setPendingRemoteConflict(null);
       return;
     }
 
     if (isNoteEncryptedHtml(note.contentHtml) && !decryptedSessionMap[note.id]) {
       lastLoadedNoteIdRef.current = note.id;
       lastLoadedUpdatedAtRef.current = note.updatedAt;
+      lastEmittedHtmlRef.current = null;
+      setPendingRemoteConflict(null);
       setUnlockPwInput('');
       setUnlockError(null);
       return;
     }
 
     const htmlToLoad = decryptedSessionMap[note.id] || note.contentHtml || '<p></p>';
+    const sanitizedRemoteHtml = sanitizeHtml(htmlToLoad);
     const isDifferentNote = lastLoadedNoteIdRef.current !== note.id;
-    const isExternalUpdate =
-      lastLoadedUpdatedAtRef.current !== note.updatedAt && document.activeElement !== el;
+    const isEditorFocused = document.activeElement === el;
+    const currentDomHtml = sanitizeHtml(el.innerHTML);
+    const isRemoteChange =
+      !isDifferentNote &&
+      lastLoadedUpdatedAtRef.current !== note.updatedAt &&
+      sanitizedRemoteHtml !== lastEmittedHtmlRef.current &&
+      sanitizedRemoteHtml !== currentDomHtml;
 
-    if (isDifferentNote || isExternalUpdate || (decryptedSessionMap[note.id] && el.innerHTML !== sanitizeHtml(htmlToLoad) && document.activeElement !== el)) {
-      el.innerHTML = sanitizeHtml(htmlToLoad);
+    if (!isDifferentNote && isEditorFocused && isRemoteChange) {
+      setPendingRemoteConflict({
+        contentHtml: sanitizedRemoteHtml,
+        updatedAt: note.updatedAt,
+      });
+      return;
+    }
+
+    const isExternalUpdate =
+      lastLoadedUpdatedAtRef.current !== note.updatedAt && !isEditorFocused;
+
+    if (
+      isDifferentNote ||
+      isExternalUpdate ||
+      (decryptedSessionMap[note.id] && el.innerHTML !== sanitizedRemoteHtml && !isEditorFocused)
+    ) {
+      el.innerHTML = sanitizedRemoteHtml;
       lastLoadedNoteIdRef.current = note.id;
       lastLoadedUpdatedAtRef.current = note.updatedAt;
+      lastEmittedHtmlRef.current = sanitizedRemoteHtml;
+      setPendingRemoteConflict(null);
       setConfirmPermanentDelete(false);
       setShowExportMenu(false);
       setShowLinkPopover(false);
@@ -648,6 +715,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       setShowTocMenu(false);
       setShowVersionsBar(false);
       setShowSlashMenu(false);
+      setShowBgColorBar(false);
       setUnlockPwInput('');
       setUnlockError(null);
       setRememberBioOnUnlock(false);
@@ -709,7 +777,9 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const visibleSlashCommands = useMemo(
     () =>
       simpleMode
-        ? SLASH_COMMANDS.filter((c) => ['h1', 'h2', 'h3', 'todo', 'table', 'hr'].includes(c.id))
+        ? SLASH_COMMANDS.filter((c) =>
+            ['h1', 'h2', 'h3', 'todo', 'table', 'ocr', 'hr'].includes(c.id)
+          )
         : SLASH_COMMANDS,
     [simpleMode]
   );
@@ -780,6 +850,10 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     const hasChecklist = cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'");
     const updatedIso = new Date().toISOString();
     lastLoadedUpdatedAtRef.current = updatedIso;
+    lastEmittedHtmlRef.current = cleanHtml;
+    if (pendingRemoteConflict) {
+      setPendingRemoteConflict(null);
+    }
 
     recordNoteVersion({
       ...note,
@@ -1512,6 +1586,15 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       case 'math':
         insertMathBlock();
         break;
+      case 'draw':
+        setShowDrawingModal(true);
+        break;
+      case 'ocr':
+        setShowOcrModal(true);
+        break;
+      case 'attach':
+        attachmentInputRef.current?.click();
+        break;
       case 'hr':
         runCommand('insertHorizontalRule');
         break;
@@ -1621,6 +1704,20 @@ export const RichEditor: React.FC<RichEditorProps> = ({
 
     const anchorEl = target.closest('a');
     if (anchorEl) {
+      if (anchorEl.classList.contains('nv-attachment')) {
+        e.preventDefault();
+        const dlUrl = anchorEl.getAttribute('href') || '';
+        const dlName = anchorEl.getAttribute('download') || 'anexo';
+        if (dlUrl) {
+          const link = document.createElement('a');
+          link.href = dlUrl;
+          link.download = dlName;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }
+        return;
+      }
       const dataNoteId = anchorEl.getAttribute('data-note-id');
       const href = anchorEl.getAttribute('href') || '';
       const linkedId = dataNoteId || (href.startsWith('#nv-note:') ? href.slice(9) : '');
@@ -1964,6 +2061,93 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     reader.readAsDataURL(file);
   }
 
+  function handleFileAttachmentUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !canEdit) return;
+    if (file.type === 'text/html' || file.type === 'image/svg+xml' || /\.(html?|svg)$/i.test(file.name)) {
+      setEditorError('Por segurança, anexe arquivos PDF, documentos ou texto (.pdf, .txt, .csv, .md, .json, .docx).');
+      return;
+    }
+    if (file.size > 160 * 1024) {
+      setEditorError('Arquivo muito grande para anexo direto na nota (limite seguro de 160 KB).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl.startsWith('data:') || dataUrl.startsWith('data:text/html') || dataUrl.startsWith('data:image/svg')) {
+        setEditorError('Formato de anexo não permitido.');
+        return;
+      }
+      const sizeLabel =
+        file.size >= 1024 ? `${Math.round(file.size / 1024)} KB` : `${file.size} B`;
+      const safeName = file.name
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '');
+      const safeHref = dataUrl.replace(/"/g, '');
+      editorRef.current?.focus();
+      document.execCommand(
+        'insertHTML',
+        false,
+        `<a class="nv-attachment" href="${safeHref}" download="${safeName}">📎 ${safeName} (${sizeLabel})</a>&nbsp;`
+      );
+      emitContentChange();
+      setEditorError(null);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handleInsertDrawing(pngDataUrl: string) {
+    if (!canEdit || !pngDataUrl.startsWith('data:image/')) return;
+    const insertFinalImage = (imgUrl: string) => {
+      editorRef.current?.focus();
+      document.execCommand(
+        'insertHTML',
+        false,
+        `<img src="${imgUrl}" alt="Desenho à mão livre" style="width: 100%; height: auto;" /><p><br></p>`
+      );
+      emitContentChange();
+      setEditorError(null);
+    };
+
+    if (pngDataUrl.length <= 210_000) {
+      insertFinalImage(pngDataUrl);
+      return;
+    }
+
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0);
+      const jpegUrl = canvas.toDataURL('image/jpeg', 0.85);
+      insertFinalImage(jpegUrl);
+    };
+    img.src = pngDataUrl;
+  }
+
+  function handleInsertTranslatedText(translatedText: string) {
+    if (!canEdit || !translatedText.trim()) return;
+    const esc = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const html = translatedText
+      .split(/\r?\n/)
+      .filter((l) => l.trim().length > 0)
+      .map((l) => `<p>${esc(l)}</p>`)
+      .join('');
+    editorRef.current?.focus();
+    document.execCommand('insertHTML', false, `${html}<p><br></p>`);
+    emitContentChange();
+  }
+
   function handleAddTag(e: React.FormEvent) {
     e.preventDefault();
     const cleaned = newTag.trim().replace(/^#/, '').slice(0, 40);
@@ -2069,9 +2253,12 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       : 'Salvo';
 
   const dueBadge = getDueDateStatus(note.dueDate);
+  const noteSurfaceBgClass = getNoteBgSurfaceClass(note.bgColor);
 
   return (
-    <main className="relative flex-1 flex flex-col h-full min-w-0 bg-white dark:bg-slate-950 print:h-auto print:overflow-visible print:bg-white print:text-slate-900">
+    <main
+      className={`relative flex-1 flex flex-col h-full min-w-0 transition-colors print:h-auto print:overflow-visible print:bg-white print:text-slate-900 ${noteSurfaceBgClass}`}
+    >
       {/* Top Breadcrumb & Actions Bar */}
       <header className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 px-4 sm:px-6 min-h-14 py-2 border-b border-slate-200 dark:border-slate-800 shrink-0 print:hidden">
         <div className="flex items-center gap-2 min-w-0">
@@ -2324,6 +2511,22 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             </div>
           )}
 
+          {!note.isTrashed && (
+            <button
+              type="button"
+              onClick={() => setShowBgColorBar((v) => !v)}
+              title="Cor de fundo da nota"
+              aria-label="Cor de fundo da nota"
+              className={`hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                showBgColorBar || note.bgColor
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                  : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
+              }`}
+            >
+              <Paintbrush className="w-3.5 h-3.5" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => onUpdateNote(note.id, { isFavorite: !note.isFavorite })}
@@ -2407,6 +2610,17 @@ export const RichEditor: React.FC<RichEditorProps> = ({
 
           {/* Export & More Menu */}
           <div className="relative">
+            {!isSealedEncryptedView && (
+              <button
+                type="button"
+                onClick={() => setShowShareModal(true)}
+                title="Compartilhar nota (WhatsApp, sistema ou cartão PNG)"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Share2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span className="hidden lg:inline">Compartilhar</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowExportMenu((v) => !v)}
@@ -2418,6 +2632,19 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             </button>
             {showExportMenu && (
               <div className="absolute right-0 mt-1.5 w-60 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg py-1 z-30">
+                {!isSealedEncryptedView && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      setShowShareModal(true);
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium"
+                  >
+                    <Share2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>Compartilhar nota</span>
+                  </button>
+                )}
                 {!simpleMode && !isSealedEncryptedView && (
                   <button
                     type="button"
@@ -2495,6 +2722,83 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                     <History className="w-3.5 h-3.5 opacity-70 shrink-0" />
                     <span>Histórico de versões</span>
                   </button>
+                )}
+                {!note.isTrashed && !isSealedEncryptedView && (
+                  <>
+                    <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowExportMenu(false);
+                        setShowBgColorBar((v) => !v);
+                      }}
+                      className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                    >
+                      <Paintbrush className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>Cor de fundo da nota</span>
+                    </button>
+                    {onOpenFloatingNote && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowExportMenu(false);
+                          onOpenFloatingNote(note.id);
+                        }}
+                        className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                      >
+                        <PictureInPicture2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span>Abrir em janela flutuante</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowExportMenu(false);
+                        setShowCompareModal(true);
+                      }}
+                      className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                    >
+                      <ArrowRightLeft className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>Comparar com outra nota</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowExportMenu(false);
+                        setShowMindMapModal(true);
+                      }}
+                      className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                    >
+                      <BrainCircuit className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>Mapa mental dos títulos</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sel = window.getSelection()?.toString() || '';
+                        setToolSelectionSnapshot(sel);
+                        setShowExportMenu(false);
+                        setShowSocialModal(true);
+                      }}
+                      className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                    >
+                      <Hash className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>Contadores p/ redes sociais</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sel = window.getSelection()?.toString() || '';
+                        setToolSelectionSnapshot(sel);
+                        setShowExportMenu(false);
+                        setShowTranslateModal(true);
+                      }}
+                      className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                    >
+                      <Languages className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>Traduzir trecho / nota</span>
+                    </button>
+                  </>
                 )}
                 <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
                 <button
@@ -2641,6 +2945,43 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         </div>
       )}
 
+      {/* Multi-device Sync Conflict Banner */}
+      {pendingRemoteConflict && !note.isTrashed && (
+        <div className="px-4 sm:px-6 py-2.5 bg-amber-50 dark:bg-amber-950/45 border-b border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2 shrink-0 print:hidden">
+          <div className="flex items-center gap-2 font-medium">
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <span>Esta nota foi alterada em outro aparelho enquanto você editava.</span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setPendingRemoteConflict(null);
+                emitContentChange();
+              }}
+              className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+            >
+              Manter a minha versão
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const el = editorRef.current;
+                if (el) {
+                  el.innerHTML = pendingRemoteConflict.contentHtml;
+                  lastEmittedHtmlRef.current = pendingRemoteConflict.contentHtml;
+                  lastLoadedUpdatedAtRef.current = pendingRemoteConflict.updatedAt;
+                }
+                setPendingRemoteConflict(null);
+              }}
+              className="px-2.5 py-1 rounded-md border border-amber-400 dark:border-amber-700 bg-white dark:bg-slate-900 text-amber-900 dark:text-amber-200 hover:bg-amber-100/70 font-semibold"
+            >
+              Carregar versão da nuvem
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Formatting Toolbar */}
       {canEdit && (
         <div className="relative flex items-center gap-1 px-4 sm:px-6 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 overflow-x-auto shrink-0 print:hidden">
@@ -2724,6 +3065,15 @@ export const RichEditor: React.FC<RichEditorProps> = ({
           </ToolbarBtn>
           <ToolbarBtn onClick={() => fileInputRef.current?.click()} title="Inserir imagem">
             <ImagePlus className="w-4 h-4" />
+          </ToolbarBtn>
+          <ToolbarBtn onClick={() => setShowOcrModal(true)} title="Ler texto de imagem (OCR)">
+            <ScanText className="w-4 h-4" />
+          </ToolbarBtn>
+          <ToolbarBtn onClick={() => setShowDrawingModal(true)} title="Desenhar à mão livre">
+            <PenTool className="w-4 h-4" />
+          </ToolbarBtn>
+          <ToolbarBtn onClick={() => attachmentInputRef.current?.click()} title="Anexar arquivo (PDF, doc, txt)">
+            <Paperclip className="w-4 h-4" />
           </ToolbarBtn>
 
           {compactToolbar && (
@@ -2880,6 +3230,13 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             type="file"
             accept="image/*"
             onChange={handleImageUpload}
+            className="hidden"
+          />
+          <input
+            ref={attachmentInputRef}
+            type="file"
+            accept=".pdf,.txt,.md,.csv,.json,.doc,.docx,.xls,.xlsx,.zip,application/pdf,text/plain,text/csv"
+            onChange={handleFileAttachmentUpload}
             className="hidden"
           />
         </div>
@@ -3097,6 +3454,46 @@ export const RichEditor: React.FC<RichEditorProps> = ({
               <span>{opt.label}</span>
             </button>
           ))}
+        </div>
+      )}
+
+      {/* Note Background Color Bar */}
+      {!note.isTrashed && showBgColorBar && (
+        <div className="flex flex-wrap items-center gap-2 px-4 sm:px-6 py-2 bg-slate-50/90 dark:bg-slate-900/90 border-b border-slate-200 dark:border-slate-800 text-xs shrink-0 print:hidden">
+          <span className="text-slate-500 dark:text-slate-400 font-medium flex items-center gap-1.5">
+            <Paintbrush className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Cor da nota:</span>
+          </span>
+          {NOTE_BG_THEMES.map((theme) => {
+            const active = (note.bgColor ?? null) === theme.id;
+            return (
+              <button
+                key={theme.label}
+                type="button"
+                onClick={() => onUpdateNote(note.id, { bgColor: theme.id })}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-all ${
+                  active
+                    ? 'border-emerald-600 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200 font-semibold ring-1 ring-emerald-500/40'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-emerald-500'
+                }`}
+              >
+                <span
+                  className="w-3.5 h-3.5 rounded-full border border-slate-300 dark:border-slate-600 shrink-0"
+                  style={{ backgroundColor: theme.swatch }}
+                />
+                <span>{theme.label}</span>
+                {active && <Check className="w-3 h-3 text-emerald-600" />}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setShowBgColorBar(false)}
+            aria-label="Fechar seletor de cor"
+            className="ml-auto p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -4039,6 +4436,75 @@ export const RichEditor: React.FC<RichEditorProps> = ({
           )}
         </div>
       </footer>
+
+      <DrawingPadModal
+        isOpen={showDrawingModal}
+        onClose={() => setShowDrawingModal(false)}
+        onInsertDrawing={handleInsertDrawing}
+      />
+
+      <CompareNotesModal
+        isOpen={showCompareModal}
+        onClose={() => setShowCompareModal(false)}
+        currentNote={note}
+        allNotes={allNotes}
+        onOpenNote={onSelectNote}
+      />
+
+      <MindMapModal
+        isOpen={showMindMapModal}
+        onClose={() => setShowMindMapModal(false)}
+        note={note}
+        onJumpToHeading={jumpToHeading}
+      />
+
+      <SocialCountersModal
+        isOpen={showSocialModal}
+        onClose={() => setShowSocialModal(false)}
+        note={note}
+        initialSelectionText={toolSelectionSnapshot}
+      />
+
+      <TranslateNoteModal
+        isOpen={showTranslateModal}
+        onClose={() => setShowTranslateModal(false)}
+        note={note}
+        initialSelectionText={toolSelectionSnapshot}
+        canInsert={canEdit}
+        onInsertTranslatedText={handleInsertTranslatedText}
+      />
+
+      <OcrExtractModal
+        isOpen={showOcrModal}
+        onClose={() => setShowOcrModal(false)}
+        onInsertTextOnly={(text) => handleInsertTranslatedText(text)}
+        onInsertImageAndText={(imageDataUrl, text) => {
+          if (!canEdit) return;
+          const esc = (s: string) =>
+            s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          const textHtml = text
+            ? text
+                .split(/\r?\n/)
+                .filter((l) => l.trim().length > 0)
+                .map((l) => `<p>${esc(l)}</p>`)
+                .join('')
+            : '';
+          editorRef.current?.focus();
+          document.execCommand(
+            'insertHTML',
+            false,
+            `<img src="${imageDataUrl}" alt="Imagem OCR" style="width: 100%; height: auto;" />${textHtml}<p><br></p>`
+          );
+          emitContentChange();
+        }}
+      />
+
+      <ShareNoteModal
+        isOpen={showShareModal}
+        onClose={() => setShowShareModal(false)}
+        note={note}
+        notebookName={currentNotebook?.name || 'Geral'}
+      />
     </main>
   );
 };

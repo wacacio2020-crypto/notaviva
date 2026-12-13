@@ -4,12 +4,14 @@ export interface Notebook {
   color: string;
   icon?: string;
   isPinned?: boolean;
+  parentId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
 export type NotePriority = 'high' | 'medium' | 'low';
 export type NoteRecurrence = 'weekly' | 'monthly';
+export type NoteBgColor = 'cream' | 'mint' | 'sky' | 'lavender' | 'peach' | 'rose';
 
 export interface Note {
   id: string;
@@ -30,6 +32,7 @@ export interface Note {
   recurrence?: NoteRecurrence | null;
   priority?: NotePriority | null;
   wordGoal?: number | null;
+  bgColor?: NoteBgColor | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -41,6 +44,7 @@ export interface VaultData {
 }
 
 export type ActiveView =
+  | { type: 'inbox' }
   | { type: 'all' }
   | { type: 'favorites' }
   | { type: 'tasks' }

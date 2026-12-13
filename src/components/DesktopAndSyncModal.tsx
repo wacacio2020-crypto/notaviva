@@ -22,7 +22,11 @@ import {
 } from '../utils/emailExport';
 import {
   parseEvernoteEnexFile,
+  parseGoogleKeepFiles,
+  parseGoogleKeepTakeoutZip,
   parseMarkdownOrNotionZip,
+  parseUniversalImportFiles,
+  parseWhatsAppChatText,
 } from '../utils/importers';
 import { formatFullDate } from '../utils/noteHelpers';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -84,6 +88,10 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
   const enexInputRef = useRef<HTMLInputElement>(null);
   const obsidianZipInputRef = useRef<HTMLInputElement>(null);
   const notionZipInputRef = useRef<HTMLInputElement>(null);
+  const universalInputRef = useRef<HTMLInputElement>(null);
+  const keepFilesInputRef = useRef<HTMLInputElement>(null);
+  const keepZipInputRef = useRef<HTMLInputElement>(null);
+  const whatsappInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -307,7 +315,7 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
-            Importar (Evernote / Notion)
+            Importar (Keep / WhatsApp / Evernote)
           </button>
         </div>
 
@@ -634,13 +642,212 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
           {activeTab === 'import' && (
             <div className="space-y-4">
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Migre suas anotações diretamente de outros aplicativos preservando cadernos, checklists, tags e tabelas.
+                Migre suas anotações diretamente de outros aplicativos preservando cadernos, checklists, cores, tags e tabelas.
               </p>
+
+              {/* Universal Auto-Detect */}
+              <div className="p-4 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/30 space-y-2.5">
+                <h3 className="font-semibold text-slate-900 dark:text-white text-sm">
+                  Importação Universal (Detecção Automática)
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Selecione qualquer combinação de arquivos (<code className="font-mono">.json</code> do Google Keep ou NotaViva, <code className="font-mono">.txt</code> de conversa WhatsApp, <code className="font-mono">.enex</code>, <code className="font-mono">.zip</code>, <code className="font-mono">.md</code>, <code className="font-mono">.html</code> ou <code className="font-mono">.csv</code>) e o NotaViva identifica o formato sozinho.
+                </p>
+                <button
+                  type="button"
+                  disabled={isImportingExt}
+                  onClick={() => universalInputRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{isImportingExt ? 'Processando...' : 'Selecionar arquivos automaticamente'}</span>
+                </button>
+                <input
+                  ref={universalInputRef}
+                  type="file"
+                  multiple
+                  accept=".json,.txt,.md,.markdown,.html,.htm,.csv,.enex,.zip,application/json,application/zip,text/plain,text/markdown,text/html,text/csv"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const files = e.target.files;
+                    if (!files || files.length === 0) return;
+                    setIsImportingExt(true);
+                    setExtImportFeedback(null);
+                    try {
+                      const imported = await parseUniversalImportFiles(files);
+                      if (imported.notes.length === 0) {
+                        setExtImportFeedback('Nenhuma nota compatível foi encontrada nos arquivos selecionados.');
+                      } else {
+                        onImportVault(imported);
+                        setExtImportFeedback(
+                          `Importação universal concluída: ${imported.notes.length} nota(s) adicionada(s)!`
+                        );
+                      }
+                    } catch {
+                      setExtImportFeedback('Não foi possível processar os arquivos selecionados.');
+                    } finally {
+                      setIsImportingExt(false);
+                      e.target.value = '';
+                    }
+                  }}
+                />
+              </div>
+
+              {/* Google Keep (.json / Takeout .zip) */}
+              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2.5">
+                <h3 className="font-semibold text-slate-900 dark:text-white text-sm">
+                  1. Importar do Google Keep (.json ou Takeout .zip)
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  No Google Takeout, exporte o Google Keep e selecione o <code className="font-mono">.zip</code> completo ou múltiplos arquivos <code className="font-mono">.json</code>. Preserva checklists, cores, etiquetas, fixadas e arquivo.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={isImportingExt}
+                    onClick={() => keepZipInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-emerald-500 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 text-xs font-semibold"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Takeout Keep (.zip)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isImportingExt}
+                    onClick={() => keepFilesInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold hover:border-emerald-500"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Notas Keep (.json / .html)</span>
+                  </button>
+                </div>
+                <input
+                  ref={keepZipInputRef}
+                  type="file"
+                  accept=".zip,application/zip"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setIsImportingExt(true);
+                    setExtImportFeedback(null);
+                    try {
+                      const imported = await parseGoogleKeepTakeoutZip(file);
+                      if (imported.notes.length === 0) {
+                        setExtImportFeedback('Nenhuma nota do Google Keep encontrada no .zip.');
+                      } else {
+                        onImportVault(imported);
+                        setExtImportFeedback(
+                          `Google Keep importado: ${imported.notes.length} nota(s) adicionada(s)!`
+                        );
+                      }
+                    } catch {
+                      setExtImportFeedback('Falha ao ler pacote Takeout do Google Keep.');
+                    } finally {
+                      setIsImportingExt(false);
+                    }
+                  }}
+                />
+                <input
+                  ref={keepFilesInputRef}
+                  type="file"
+                  multiple
+                  accept=".json,.html,.htm,application/json,text/html"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const files = e.target.files ? Array.from(e.target.files) : [];
+                    e.target.value = '';
+                    if (files.length === 0) return;
+                    setIsImportingExt(true);
+                    setExtImportFeedback(null);
+                    try {
+                      const imported = await parseGoogleKeepFiles(files);
+                      if (imported.notes.length === 0) {
+                        setExtImportFeedback('Nenhuma nota válida do Google Keep foi encontrada.');
+                      } else {
+                        onImportVault(imported);
+                        setExtImportFeedback(
+                          `Google Keep importado: ${imported.notes.length} nota(s) adicionada(s)!`
+                        );
+                      }
+                    } catch {
+                      setExtImportFeedback('Falha ao ler arquivos do Google Keep.');
+                    } finally {
+                      setIsImportingExt(false);
+                    }
+                  }}
+                />
+              </div>
+
+              {/* WhatsApp (.txt) */}
+              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2.5">
+                <h3 className="font-semibold text-slate-900 dark:text-white text-sm">
+                  2. Importar conversa do WhatsApp (.txt)
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  No WhatsApp, toque em <em>Exportar conversa → Sem mídia</em> e envie um ou mais arquivos <code className="font-mono">.txt</code>. Cada mensagem fica formatada com remetente, data e hora.
+                </p>
+                <button
+                  type="button"
+                  disabled={isImportingExt}
+                  onClick={() => whatsappInputRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-500 text-xs font-semibold"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Selecionar conversa (.txt)</span>
+                </button>
+                <input
+                  ref={whatsappInputRef}
+                  type="file"
+                  multiple
+                  accept=".txt,text/plain"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const files = e.target.files ? Array.from(e.target.files) : [];
+                    e.target.value = '';
+                    if (files.length === 0) return;
+                    setIsImportingExt(true);
+                    setExtImportFeedback(null);
+                    try {
+                      const now = new Date().toISOString();
+                      const nbId = `nb-wa-${crypto.randomUUID().slice(0, 8)}`;
+                      const waNotes = await Promise.all(
+                        files.slice(0, 50).map(async (file, idx) =>
+                          parseWhatsAppChatText(await file.text(), file.name, nbId, idx * 10)
+                        )
+                      );
+                      onImportVault({
+                        notebooks: [
+                          {
+                            id: nbId,
+                            name: 'Conversas WhatsApp',
+                            color: '#16a34a',
+                            icon: '💬',
+                            isPinned: false,
+                            createdAt: now,
+                            updatedAt: now,
+                          },
+                        ],
+                        notes: waNotes,
+                        lastSyncedAt: now,
+                      });
+                      setExtImportFeedback(
+                        `WhatsApp importado: ${waNotes.length} conversa(s) adicionada(s)!`
+                      );
+                    } catch {
+                      setExtImportFeedback('Falha ao importar conversa do WhatsApp.');
+                    } finally {
+                      setIsImportingExt(false);
+                    }
+                  }}
+                />
+              </div>
 
               {/* Evernote (.enex) */}
               <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2.5">
                 <h3 className="font-semibold text-slate-900 dark:text-white text-sm">
-                  1. Importar do Evernote (.enex)
+                  3. Importar do Evernote (.enex)
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-400">
                   No Evernote, exporte um caderno como arquivo <code className="font-mono">.enex</code> e envie abaixo. Checklists e tags são preservados.
@@ -687,7 +894,7 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
               {/* Obsidian (.zip or .md) */}
               <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2.5">
                 <h3 className="font-semibold text-slate-900 dark:text-white text-sm">
-                  2. Importar do Obsidian (.zip do cofre ou arquivos .md)
+                  4. Importar do Obsidian (.zip do cofre ou arquivos .md)
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-400">
                   Compacte a pasta do seu cofre Obsidian em <code className="font-mono">.zip</code> para resolver automaticamente links internos <code className="font-mono">[[WikiLinks]]</code>, subpastas e tags YAML/hashtags.
@@ -747,7 +954,7 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
               {/* Notion (.zip) */}
               <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2.5">
                 <h3 className="font-semibold text-slate-900 dark:text-white text-sm">
-                  3. Importar do Notion (.zip Markdown & CSV)
+                  5. Importar do Notion (.zip Markdown & CSV)
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-400">
                   No Notion, use <em>Export → Markdown & CSV</em> e selecione o arquivo <code className="font-mono">.zip</code> gerado. Os sufixos hexadecimais de IDs são limpos e bancos <code className="font-mono">.csv</code> viram tabelas editáveis.

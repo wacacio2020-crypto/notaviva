@@ -38,14 +38,23 @@ const NOTEBOOK_ICONS = ['', '📒', '💼', '🏠', '💡', '📚', '🎯', '✈
 
 export const EditNotebookModal: React.FC<{
   notebook: Notebook | null;
+  allNotebooks?: Notebook[];
   onClose: () => void;
-  onSave: (id: string, name: string, color: string, icon: string, isPinned: boolean) => void;
+  onSave: (
+    id: string,
+    name: string,
+    color: string,
+    icon: string,
+    isPinned: boolean,
+    parentId?: string | null
+  ) => void;
   onDuplicate: (id: string) => void;
-}> = ({ notebook, onClose, onSave, onDuplicate }) => {
+}> = ({ notebook, allNotebooks = [], onClose, onSave, onDuplicate }) => {
   const [name, setName] = useState(notebook?.name || '');
   const [color, setColor] = useState(notebook?.color || '#16a34a');
   const [icon, setIcon] = useState(notebook?.icon || '');
   const [isPinned, setIsPinned] = useState(Boolean(notebook?.isPinned));
+  const [parentId, setParentId] = useState<string>(notebook?.parentId || '');
 
   useEffect(() => {
     if (notebook) {
@@ -53,15 +62,41 @@ export const EditNotebookModal: React.FC<{
       setColor(notebook.color);
       setIcon(notebook.icon || '');
       setIsPinned(Boolean(notebook.isPinned));
+      setParentId(notebook.parentId || '');
     }
   }, [notebook]);
+
+  const validParentOptions = useMemo(() => {
+    if (!notebook) return [];
+    const descendants = new Set<string>([notebook.id]);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const nb of allNotebooks) {
+        if (nb.parentId && descendants.has(nb.parentId) && !descendants.has(nb.id)) {
+          descendants.add(nb.id);
+          added = true;
+        }
+      }
+    }
+    return allNotebooks
+      .filter((nb) => !descendants.has(nb.id))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
+  }, [notebook, allNotebooks]);
 
   if (!notebook) return null;
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!notebook) return;
-    onSave(notebook.id, name.trim() || notebook.name, color, icon, isPinned);
+    onSave(
+      notebook.id,
+      name.trim() || notebook.name,
+      color,
+      icon,
+      isPinned,
+      parentId.trim() || null
+    );
     onClose();
   }
 
@@ -101,6 +136,27 @@ export const EditNotebookModal: React.FC<{
               className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
             />
           </div>
+
+          {validParentOptions.length > 0 && (
+            <div>
+              <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Caderno pai (opcional, cria subcaderno)
+              </label>
+              <select
+                value={parentId}
+                onChange={(e) => setParentId(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
+              >
+                <option value="">Nenhum (caderno principal)</option>
+                {validParentOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.icon ? `${opt.icon} ` : ''}
+                    {opt.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div>
             <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">

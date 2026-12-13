@@ -41,6 +41,12 @@
           "type": "boolean",
           "description": "Indica se o caderno está fixado no topo"
         },
+        "parentId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID opcional do caderno pai para hierarquia de subcadernos"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -153,6 +159,12 @@
         "wordGoal": {
           "type": "number",
           "description": "Meta opcional de quantidade de palavras"
+        },
+        "bgColor": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^(cream|mint|sky|lavender|peach|rose)$",
+          "description": "Tema de cor suave de fundo opcional da nota"
         },
         "createdAt": {
           "type": "string",

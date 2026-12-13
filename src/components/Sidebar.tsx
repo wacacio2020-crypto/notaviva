@@ -17,6 +17,7 @@ import {
   FileUp,
   Hash,
   History,
+  Inbox,
   Keyboard,
   Layers,
   ListChecks,
@@ -64,7 +65,7 @@ interface SidebarProps {
   onDeleteCustomTemplate: (id: string) => void;
   onCreateFromClipboard: () => void;
   onImportTextFiles: (files: FileList) => void;
-  onCreateNotebook: (name: string, color: string) => void;
+  onCreateNotebook: (name: string, color: string, parentId?: string | null) => void;
   onEditNotebookModal: (nb: Notebook) => void;
   onDeleteNotebook: (id: string) => void;
   onOpenDesktopModal: (tab?: 'android' | 'desktop' | 'selfhost' | 'backup' | 'import') => void;
@@ -140,6 +141,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [creatingNb, setCreatingNb] = useState(false);
   const [newNbName, setNewNbName] = useState('');
   const [newNbColor, setNewNbColor] = useState(NOTEBOOK_COLORS[0]);
+  const [newNbParentId, setNewNbParentId] = useState<string>('');
   const [confirmDeleteNbId, setConfirmDeleteNbId] = useState<string | null>(null);
   const [avatarLoadError, setAvatarLoadError] = useState(false);
   const [showTemplatesMenu, setShowTemplatesMenu] = useState(false);
@@ -173,6 +175,53 @@ export const Sidebar: React.FC<SidebarProps> = ({
     });
   }, [notebooks]);
 
+  const inboxNotebookId = useMemo(() => {
+    const roots = sortedNotebooks.filter((nb) => !nb.parentId);
+    const preferred =
+      roots.find((nb) => /\b(inbox|entrada|pessoal|geral)\b/i.test(nb.name)) ||
+      roots[0] ||
+      sortedNotebooks[0];
+    return preferred?.id || null;
+  }, [sortedNotebooks]);
+
+  const inboxCount = useMemo(
+    () =>
+      activeNotes.filter(
+        (n) => (inboxNotebookId && n.notebookId === inboxNotebookId) || n.tags.includes('inbox')
+      ).length,
+    [activeNotes, inboxNotebookId]
+  );
+
+  // Build hierarchical display list (depth-bounded to avoid any unexpected cycle)
+  const hierarchicalNotebooks = useMemo(() => {
+    const validIds = new Set(sortedNotebooks.map((nb) => nb.id));
+    const childrenByParent = new Map<string, Notebook[]>();
+    const roots: Notebook[] = [];
+    for (const nb of sortedNotebooks) {
+      if (nb.parentId && validIds.has(nb.parentId) && nb.parentId !== nb.id) {
+        const arr = childrenByParent.get(nb.parentId) || [];
+        arr.push(nb);
+        childrenByParent.set(nb.parentId, arr);
+      } else {
+        roots.push(nb);
+      }
+    }
+    const ordered: Array<{ nb: Notebook; depth: number }> = [];
+    const visited = new Set<string>();
+    function visit(nb: Notebook, depth: number) {
+      if (visited.has(nb.id)) return;
+      visited.add(nb.id);
+      ordered.push({ nb, depth });
+      const kids = childrenByParent.get(nb.id) || [];
+      for (const child of kids) {
+        visit(child, Math.min(depth + 1, 3));
+      }
+    }
+    for (const root of roots) visit(root, 0);
+    for (const nb of sortedNotebooks) visit(nb, 0);
+    return ordered;
+  }, [sortedNotebooks]);
+
   // Nested tag structure (#parent/child)
   const tagTree = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -189,9 +238,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     e.preventDefault();
     const trimmed = newNbName.trim();
     if (!trimmed) return;
-    onCreateNotebook(trimmed, newNbColor);
+    onCreateNotebook(trimmed, newNbColor, newNbParentId || null);
     setNewNbName('');
     setNewNbColor(NOTEBOOK_COLORS[0]);
+    setNewNbParentId('');
     setCreatingNb(false);
   }
 
@@ -400,7 +450,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="w-full text-left px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400"
               >
                 <FileUp className="w-3.5 h-3.5 shrink-0" />
-                <span>Importar .txt / .md / .html...</span>
+                <span>Importar arquivo (Keep / WhatsApp / .md...)</span>
               </button>
             </div>
           </div>
@@ -409,7 +459,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           ref={textImportInputRef}
           type="file"
           multiple
-          accept=".txt,.md,.markdown,.html,.htm,text/plain,text/markdown,text/html"
+          accept=".txt,.md,.markdown,.html,.htm,.json,.enex,.zip,.csv,text/plain,text/markdown,text/html,application/json,application/zip"
           onChange={(e) => {
             if (e.target.files && e.target.files.length > 0) {
               onImportTextFiles(e.target.files);
@@ -425,6 +475,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="flex-1 overflow-y-auto px-2.5 pb-4 space-y-5">
         {/* Core Views */}
         <nav className="space-y-0.5" aria-label="Visualizações principais">
+          <button
+            type="button"
+            onClick={() => selectAndClose({ type: 'inbox' })}
+            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap ${
+              activeView.type === 'inbox'
+                ? 'bg-emerald-50 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:text-emerald-300'
+                : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 truncate">
+              <Inbox className="w-4 h-4 shrink-0 opacity-80" />
+              <span className="truncate">Caixa de entrada</span>
+            </span>
+            <span className="text-xs font-mono tabular-nums opacity-70">{inboxCount}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => selectAndClose({ type: 'all' })}
@@ -648,6 +714,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 autoFocus
                 className="w-full px-2.5 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
               />
+              {sortedNotebooks.length > 0 && (
+                <select
+                  value={newNbParentId}
+                  onChange={(e) => setNewNbParentId(e.target.value)}
+                  className="w-full px-2 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-emerald-600"
+                >
+                  <option value="">Caderno principal (raiz)</option>
+                  {sortedNotebooks.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      Subcaderno de: {p.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   {NOTEBOOK_COLORS.map((color) => (
@@ -668,7 +748,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => setCreatingNb(false)}
+                    onClick={() => {
+                      setCreatingNb(false);
+                      setNewNbParentId('');
+                    }}
                     className="px-2 py-1 text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
                   >
                     Cancelar
@@ -685,7 +768,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
 
           <div className="space-y-0.5">
-            {sortedNotebooks.map((nb) => {
+            {hierarchicalNotebooks.map(({ nb, depth }) => {
               const count = activeNotes.filter((n) => n.notebookId === nb.id).length;
               const isSelected = activeView.type === 'notebook' && activeView.notebookId === nb.id;
 
@@ -724,7 +807,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               return (
                 <div
                   key={nb.id}
+                  style={depth > 0 ? { marginLeft: `${depth * 14}px` } : undefined}
                   className={`group flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors ${
+                    depth > 0 ? 'border-l border-slate-200 dark:border-slate-800 rounded-l-none' : ''
+                  } ${
                     isSelected
                       ? 'bg-emerald-50 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:text-emerald-300'
                       : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
@@ -759,7 +845,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <button
                       type="button"
                       onClick={() => onEditNotebookModal(nb)}
-                      title="Editar cor, ícone, fixação ou duplicar caderno"
+                      title="Editar cor, ícone, subcaderno ou duplicar"
                       className="hidden group-hover:inline-flex p-1 rounded text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                     >
                       <Pencil className="w-3 h-3" />

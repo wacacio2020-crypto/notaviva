@@ -39,6 +39,7 @@ import {
   getDueDateStatus,
 } from '../utils/noteHelpers';
 import type { ListDensity, ListViewLayout } from '../utils/userPrefs';
+import { getNoteBgSwatch } from './EditorToolsModals';
 
 export type QuickSearchFilter = 'none' | 'image' | 'link' | 'untagged' | 'today' | 'overdue' | 'priority';
 
@@ -176,7 +177,8 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   }, [activeView.type, notes]);
 
   let viewTitle = 'Todas as Notas';
-  if (activeView.type === 'favorites') viewTitle = 'Favoritas';
+  if (activeView.type === 'inbox') viewTitle = 'Caixa de entrada';
+  else if (activeView.type === 'favorites') viewTitle = 'Favoritas';
   else if (activeView.type === 'tasks') viewTitle = 'Com Tarefas';
   else if (activeView.type === 'alltasks') viewTitle = 'Todas as Tarefas';
   else if (activeView.type === 'due') viewTitle = 'Prazos';
@@ -299,7 +301,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
       {fileDropActive && (
         <div className="absolute inset-0 z-30 bg-emerald-600/15 border-2 border-dashed border-emerald-600 flex items-center justify-center p-6 pointer-events-none">
           <div className="px-4 py-2.5 rounded-lg bg-white dark:bg-slate-900 shadow-lg text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-            Solte arquivos .txt, .md ou .html para importar como notas
+            Solte arquivos (Keep .json, WhatsApp .txt, .md, .html, .enex ou .zip) para importar
           </div>
         </div>
       )}
@@ -739,7 +741,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                 ? 'Notas excluídas aparecem aqui antes da remoção definitiva.'
                 : activeView.type === 'archived'
                 ? 'Arquive notas antigas para limpar sua lista principal sem perder nada.'
-                : 'Crie uma nota ou arraste arquivos .txt/.md/.html para começar.'}
+                : 'Crie uma nota ou arraste arquivos (.json Keep, .txt WhatsApp, .md, .html, .enex, .zip) para começar.'}
             </p>
             {searchQuery || quickFilter !== 'none' ? (
               <button
@@ -1030,12 +1032,19 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                   <div className="flex-1 min-w-0 pr-1.5">
                     <div className="flex items-start justify-between gap-2 mb-1">
                       <h2
-                        className={`text-sm font-semibold leading-snug line-clamp-1 flex items-center gap-1 ${
+                        className={`text-sm font-semibold leading-snug line-clamp-1 flex items-center gap-1.5 ${
                           isSelected
                             ? 'text-emerald-950 dark:text-white'
                             : 'text-slate-900 dark:text-slate-100'
                         }`}
                       >
+                        {note.bgColor && (
+                          <span
+                            title="Cor personalizada da nota"
+                            className="w-2.5 h-2.5 rounded-full border border-black/15 dark:border-white/25 shrink-0"
+                            style={{ backgroundColor: getNoteBgSwatch(note.bgColor) || undefined }}
+                          />
+                        )}
                         {note.isLocked && (
                           <Lock className="w-3 h-3 text-amber-500 shrink-0" />
                         )}

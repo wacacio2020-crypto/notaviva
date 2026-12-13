@@ -246,7 +246,10 @@ export function exportStyledNoteHtml(note: Note, notebookName: string): void {
   triggerBlobDownload(blob, `${safeSlug(note.title || 'nota')}.html`);
 }
 
-export async function exportNoteAsPng(note: Note, notebookName: string): Promise<void> {
+export async function buildNoteCardPngBlob(
+  note: Note,
+  notebookName: string
+): Promise<Blob | null> {
   const width = 920;
   const padX = 56;
   const maxTextW = width - padX * 2;
@@ -257,7 +260,7 @@ export async function exportNoteAsPng(note: Note, notebookName: string): Promise
 
   const tempCanvas = document.createElement('canvas');
   const tempCtx = tempCanvas.getContext('2d');
-  if (!tempCtx) return;
+  if (!tempCtx) return null;
 
   const wrapParagraph = (text: string, font: string, maxLines = 45): string[] => {
     tempCtx.font = font;
@@ -296,7 +299,7 @@ export async function exportNoteAsPng(note: Note, notebookName: string): Promise
   canvas.width = width * scale;
   canvas.height = height * scale;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) return null;
   ctx.scale(scale, scale);
 
   // Clean card background
@@ -348,7 +351,11 @@ export async function exportNoteAsPng(note: Note, notebookName: string): Promise
     height - 38
   );
 
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+}
+
+export async function exportNoteAsPng(note: Note, notebookName: string): Promise<void> {
+  const blob = await buildNoteCardPngBlob(note, notebookName);
   if (blob) {
     triggerBlobDownload(blob, `${safeSlug(note.title || 'nota')}.png`);
   }

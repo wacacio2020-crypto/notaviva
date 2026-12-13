@@ -58,11 +58,11 @@ export function sanitizeHtml(dirty: string): string {
       'details', 'summary', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
     ],
     ALLOWED_ATTR: [
-      'href', 'target', 'rel', 'src', 'alt', 'class', 'type', 'checked', 'controls',
+      'href', 'target', 'rel', 'download', 'src', 'alt', 'class', 'type', 'checked', 'controls',
       'data-checked', 'open', 'style', 'align', 'colspan', 'rowspan',
     ],
     ALLOWED_URI_REGEXP:
-      /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|#nv-note:|data:(?:image\/(?:png|jpeg|jpg|gif|webp)|audio\/(?:webm|ogg|mp4|mpeg|wav))|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
+      /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|#nv-note:|data:(?:image\/(?:png|jpeg|jpg|gif|webp)|audio\/(?:webm|ogg|mp4|mpeg|wav)|application\/(?:pdf|json|zip|msword|vnd\.[^\s;,]+|octet-stream)|text\/(?:plain|csv|markdown))|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
     ALLOW_DATA_ATTR: true,
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
     FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],

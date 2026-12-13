@@ -31,7 +31,7 @@ service cloud.firestore {
 
     function isValidNotebook(data, userId, notebookId) {
       return data.keys().hasAll(['id', 'ownerId', 'name', 'color', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'name', 'color', 'icon', 'isPinned', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'color', 'icon', 'isPinned', 'parentId', 'createdAt', 'updatedAt'])
         && data.id == notebookId
         && isValidId(data.id)
         && data.ownerId == userId
@@ -45,6 +45,7 @@ service cloud.firestore {
         && data.color.matches('^#[0-9a-fA-F]{6}$')
         && (!('icon' in data) || (data.icon is string && data.icon.size() <= 16))
         && (!('isPinned' in data) || data.isPinned is bool)
+        && (!('parentId' in data) || data.parentId == null || (isValidId(data.parentId) && data.parentId != notebookId))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -64,7 +65,7 @@ service cloud.firestore {
           'id', 'ownerId', 'notebookId', 'title', 'contentHtml', 'contentText',
           'tags', 'isFavorite', 'isPinned', 'isArchived', 'isLocked', 'isTrashed',
           'hasChecklist', 'orderIndex', 'dueDate', 'reminderAt', 'recurrence', 'priority', 'wordGoal',
-          'createdAt', 'updatedAt'
+          'bgColor', 'createdAt', 'updatedAt'
         ])
         && data.id == noteId
         && isValidId(data.id)
@@ -90,6 +91,7 @@ service cloud.firestore {
         && (!('recurrence' in data) || data.recurrence == null || (data.recurrence is string && data.recurrence in ['weekly', 'monthly']))
         && (!('priority' in data) || data.priority == null || (data.priority is string && data.priority in ['high', 'medium', 'low']))
         && (!('wordGoal' in data) || data.wordGoal == null || (data.wordGoal is number && data.wordGoal >= 0 && data.wordGoal <= 1000000))
+        && (!('bgColor' in data) || data.bgColor == null || (data.bgColor is string && data.bgColor.size() <= 20 && data.bgColor.matches('^(cream|mint|sky|lavender|peach|rose)$')))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -113,7 +115,7 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'icon', 'isPinned', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'icon', 'isPinned', 'parentId', 'updatedAt']);
 
       allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(notebookId);
     }
@@ -144,7 +146,7 @@ service cloud.firestore {
             'notebookId', 'title', 'contentHtml', 'contentText', 'tags',
             'isFavorite', 'isPinned', 'isArchived', 'isLocked', 'isTrashed',
             'hasChecklist', 'orderIndex', 'dueDate', 'reminderAt', 'recurrence', 'priority',
-            'wordGoal', 'updatedAt'
+            'wordGoal', 'bgColor', 'updatedAt'
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'updatedAt']) ||

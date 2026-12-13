@@ -188,6 +188,17 @@ function normalizeNoteInput(raw: Record<string, unknown>, existing?: Note): Note
   const recRaw = raw.recurrence === 'weekly' || raw.recurrence === 'monthly' ? raw.recurrence : raw.recurrence === null ? null : existing?.recurrence ?? null;
   const prioRaw = raw.priority === 'high' || raw.priority === 'medium' || raw.priority === 'low' ? raw.priority : raw.priority === null ? null : existing?.priority ?? null;
   const wordGoalRaw = typeof raw.wordGoal === 'number' && Number.isFinite(raw.wordGoal) && raw.wordGoal >= 0 ? Math.round(raw.wordGoal) : raw.wordGoal === null ? null : existing?.wordGoal ?? null;
+  const bgRaw =
+    raw.bgColor === 'cream' ||
+    raw.bgColor === 'mint' ||
+    raw.bgColor === 'sky' ||
+    raw.bgColor === 'lavender' ||
+    raw.bgColor === 'peach' ||
+    raw.bgColor === 'rose'
+      ? raw.bgColor
+      : raw.bgColor === null
+      ? null
+      : existing?.bgColor ?? null;
 
   return {
     id: sanitizeString(raw.id, 100, existing?.id ?? crypto.randomUUID()),
@@ -208,6 +219,7 @@ function normalizeNoteInput(raw: Record<string, unknown>, existing?: Note): Note
     recurrence: recRaw,
     priority: prioRaw,
     wordGoal: wordGoalRaw,
+    bgColor: bgRaw,
     createdAt: sanitizeString(raw.createdAt, 60, existing?.createdAt ?? now),
     updatedAt: sanitizeString(raw.updatedAt, 60, now),
   };
@@ -215,14 +227,23 @@ function normalizeNoteInput(raw: Record<string, unknown>, existing?: Note): Note
 
 function normalizeNotebookInput(raw: Record<string, unknown>, existing?: Notebook): Notebook {
   const now = new Date().toISOString();
+  const id = sanitizeString(raw.id, 100, existing?.id ?? `nb-${crypto.randomUUID().slice(0, 8)}`);
   const colorRaw = sanitizeString(raw.color, 20, existing?.color ?? '#16a34a');
   const safeColor = /^#[0-9a-fA-F]{6}$/.test(colorRaw) ? colorRaw : '#16a34a';
+  let parentId: string | null = existing?.parentId ?? null;
+  if (raw.parentId === null || raw.parentId === '') {
+    parentId = null;
+  } else if (typeof raw.parentId === 'string' && raw.parentId.trim()) {
+    const candidate = raw.parentId.trim().slice(0, 100);
+    parentId = candidate !== id ? candidate : null;
+  }
   return {
-    id: sanitizeString(raw.id, 100, existing?.id ?? `nb-${crypto.randomUUID().slice(0, 8)}`),
+    id,
     name: sanitizeString(raw.name, 100, existing?.name ?? 'Novo Caderno').trim() || 'Novo Caderno',
     color: safeColor,
     icon: sanitizeString(raw.icon, 16, existing?.icon ?? ''),
     isPinned: typeof raw.isPinned === 'boolean' ? raw.isPinned : existing?.isPinned ?? false,
+    parentId,
     createdAt: sanitizeString(raw.createdAt, 60, existing?.createdAt ?? now),
     updatedAt: sanitizeString(raw.updatedAt, 60, now),
   };
@@ -332,11 +353,14 @@ async function startServer() {
       return;
     }
     const fallbackId = remaining[0].id;
-    vault.notebooks = remaining;
-    vault.notes = vault.notes.map((n) =>
-      n.notebookId === id ? { ...n, notebookId: fallbackId, updatedAt: new Date().toISOString() } : n
+    const now = new Date().toISOString();
+    vault.notebooks = remaining.map((nb) =>
+      nb.parentId === id ? { ...nb, parentId: null, updatedAt: now } : nb
     );
-    vault.lastSyncedAt = new Date().toISOString();
+    vault.notes = vault.notes.map((n) =>
+      n.notebookId === id ? { ...n, notebookId: fallbackId, updatedAt: now } : n
+    );
+    vault.lastSyncedAt = now;
     writeVaultAtomic(vault);
     res.json({ ok: true, fallbackNotebookId: fallbackId });
   });

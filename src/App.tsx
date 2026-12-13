@@ -18,6 +18,7 @@ import {
   type QuickCommandItem,
 } from './components/AdvancedWorkspaceModals';
 import { DesktopAndSyncModal } from './components/DesktopAndSyncModal';
+import { FloatingNoteWindow } from './components/EditorToolsModals';
 import {
   EmailVerificationScreen,
   EntryGateScreen,
@@ -85,6 +86,9 @@ import {
   encryptNoteHtml,
 } from './utils/noteCrypto';
 import {
+  parseUniversalImportFiles,
+} from './utils/importers';
+import {
   getDaysSince,
   hasPrivacyPin,
   importedHtmlToCleanBody,
@@ -127,6 +131,15 @@ import {
 } from './utils/userPrefs';
 
 const LOCAL_ENTRY_KEY = 'notaviva_local_entry_v1';
+
+function getInboxNotebookId(notebooks: Notebook[]): string | null {
+  const roots = notebooks.filter((nb) => !nb.parentId);
+  const preferred =
+    roots.find((nb) => /\b(inbox|entrada|pessoal|geral)\b/i.test(nb.name)) ||
+    roots[0] ||
+    notebooks[0];
+  return preferred?.id || null;
+}
 
 export default function App() {
   const initialSession = useMemo(() => loadLastSession(), []);
@@ -194,6 +207,7 @@ export default function App() {
   const [isAppearanceOpen, setIsAppearanceOpen] = useState(false);
   const [isWhatsNewOpen, setIsWhatsNewOpen] = useState(false);
   const [isFlashcardsOpen, setIsFlashcardsOpen] = useState(false);
+  const [floatingNoteId, setFloatingNoteId] = useState<string | null>(null);
   const [recentIds, setRecentIds] = useState<string[]>(() => loadRecentNoteIds());
   const [savedSearches, setSavedSearches] = useState<SavedSearchItem[]>(() =>
     loadSavedSearches()
@@ -463,6 +477,11 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [undoTrashToast]);
 
+  const inboxNotebookId = useMemo(
+    () => getInboxNotebookId(vault.notebooks),
+    [vault.notebooks]
+  );
+
   const filteredNotes = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     const todayIso = getLocalDateKey();
@@ -475,6 +494,12 @@ export default function App() {
         if (note.isTrashed || !note.isArchived) return false;
       } else {
         if (note.isTrashed || note.isArchived) return false;
+        if (
+          activeView.type === 'inbox' &&
+          !((inboxNotebookId && note.notebookId === inboxNotebookId) || note.tags.includes('inbox'))
+        ) {
+          return false;
+        }
         if (activeView.type === 'favorites' && !note.isFavorite) return false;
         if (activeView.type === 'tasks' && !note.hasChecklist) return false;
         if (activeView.type === 'alltasks' && !note.hasChecklist) return false;
@@ -530,7 +555,7 @@ export default function App() {
       if (sortBy === 'length_desc') return b.contentText.length - a.contentText.length;
       return a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' });
     });
-  }, [vault.notes, activeView, searchQuery, quickFilter, sortBy, recentIds]);
+  }, [vault.notes, activeView, inboxNotebookId, searchQuery, quickFilter, sortBy, recentIds]);
 
   useEffect(() => {
     if (filteredNotes.length === 0) return;
@@ -747,6 +772,7 @@ export default function App() {
         recurrence: noteToSave.recurrence ?? null,
         priority: noteToSave.priority ?? null,
         wordGoal: noteToSave.wordGoal ?? null,
+        bgColor: noteToSave.bgColor ?? null,
       });
       if (lastSavedHashRef.current.get(noteToSave.id) === hash) {
         setSaveState('saved');
@@ -820,6 +846,7 @@ export default function App() {
 
   async function ensureTargetNotebookId(now: string): Promise<string | null> {
     if (activeView.type === 'notebook') return activeView.notebookId;
+    if (activeView.type === 'inbox' && inboxNotebookId) return inboxNotebookId;
     if (vault.notebooks[0]?.id) return vault.notebooks[0].id;
 
     const fallbackNb: Notebook = {
@@ -1171,7 +1198,11 @@ export default function App() {
     setActionToast(`Modelo "${tpl.label}" salvo em + Modelos!`);
   }
 
-  async function handleCreateNotebook(name: string, color: string) {
+  async function handleCreateNotebook(
+    name: string,
+    color: string,
+    parentId?: string | null
+  ) {
     const now = new Date().toISOString();
     const newNb: Notebook = {
       id: `nb-${crypto.randomUUID().slice(0, 8)}`,
@@ -1179,6 +1210,7 @@ export default function App() {
       color,
       icon: '',
       isPinned: false,
+      parentId: parentId || null,
       createdAt: now,
       updatedAt: now,
     };
@@ -1220,13 +1252,15 @@ export default function App() {
     name: string,
     color: string,
     icon: string,
-    isPinned: boolean
+    isPinned: boolean,
+    parentId: string | null = null
   ) {
     const now = new Date().toISOString();
+    const cleanParentId = parentId && parentId !== id ? parentId : null;
 
     if (user) {
       try {
-        await updateFirestoreNotebook(user.uid, id, name, color, icon, isPinned);
+        await updateFirestoreNotebook(user.uid, id, name, color, icon, isPinned, cleanParentId);
       } catch (err) {
         setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
       }
@@ -1237,7 +1271,9 @@ export default function App() {
       const nextVault: VaultData = {
         ...prev,
         notebooks: prev.notebooks.map((nb) =>
-          nb.id === id ? { ...nb, name, color, icon, isPinned, updatedAt: now } : nb
+          nb.id === id
+            ? { ...nb, name, color, icon, isPinned, parentId: cleanParentId, updatedAt: now }
+            : nb
         ),
         lastSyncedAt: now,
       };
@@ -1249,7 +1285,7 @@ export default function App() {
       await fetch(`${getApiBase()}/api/notebooks/${encodeURIComponent(id)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, color, icon, isPinned }),
+        body: JSON.stringify({ name, color, icon, isPinned, parentId: cleanParentId }),
       });
     } catch {
       setSaveState('offline');
@@ -1329,7 +1365,12 @@ export default function App() {
   async function handleDeleteNotebook(id: string) {
     if (vault.notebooks.length <= 1) return;
     const now = new Date().toISOString();
-    const remaining = vault.notebooks.filter((nb) => nb.id !== id);
+    const childNotebookIds = vault.notebooks
+      .filter((nb) => nb.parentId === id)
+      .map((nb) => nb.id);
+    const remaining = vault.notebooks
+      .filter((nb) => nb.id !== id)
+      .map((nb) => (nb.parentId === id ? { ...nb, parentId: null, updatedAt: now } : nb));
     const fallbackId = remaining[0].id;
     const affectedNotes = vault.notes.filter((n) => n.notebookId === id);
 
@@ -1339,7 +1380,13 @@ export default function App() {
 
     if (user) {
       try {
-        await deleteFirestoreNotebook(user.uid, id, affectedNotes, fallbackId);
+        await deleteFirestoreNotebook(
+          user.uid,
+          id,
+          affectedNotes,
+          fallbackId,
+          childNotebookIds
+        );
       } catch (err) {
         setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
       }
@@ -1349,7 +1396,9 @@ export default function App() {
     setVault((prev) => {
       const nextVault: VaultData = {
         ...prev,
-        notebooks: remaining,
+        notebooks: prev.notebooks
+          .filter((nb) => nb.id !== id)
+          .map((nb) => (nb.parentId === id ? { ...nb, parentId: null, updatedAt: now } : nb)),
         notes: prev.notes.map((n) =>
           n.notebookId === id ? { ...n, notebookId: fallbackId, updatedAt: now } : n
         ),
@@ -1875,97 +1924,83 @@ export default function App() {
   }
 
   async function handleImportTextFiles(files: FileList) {
-    const fileArray = Array.from(files).slice(0, 50);
+    const fileArray = Array.from(files).slice(0, 100);
     if (fileArray.length === 0) return;
 
     const now = new Date().toISOString();
-    const targetNotebookId = await ensureTargetNotebookId(now);
-    if (!targetNotebookId) return;
-
-    const minOrder = getMinOrderIndex();
-    const createdNotes: Note[] = [];
-
-    for (let i = 0; i < fileArray.length; i++) {
-      const file = fileArray[i];
-      const raw = await file.text();
-      const isHtml = /\.(html|htm)$/i.test(file.name);
-      const isMd = /\.(md|markdown)$/i.test(file.name);
-
-      let cleanHtml = '<p></p>';
-      let hasChecklist = false;
-      let title = file.name.replace(/\.(txt|md|markdown|html|htm)$/i, '').trim() || 'Nota importada';
-
-      if (isHtml) {
-        const parsed = importedHtmlToCleanBody(raw);
-        cleanHtml = parsed.html;
-        hasChecklist = parsed.hasChecklist;
-        if (parsed.title) title = parsed.title;
-      } else {
-        const res = importedTextToHtml(raw, isMd);
-        cleanHtml = sanitizeHtml(res.html);
-        hasChecklist = res.hasChecklist;
-      }
-
-      createdNotes.push({
-        id: `note-${crypto.randomUUID()}`,
-        notebookId: targetNotebookId,
-        title,
-        contentHtml: cleanHtml,
-        contentText: htmlToPlainText(cleanHtml),
-        tags: isMd ? ['importada', 'markdown'] : isHtml ? ['importada', 'html'] : ['importada'],
-        isFavorite: false,
-        isTrashed: false,
-        hasChecklist,
-        orderIndex: minOrder - (i + 1) * 10,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-
-    if (createdNotes.length === 0) return;
-
-    if (activeView.type === 'trash' || activeView.type === 'archived') {
-      setActiveView({ type: 'all' });
-    }
-    setSelectedNoteId(createdNotes[0].id);
-    setIsEditing(false);
-    setMobileShowEditor(true);
-    setSaveState('saving');
-
-    if (user) {
-      try {
-        await Promise.all(createdNotes.map((n) => createFirestoreNote(user.uid, n)));
-        setSaveState('saved');
-      } catch (err) {
-        setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
-      }
+    const imported = await parseUniversalImportFiles(fileArray);
+    if (imported.notes.length === 0) {
+      setActionToast('Nenhuma nota compatível foi encontrada nos arquivos.');
       return;
     }
 
-    setVault((prev) => {
-      const nextVault: VaultData = {
-        ...prev,
-        notes: [...createdNotes, ...prev.notes],
-        lastSyncedAt: now,
-      };
-      saveLocalVault(nextVault);
-      return nextVault;
-    });
+    const usesOnlySyntheticFallbackNb =
+      imported.notebooks.length === 1 &&
+      imported.notebooks[0].id.startsWith('nb-imp-') &&
+      !imported.notes.some((n) => n.tags.includes('google-keep') || n.tags.includes('whatsapp'));
 
-    try {
-      await Promise.all(
-        createdNotes.map((n) =>
-          fetch(`${getApiBase()}/api/notes`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(n),
-          })
-        )
-      );
-      setSaveState('saved');
-    } catch {
-      setSaveState('offline');
+    if (usesOnlySyntheticFallbackNb) {
+      const targetNotebookId = await ensureTargetNotebookId(now);
+      if (!targetNotebookId) return;
+      const minOrder = getMinOrderIndex();
+      const createdNotes: Note[] = imported.notes.map((n, idx) => ({
+        ...n,
+        notebookId: targetNotebookId,
+        orderIndex: minOrder - (idx + 1) * 10,
+      }));
+
+      if (activeView.type === 'trash' || activeView.type === 'archived') {
+        setActiveView({ type: 'all' });
+      }
+      setSelectedNoteId(createdNotes[0].id);
+      setIsEditing(false);
+      setMobileShowEditor(true);
+      setSaveState('saving');
+
+      if (user) {
+        try {
+          await Promise.all(createdNotes.map((n) => createFirestoreNote(user.uid, n)));
+          setSaveState('saved');
+          setActionToast(`${createdNotes.length} nota(s) importada(s)!`);
+        } catch (err) {
+          setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
+        }
+        return;
+      }
+
+      setVault((prev) => {
+        const nextVault: VaultData = {
+          ...prev,
+          notes: [...createdNotes, ...prev.notes],
+          lastSyncedAt: now,
+        };
+        saveLocalVault(nextVault);
+        return nextVault;
+      });
+
+      try {
+        await Promise.all(
+          createdNotes.map((n) =>
+            fetch(`${getApiBase()}/api/notes`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(n),
+            })
+          )
+        );
+        setSaveState('saved');
+      } catch {
+        setSaveState('offline');
+      }
+      setActionToast(`${createdNotes.length} nota(s) importada(s)!`);
+      return;
     }
+
+    await handleImportVault(imported);
+    setSelectedNoteId(imported.notes[0].id);
+    setIsEditing(false);
+    setMobileShowEditor(true);
+    setActionToast(`${imported.notes.length} nota(s) importada(s)!`);
   }
 
   function handleSelectInternalNote(targetId: string) {
@@ -1980,6 +2015,8 @@ export default function App() {
         activeView.type === 'trash' ||
         activeView.type === 'archived' ||
         activeView.type === 'alltasks' ||
+        (activeView.type === 'inbox' &&
+          !((inboxNotebookId && target.notebookId === inboxNotebookId) || target.tags.includes('inbox'))) ||
         (activeView.type === 'notebook' && target.notebookId !== activeView.notebookId) ||
         (activeView.type === 'favorites' && !target.isFavorite) ||
         (activeView.type === 'tasks' && !target.hasChecklist) ||
@@ -2160,9 +2197,20 @@ export default function App() {
         run: () => setIsScratchpadOpen(true),
       },
       {
+        id: 'open-inbox',
+        label: 'Ir para Caixa de entrada',
+        hint: 'Notas principais',
+        run: () => {
+          setActiveView({ type: 'inbox' });
+          setIsEditing(false);
+          setMobileShowEditor(false);
+          setKanbanShowEditor(false);
+        },
+      },
+      {
         id: 'import-apps',
-        label: 'Importar do Evernote, Obsidian ou Notion',
-        hint: '.enex / .zip / .md',
+        label: 'Importar do Keep, WhatsApp, Evernote ou Notion',
+        hint: '.json / .txt / .enex / .zip',
         run: () => {
           setDesktopModalTab('import');
           setIsDesktopModalOpen(true);
@@ -2662,6 +2710,7 @@ export default function App() {
                 onOpenEncryptModal={(mode, targetNote, currentPlainHtml) =>
                   setEncryptModalTarget({ mode, note: targetNote, currentPlainHtml })
                 }
+                onOpenFloatingNote={(id) => setFloatingNoteId(id)}
                 onMobileBack={() => {
                   setIsFocusMode(false);
                   setMobileShowEditor(false);
@@ -2740,6 +2789,7 @@ export default function App() {
 
       <EditNotebookModal
         notebook={editingNotebook}
+        allNotebooks={vault.notebooks}
         onClose={() => setEditingNotebook(null)}
         onSave={handleUpdateNotebookFull}
         onDuplicate={handleDuplicateNotebook}
@@ -2873,6 +2923,21 @@ export default function App() {
         onCreateSampleNote={handleCreateWelcomeSampleNote}
         onStartEmpty={handleDismissWelcomeModal}
         onClose={handleDismissWelcomeModal}
+      />
+
+      <FloatingNoteWindow
+        note={
+          floatingNoteId
+            ? vault.notes.find((n) => n.id === floatingNoteId && !n.isTrashed) ?? null
+            : null
+        }
+        onClose={() => setFloatingNoteId(null)}
+        onOpenNote={(id) => {
+          handleSelectInternalNote(id);
+          if (prefs.viewLayout === 'kanban') {
+            setKanbanShowEditor(true);
+          }
+        }}
       />
 
       {isPinLocked && <PinLockScreen onUnlock={() => setIsPinLocked(false)} />}
