@@ -8,6 +8,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
+import { Bell } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CommandPaletteModal,
@@ -30,6 +31,11 @@ import {
   PinLockScreen,
   ShortcutsModal,
 } from './components/PrivacyAndShortcutsModals';
+import {
+  AllTasksPane,
+  FlashcardsModal,
+  toggleChecklistItemInHtml,
+} from './components/ProductivityToolsModal';
 import { RichEditor } from './components/RichEditor';
 import { Sidebar } from './components/Sidebar';
 import {
@@ -94,20 +100,28 @@ import {
   saveLocalVault,
   saveSyncServerUrl,
 } from './utils/noteHelpers';
-import { getNoteTemplate, type NoteTemplateId } from './utils/noteTemplates';
+import {
+  applyTemplateVariables,
+  getNoteTemplate,
+  type NoteTemplateId,
+} from './utils/noteTemplates';
 import {
   ACCENT_PALETTES,
   type CustomUserTemplate,
   deleteCustomTemplate,
+  deleteSavedSearch,
   hasSeenWelcomeModal,
   loadCustomTemplates,
   loadLastSession,
   loadRecentNoteIds,
+  loadSavedSearches,
   loadUserPreferences,
   markWelcomeModalSeen,
   pushRecentNoteId,
   saveCustomTemplate,
   saveLastSession,
+  type SavedSearchItem,
+  saveSavedSearch,
   saveUserPreferences,
   type UserPreferences,
 } from './utils/userPrefs';
@@ -179,7 +193,13 @@ export default function App() {
   const [isScratchpadOpen, setIsScratchpadOpen] = useState(false);
   const [isAppearanceOpen, setIsAppearanceOpen] = useState(false);
   const [isWhatsNewOpen, setIsWhatsNewOpen] = useState(false);
+  const [isFlashcardsOpen, setIsFlashcardsOpen] = useState(false);
   const [recentIds, setRecentIds] = useState<string[]>(() => loadRecentNoteIds());
+  const [savedSearches, setSavedSearches] = useState<SavedSearchItem[]>(() =>
+    loadSavedSearches()
+  );
+  const [dismissedReminderKeys, setDismissedReminderKeys] = useState<string[]>([]);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [customTemplates, setCustomTemplates] = useState<CustomUserTemplate[]>(() =>
     loadCustomTemplates()
   );
@@ -252,6 +272,12 @@ export default function App() {
     const t = setTimeout(() => setActionToast(null), 3200);
     return () => clearTimeout(t);
   }, [actionToast]);
+
+  // Poll every 30s so scheduled exact-time reminders trigger automatically
+  useEffect(() => {
+    const id = setInterval(() => setNowTick(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
 
   // Warn before closing tab while remote saves are queued
   useEffect(() => {
@@ -451,7 +477,9 @@ export default function App() {
         if (note.isTrashed || note.isArchived) return false;
         if (activeView.type === 'favorites' && !note.isFavorite) return false;
         if (activeView.type === 'tasks' && !note.hasChecklist) return false;
+        if (activeView.type === 'alltasks' && !note.hasChecklist) return false;
         if (activeView.type === 'due' && !note.dueDate) return false;
+        if (activeView.type === 'reminders' && !note.reminderAt) return false;
         if (activeView.type === 'recent' && !recentOrder.has(note.id)) return false;
         if (activeView.type === 'notebook' && note.notebookId !== activeView.notebookId) return false;
         if (activeView.type === 'tag' && !note.tags.includes(activeView.tag)) return false;
@@ -480,6 +508,10 @@ export default function App() {
       if (activeView.type === 'due') {
         const dueCmp = (a.dueDate || '9999-99-99').localeCompare(b.dueDate || '9999-99-99');
         if (dueCmp !== 0) return dueCmp;
+      }
+      if (activeView.type === 'reminders') {
+        const remCmp = (a.reminderAt || '9999-99-99').localeCompare(b.reminderAt || '9999-99-99');
+        if (remCmp !== 0) return remCmp;
       }
       if (activeView.type !== 'trash' && activeView.type !== 'archived') {
         const aPin = Boolean(a.isPinned);
@@ -711,6 +743,7 @@ export default function App() {
         isLocked: Boolean(noteToSave.isLocked),
         isTrashed: noteToSave.isTrashed,
         dueDate: noteToSave.dueDate ?? null,
+        reminderAt: noteToSave.reminderAt ?? null,
         recurrence: noteToSave.recurrence ?? null,
         priority: noteToSave.priority ?? null,
         wordGoal: noteToSave.wordGoal ?? null,
@@ -866,7 +899,11 @@ export default function App() {
     const now = new Date().toISOString();
     const customMatch = customTemplates.find((t) => t.id === templateId);
     const tpl = customMatch || getNoteTemplate(templateId as NoteTemplateId);
-    const cleanHtml = sanitizeHtml(tpl.contentHtml);
+    const resolvedTitle = applyTemplateVariables(tpl.defaultTitle, tpl.defaultTitle);
+    const resolvedHtml = applyTemplateVariables(tpl.contentHtml, resolvedTitle, {
+      escapeForHtml: true,
+    });
+    const cleanHtml = sanitizeHtml(resolvedHtml);
     const plainText = htmlToPlainText(cleanHtml);
     const targetNotebookId = await ensureTargetNotebookId(now);
     if (!targetNotebookId) return;
@@ -879,7 +916,7 @@ export default function App() {
     const newNote: Note = {
       id: `note-${crypto.randomUUID()}`,
       notebookId: targetNotebookId,
-      title: tpl.defaultTitle,
+      title: resolvedTitle,
       contentHtml: cleanHtml,
       contentText: plainText,
       tags: mergedTags,
@@ -1942,10 +1979,12 @@ export default function App() {
       const hiddenInCurrentView =
         activeView.type === 'trash' ||
         activeView.type === 'archived' ||
+        activeView.type === 'alltasks' ||
         (activeView.type === 'notebook' && target.notebookId !== activeView.notebookId) ||
         (activeView.type === 'favorites' && !target.isFavorite) ||
         (activeView.type === 'tasks' && !target.hasChecklist) ||
         (activeView.type === 'due' && !target.dueDate) ||
+        (activeView.type === 'reminders' && !target.reminderAt) ||
         (activeView.type === 'tag' && !target.tags.includes(activeView.tag));
       if (hiddenInCurrentView) {
         setActiveView({ type: 'all' });
@@ -1956,6 +1995,97 @@ export default function App() {
     setSelectedNoteId(targetId);
     setIsEditing(false);
     setMobileShowEditor(true);
+  }
+
+  function handleToggleTaskInNote(noteId: string, checkboxIndex: number, nextChecked: boolean) {
+    const target = vault.notes.find((n) => n.id === noteId);
+    if (!target || target.isLocked) return;
+    const nextHtml = toggleChecklistItemInHtml(target.contentHtml, checkboxIndex, nextChecked);
+    const nextText = htmlToPlainText(nextHtml);
+    handleUpdateNote(noteId, {
+      contentHtml: nextHtml,
+      contentText: nextText,
+      hasChecklist: nextHtml.includes('type="checkbox"') || nextHtml.includes("type='checkbox'"),
+    });
+  }
+
+  const isCurrentSearchSaved = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q && quickFilter === 'none') return false;
+    return savedSearches.some(
+      (s) =>
+        s.query.trim().toLowerCase() === q &&
+        (s.quickFilter || 'none') === quickFilter &&
+        JSON.stringify(s.view || { type: 'all' }) === JSON.stringify(activeView)
+    );
+  }, [savedSearches, searchQuery, quickFilter, activeView]);
+
+  function handleSaveCurrentSearch() {
+    const q = searchQuery.trim();
+    if (!q && quickFilter === 'none') return;
+    const quickLabels: Record<QuickSearchFilter, string> = {
+      none: '',
+      priority: 'Prioridade',
+      image: 'Com imagem',
+      link: 'Com link',
+      untagged: 'Sem tag',
+      today: 'Editadas hoje',
+      overdue: 'Atrasadas',
+    };
+    const parts: string[] = [];
+    if (q) parts.push(`"${q}"`);
+    if (quickFilter !== 'none') parts.push(quickLabels[quickFilter]);
+    const label = parts.join(' · ') || 'Busca salva';
+    const nextList = saveSavedSearch({
+      id: `ss-${crypto.randomUUID().slice(0, 8)}`,
+      label,
+      query: q,
+      quickFilter,
+      view: activeView,
+    });
+    setSavedSearches(nextList);
+    setActionToast('Busca salva na barra lateral!');
+  }
+
+  function handleApplySavedSearch(item: SavedSearchItem) {
+    setActiveView(item.view || { type: 'all' });
+    setSearchQuery(item.query);
+    setQuickFilter((item.quickFilter as QuickSearchFilter) || 'none');
+    setIsEditing(false);
+    setMobileShowEditor(false);
+    setKanbanShowEditor(false);
+  }
+
+  function handleDeleteSavedSearch(id: string) {
+    setSavedSearches(deleteSavedSearch(id));
+  }
+
+  const dueReminders = useMemo(() => {
+    return vault.notes
+      .filter((n) => {
+        if (n.isTrashed || n.isArchived || !n.reminderAt) return false;
+        const ts = new Date(n.reminderAt).getTime();
+        if (Number.isNaN(ts) || ts > nowTick) return false;
+        const key = `${n.id}:${n.reminderAt}`;
+        return !dismissedReminderKeys.includes(key);
+      })
+      .sort((a, b) => (a.reminderAt || '').localeCompare(b.reminderAt || ''));
+  }, [vault.notes, nowTick, dismissedReminderKeys]);
+
+  function handleSnoozeReminder(note: Note) {
+    const next = new Date(Date.now() + 60 * 60 * 1000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const localIso = `${next.getFullYear()}-${pad(next.getMonth() + 1)}-${pad(
+      next.getDate()
+    )}T${pad(next.getHours())}:${pad(next.getMinutes())}`;
+    handleUpdateNote(note.id, { reminderAt: localIso });
+    setActionToast('Lembrete adiado em 1 hora.');
+  }
+
+  function handleDismissReminder(note: Note) {
+    if (!note.reminderAt) return;
+    const key = `${note.id}:${note.reminderAt}`;
+    setDismissedReminderKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
   }
 
   function handleUpdateEmailSchedule(next: EmailBackupSchedule) {
@@ -2055,6 +2185,34 @@ export default function App() {
             simpleMode: !prefs.simpleMode,
             ...(!prefs.simpleMode && prefs.viewLayout === 'kanban' ? { viewLayout: 'list' } : {}),
           }),
+      },
+      {
+        id: 'all-tasks',
+        label: 'Abrir Todas as Tarefas (Checklist consolidada)',
+        hint: 'Produtividade',
+        run: () => {
+          setActiveView({ type: 'alltasks' });
+          setIsEditing(false);
+          setMobileShowEditor(false);
+          setKanbanShowEditor(false);
+        },
+      },
+      {
+        id: 'reminders-view',
+        label: 'Ver Notas com Lembretes Programados',
+        hint: 'Agenda',
+        run: () => {
+          setActiveView({ type: 'reminders' });
+          setIsEditing(false);
+          setMobileShowEditor(false);
+          setKanbanShowEditor(false);
+        },
+      },
+      {
+        id: 'flashcards',
+        label: 'Abrir Revisão em Flashcards',
+        hint: 'Estudo ativo',
+        run: () => setIsFlashcardsOpen(true),
       },
       {
         id: 'open-welcome',
@@ -2222,6 +2380,41 @@ export default function App() {
         </div>
       )}
 
+      {dueReminders.length > 0 && (
+        <div className="px-4 py-2 bg-amber-50 dark:bg-amber-950/45 border-b border-amber-200 dark:border-amber-900 text-xs text-amber-950 dark:text-amber-100 flex flex-wrap items-center justify-between gap-2 shrink-0 print:hidden">
+          <div className="flex items-center gap-2 min-w-0">
+            <Bell className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <span className="truncate">
+              <strong>Lembrete:</strong> {dueReminders[0].title.trim() || 'Nota sem título'}
+              {dueReminders.length > 1 ? ` (+${dueReminders.length - 1} pendente(s))` : ''}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleSelectInternalNote(dueReminders[0].id)}
+              className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+            >
+              Abrir nota
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSnoozeReminder(dueReminders[0])}
+              className="px-2.5 py-1 rounded border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 font-medium"
+            >
+              Adiar 1h
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDismissReminder(dueReminders[0])}
+              className="px-2 py-1 text-amber-700 dark:text-amber-300 hover:underline"
+            >
+              Dispensar
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="flex-1 min-h-0 flex overflow-hidden print:block print:overflow-visible">
         {!isFocusMode && (
           <>
@@ -2266,6 +2459,10 @@ export default function App() {
               onOpenDailyNote={handleOpenDailyNote}
               onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
               onOpenKnowledgeGraph={() => setIsKnowledgeGraphOpen(true)}
+              onOpenFlashcards={() => setIsFlashcardsOpen(true)}
+              savedSearches={savedSearches}
+              onApplySavedSearch={handleApplySavedSearch}
+              onDeleteSavedSearch={handleDeleteSavedSearch}
               onSyncNow={() => {
                 if (!user) syncWithLocalOrSelfHostedServer();
               }}
@@ -2295,7 +2492,20 @@ export default function App() {
           </>
         )}
 
-        {prefs.viewLayout === 'kanban' && !prefs.simpleMode && !kanbanShowEditor && !isFocusMode ? (
+        {activeView.type === 'alltasks' && !isFocusMode ? (
+          <AllTasksPane
+            notes={vault.notes}
+            notebooks={vault.notebooks}
+            onToggleTask={handleToggleTaskInNote}
+            onOpenNote={(id) => {
+              setActiveView({ type: 'tasks' });
+              setSelectedNoteId(id);
+              setIsEditing(false);
+              setMobileShowEditor(true);
+            }}
+            onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
+          />
+        ) : prefs.viewLayout === 'kanban' && !prefs.simpleMode && !kanbanShowEditor && !isFocusMode ? (
           <KanbanBoard
             notes={filteredNotes}
             notebooks={vault.notebooks}
@@ -2373,6 +2583,8 @@ export default function App() {
                     onBatchRestore={handleBatchRestore}
                     onDropImportFiles={handleImportTextFiles}
                     onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
+                    onSaveCurrentSearch={handleSaveCurrentSearch}
+                    isCurrentSearchSaved={isCurrentSearchSaved}
                     searchInputRef={searchInputRef}
                   />
                 </div>
@@ -2599,6 +2811,20 @@ export default function App() {
         notebooks={vault.notebooks}
         selectedNoteId={selectedNoteId}
         onSelectNote={(id) => {
+          handleSelectInternalNote(id);
+          if (prefs.viewLayout === 'kanban') {
+            setKanbanShowEditor(true);
+          }
+        }}
+      />
+
+      <FlashcardsModal
+        isOpen={isFlashcardsOpen}
+        onClose={() => setIsFlashcardsOpen(false)}
+        notes={vault.notes}
+        notebooks={vault.notebooks}
+        selectedNote={selectedNote}
+        onOpenNote={(id) => {
           handleSelectInternalNote(id);
           if (prefs.viewLayout === 'kanban') {
             setKanbanShowEditor(true);

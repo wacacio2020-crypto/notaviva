@@ -26,6 +26,7 @@ export interface Note {
   hasChecklist: boolean;
   orderIndex?: number;
   dueDate?: string | null;
+  reminderAt?: string | null;
   recurrence?: NoteRecurrence | null;
   priority?: NotePriority | null;
   wordGoal?: number | null;
@@ -43,7 +44,9 @@ export type ActiveView =
   | { type: 'all' }
   | { type: 'favorites' }
   | { type: 'tasks' }
+  | { type: 'alltasks' }
   | { type: 'due' }
+  | { type: 'reminders' }
   | { type: 'recent' }
   | { type: 'archived' }
   | { type: 'trash' }

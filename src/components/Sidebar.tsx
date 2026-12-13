@@ -1,6 +1,8 @@
 import {
   Archive,
   BarChart3,
+  Bell,
+  Bookmark,
   BookOpen,
   CalendarClock,
   CalendarDays,
@@ -16,6 +18,8 @@ import {
   Hash,
   History,
   Keyboard,
+  Layers,
+  ListChecks,
   Lock,
   LogIn,
   LogOut,
@@ -39,8 +43,9 @@ import type { User } from 'firebase/auth';
 import React, { useMemo, useRef, useState } from 'react';
 import type { ActiveView, Note, Notebook } from '../types';
 import { exportNotebookZip, hasPrivacyPin } from '../utils/noteExtras';
+import { getChecklistProgress } from '../utils/noteHelpers';
 import { NOTE_TEMPLATES, type NoteTemplateId } from '../utils/noteTemplates';
-import type { CustomUserTemplate } from '../utils/userPrefs';
+import type { CustomUserTemplate, SavedSearchItem } from '../utils/userPrefs';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
@@ -73,6 +78,10 @@ interface SidebarProps {
   onOpenDailyNote: () => void;
   onOpenCommandPalette: () => void;
   onOpenKnowledgeGraph: () => void;
+  onOpenFlashcards: () => void;
+  savedSearches: SavedSearchItem[];
+  onApplySavedSearch: (item: SavedSearchItem) => void;
+  onDeleteSavedSearch: (id: string) => void;
   onSyncNow: () => void;
   isSyncing: boolean;
   isDark: boolean;
@@ -115,6 +124,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenDailyNote,
   onOpenCommandPalette,
   onOpenKnowledgeGraph,
+  onOpenFlashcards,
+  savedSearches,
+  onApplySavedSearch,
+  onDeleteSavedSearch,
   onSyncNow,
   isSyncing,
   isDark,
@@ -136,7 +149,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const allCount = activeNotes.length;
   const favCount = activeNotes.filter((n) => n.isFavorite).length;
   const tasksCount = activeNotes.filter((n) => n.hasChecklist).length;
+  const pendingTasksCount = useMemo(() => {
+    let pending = 0;
+    for (const n of activeNotes) {
+      if (!n.hasChecklist) continue;
+      const p = getChecklistProgress(n.contentHtml);
+      if (p) pending += Math.max(0, p.total - p.done);
+    }
+    return pending;
+  }, [activeNotes]);
   const dueCount = activeNotes.filter((n) => Boolean(n.dueDate)).length;
+  const remindersCount = activeNotes.filter((n) => Boolean(n.reminderAt)).length;
   const recentCount = recentIds.filter((id) => activeNotes.some((n) => n.id === id)).length;
   const archivedCount = notes.filter((n) => !n.isTrashed && n.isArchived).length;
   const trashCount = notes.filter((n) => n.isTrashed).length;
@@ -472,6 +495,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <>
               <button
                 type="button"
+                onClick={() => selectAndClose({ type: 'alltasks' })}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap ${
+                  activeView.type === 'alltasks'
+                    ? 'bg-emerald-50 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 truncate">
+                  <ListChecks className="w-4 h-4 shrink-0 opacity-80" />
+                  <span className="truncate">Todas as Tarefas</span>
+                </span>
+                <span className="text-xs font-mono tabular-nums opacity-70">
+                  {pendingTasksCount}
+                </span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => selectAndClose({ type: 'due' })}
                 className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap ${
                   activeView.type === 'due'
@@ -484,6 +525,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span className="truncate">Prazos</span>
                 </span>
                 <span className="text-xs font-mono tabular-nums opacity-70">{dueCount}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => selectAndClose({ type: 'reminders' })}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap ${
+                  activeView.type === 'reminders'
+                    ? 'bg-emerald-50 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 truncate">
+                  <Bell className="w-4 h-4 shrink-0 opacity-80" />
+                  <span className="truncate">Lembretes</span>
+                </span>
+                <span className="text-xs font-mono tabular-nums opacity-70">{remindersCount}</span>
               </button>
 
               <button
@@ -520,6 +577,46 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="text-xs font-mono tabular-nums opacity-70">{trashCount}</span>
           </button>
         </nav>
+
+        {/* Saved Searches Section */}
+        {!simpleMode && savedSearches.length > 0 && (
+          <div>
+            <div className="flex items-center justify-between px-3 mb-1.5">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Buscas salvas
+              </span>
+            </div>
+            <div className="space-y-0.5">
+              {savedSearches.map((item) => (
+                <div
+                  key={item.id}
+                  className="group flex items-center justify-between px-3 py-1.5 rounded-lg text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/70 transition-colors"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onApplySavedSearch(item);
+                      onCloseMobile();
+                    }}
+                    className="flex items-center gap-2 flex-1 min-w-0 text-left"
+                  >
+                    <Bookmark className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <span className="truncate font-medium">{item.label}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteSavedSearch(item.id)}
+                    title="Remover busca salva"
+                    aria-label="Remover busca salva"
+                    className="opacity-60 md:opacity-0 md:group-hover:opacity-100 p-1 rounded text-slate-400 hover:text-red-600 shrink-0"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Notebooks Section */}
         <div>
@@ -757,7 +854,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         ) : (
           /* Compact Productivity & Customization Strip */
-          <div className="grid grid-cols-6 gap-1">
+          <div className="grid grid-cols-7 gap-1">
             <button
               type="button"
               onClick={() => {
@@ -768,6 +865,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
             >
               <NotebookPen className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenFlashcards();
+                onCloseMobile();
+              }}
+              title="Revisão em Flashcards"
+              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+            >
+              <Layers className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"

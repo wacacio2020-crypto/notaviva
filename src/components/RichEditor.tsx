@@ -11,8 +11,10 @@ import {
   ArrowRightLeft,
   ArrowUp,
   AudioLines,
+  Bell,
   Bold,
   CalendarClock,
+  CalendarPlus,
   Check,
   CheckSquare,
   ChevronDown,
@@ -120,6 +122,63 @@ import {
 import type { EditorFontFamily, EditorLineHeight } from '../utils/userPrefs';
 import { NoteRichPreviews } from './RichBlocksViewer';
 import { PomodoroWidget } from './WorkspaceExtrasModals';
+
+function formatGCalUtc(date: Date): string {
+  return date
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d{3}Z$/, 'Z');
+}
+
+function buildGoogleCalendarUrl(note: Note): string {
+  const title = note.title.trim() || 'Nota do NotaViva';
+  const details = (note.contentText || '').trim().slice(0, 650);
+
+  let dates = '';
+  if (note.reminderAt) {
+    const start = new Date(note.reminderAt);
+    if (!Number.isNaN(start.getTime())) {
+      const end = new Date(start.getTime() + 60 * 60 * 1000);
+      dates = `${formatGCalUtc(start)}/${formatGCalUtc(end)}`;
+    }
+  }
+
+  if (!dates && note.dueDate) {
+    const [y, m, d] = note.dueDate.split('-').map(Number);
+    if (y && m && d) {
+      const startDay = new Date(Date.UTC(y, m - 1, d));
+      const nextDay = new Date(Date.UTC(y, m - 1, d + 1));
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const fmt = (dt: Date) =>
+        `${dt.getUTCFullYear()}${pad(dt.getUTCMonth() + 1)}${pad(dt.getUTCDate())}`;
+      dates = `${fmt(startDay)}/${fmt(nextDay)}`;
+    }
+  }
+
+  if (!dates) {
+    const now = new Date();
+    const start = new Date(now.getTime() + 60 * 60 * 1000);
+    start.setMinutes(0, 0, 0);
+    const end = new Date(start.getTime() + 60 * 60 * 1000);
+    dates = `${formatGCalUtc(start)}/${formatGCalUtc(end)}`;
+  }
+
+  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(
+    title
+  )}&dates=${encodeURIComponent(dates)}&details=${encodeURIComponent(details)}`;
+}
+
+function formatReminderChip(reminderAt: string): { label: string; isDue: boolean } | null {
+  const d = new Date(reminderAt);
+  if (Number.isNaN(d.getTime())) return null;
+  const label = new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d);
+  return { label, isDue: d.getTime() <= Date.now() };
+}
 
 interface RichEditorProps {
   note: Note | null;
@@ -3507,8 +3566,8 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                   </button>
                 ))}
 
-              {/* Priority & Due Date / Recurrence Controls */}
-              {!note.isTrashed && (canEdit || note.dueDate || note.priority) && (
+              {/* Priority, Due Date, Reminder & Google Calendar Controls */}
+              {!note.isTrashed && (canEdit || note.dueDate || note.reminderAt || note.priority) && (
                 <div className="ml-auto flex flex-wrap items-center gap-1.5 text-xs print:hidden">
                   {canEdit ? (
                     <select
@@ -3568,7 +3627,8 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                                 dueDate: e.target.value ? e.target.value : null,
                               })
                             }
-                            aria-label="Data de prazo ou lembrete"
+                            aria-label="Data de prazo"
+                            title="Definir data de prazo"
                             className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-[11px] focus:outline-none focus:border-emerald-600"
                           />
                           {note.dueDate && (
@@ -3636,6 +3696,74 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                         )
                       )}
                     </>
+                  )}
+
+                  {(canEdit || note.reminderAt) && (
+                    <div className="inline-flex items-center gap-1">
+                      <Bell
+                        className={`w-3.5 h-3.5 ${
+                          note.reminderAt ? 'text-amber-500' : 'text-slate-400'
+                        }`}
+                      />
+                      {canEdit ? (
+                        <>
+                          <input
+                            type="datetime-local"
+                            value={note.reminderAt || ''}
+                            onChange={(e) =>
+                              onUpdateNote(note.id, {
+                                reminderAt: e.target.value ? e.target.value : null,
+                              })
+                            }
+                            aria-label="Lembrete com data e hora exata"
+                            title="Definir lembrete com data e hora exata"
+                            className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-[11px] focus:outline-none focus:border-emerald-600"
+                          />
+                          {note.reminderAt && (
+                            <button
+                              type="button"
+                              onClick={() => onUpdateNote(note.id, { reminderAt: null })}
+                              title="Remover lembrete"
+                              aria-label="Remover lembrete"
+                              className="p-0.5 text-slate-400 hover:text-red-600"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        (() => {
+                          const chip = note.reminderAt
+                            ? formatReminderChip(note.reminderAt)
+                            : null;
+                          if (!chip) return null;
+                          return (
+                            <span
+                              className={`px-2 py-0.5 rounded font-semibold text-[11px] ${
+                                chip.isDue
+                                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                  : 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
+                              }`}
+                            >
+                              Lembrete: {chip.label}
+                            </span>
+                          );
+                        })()
+                      )}
+                    </div>
+                  )}
+
+                  {!note.isLocked && (canEdit || note.dueDate || note.reminderAt) && (
+                    <a
+                      href={buildGoogleCalendarUrl(note)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Criar evento no Google Agenda com o título, data/hora e resumo desta nota"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300 text-[11px] font-medium transition-colors"
+                    >
+                      <CalendarPlus className="w-3 h-3 text-emerald-600" />
+                      <span>Google Agenda</span>
+                    </a>
                   )}
                 </div>
               )}

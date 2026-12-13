@@ -184,6 +184,7 @@ function normalizeNoteInput(raw: Record<string, unknown>, existing?: Note): Note
     .slice(0, 20);
 
   const dueRaw = typeof raw.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.dueDate) ? raw.dueDate : raw.dueDate === null ? null : existing?.dueDate ?? null;
+  const reminderRaw = typeof raw.reminderAt === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(raw.reminderAt) ? raw.reminderAt : raw.reminderAt === null ? null : existing?.reminderAt ?? null;
   const recRaw = raw.recurrence === 'weekly' || raw.recurrence === 'monthly' ? raw.recurrence : raw.recurrence === null ? null : existing?.recurrence ?? null;
   const prioRaw = raw.priority === 'high' || raw.priority === 'medium' || raw.priority === 'low' ? raw.priority : raw.priority === null ? null : existing?.priority ?? null;
   const wordGoalRaw = typeof raw.wordGoal === 'number' && Number.isFinite(raw.wordGoal) && raw.wordGoal >= 0 ? Math.round(raw.wordGoal) : raw.wordGoal === null ? null : existing?.wordGoal ?? null;
@@ -203,6 +204,7 @@ function normalizeNoteInput(raw: Record<string, unknown>, existing?: Note): Note
     hasChecklist: contentHtml.includes('type="checkbox"') || contentHtml.includes("type='checkbox'"),
     orderIndex: typeof raw.orderIndex === 'number' && Number.isFinite(raw.orderIndex) ? raw.orderIndex : existing?.orderIndex,
     dueDate: dueRaw,
+    reminderAt: reminderRaw,
     recurrence: recRaw,
     priority: prioRaw,
     wordGoal: wordGoalRaw,

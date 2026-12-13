@@ -50,6 +50,12 @@ function sanitizeDueDate(val: unknown): string | null {
   return typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val) ? val : null;
 }
 
+function sanitizeReminderAt(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  return trimmed.length > 0 && trimmed.length <= 40 ? trimmed : null;
+}
+
 function sanitizeRecurrence(val: unknown): NoteRecurrence | null {
   return val === 'weekly' || val === 'monthly' ? val : null;
 }
@@ -142,6 +148,7 @@ export function subscribeToUserVault(
           hasChecklist: Boolean(data.hasChecklist),
           orderIndex: typeof data.orderIndex === 'number' ? data.orderIndex : undefined,
           dueDate: sanitizeDueDate(data.dueDate),
+          reminderAt: sanitizeReminderAt(data.reminderAt),
           recurrence: sanitizeRecurrence(data.recurrence),
           priority: sanitizePriority(data.priority),
           wordGoal: sanitizeWordGoal(data.wordGoal),
@@ -255,6 +262,7 @@ export async function createFirestoreNote(uid: string, note: Note): Promise<void
       hasChecklist: cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
       orderIndex: typeof note.orderIndex === 'number' ? note.orderIndex : Date.now(),
       dueDate: sanitizeDueDate(note.dueDate),
+      reminderAt: sanitizeReminderAt(note.reminderAt),
       recurrence: sanitizeRecurrence(note.recurrence),
       priority: sanitizePriority(note.priority),
       wordGoal: sanitizeWordGoal(note.wordGoal),
@@ -284,6 +292,7 @@ export async function updateFirestoreNote(uid: string, note: Note): Promise<void
       isTrashed: Boolean(note.isTrashed),
       hasChecklist: cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
       dueDate: sanitizeDueDate(note.dueDate),
+      reminderAt: sanitizeReminderAt(note.reminderAt),
       recurrence: sanitizeRecurrence(note.recurrence),
       priority: sanitizePriority(note.priority),
       wordGoal: sanitizeWordGoal(note.wordGoal),
@@ -448,6 +457,7 @@ export async function migrateLocalVaultToFirestore(uid: string, localVault: Vaul
           hasChecklist: cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
           orderIndex: typeof note.orderIndex === 'number' ? note.orderIndex : Date.now(),
           dueDate: sanitizeDueDate(note.dueDate),
+          reminderAt: sanitizeReminderAt(note.reminderAt),
           recurrence: sanitizeRecurrence(note.recurrence),
           priority: sanitizePriority(note.priority),
           wordGoal: sanitizeWordGoal(note.wordGoal),

@@ -4,6 +4,8 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Bell,
+  Bookmark,
   CalendarClock,
   Check,
   CheckSquare,
@@ -77,6 +79,8 @@ interface NoteListPaneProps {
   onBatchRestore: (ids: string[]) => void;
   onDropImportFiles: (files: FileList) => void;
   onOpenMobileSidebar: () => void;
+  onSaveCurrentSearch?: () => void;
+  isCurrentSearchSaved?: boolean;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
 }
 
@@ -117,6 +121,8 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   onBatchRestore,
   onDropImportFiles,
   onOpenMobileSidebar,
+  onSaveCurrentSearch,
+  isCurrentSearchSaved = false,
   searchInputRef,
 }) => {
   const [draggedNoteId, setDraggedNoteId] = useState<string | null>(null);
@@ -150,10 +156,11 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   const visibleSelectedIds = selectedIds.filter((id) => notes.some((n) => n.id === id));
 
   const globalTasksStats = useMemo(() => {
-    if (activeView.type !== 'tasks') return null;
+    if (activeView.type === 'trash') return null;
     let done = 0;
     let total = 0;
     for (const n of notes) {
+      if (!n.hasChecklist) continue;
       const p = getChecklistProgress(n.contentHtml);
       if (p) {
         done += p.done;
@@ -171,7 +178,9 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   let viewTitle = 'Todas as Notas';
   if (activeView.type === 'favorites') viewTitle = 'Favoritas';
   else if (activeView.type === 'tasks') viewTitle = 'Com Tarefas';
+  else if (activeView.type === 'alltasks') viewTitle = 'Todas as Tarefas';
   else if (activeView.type === 'due') viewTitle = 'Prazos';
+  else if (activeView.type === 'reminders') viewTitle = 'Lembretes';
   else if (activeView.type === 'recent') viewTitle = 'Recentes';
   else if (activeView.type === 'archived') viewTitle = 'Arquivo';
   else if (activeView.type === 'trash') viewTitle = 'Lixeira';
@@ -371,18 +380,39 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Buscar notas (Ctrl+K)..."
-            className="w-full pl-9 pr-8 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 transition-colors"
+            className="w-full pl-9 pr-14 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 transition-colors"
           />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => onSearchChange('')}
-              aria-label="Limpar busca"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+          <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+            {(searchQuery.trim() || quickFilter !== 'none') && onSaveCurrentSearch && !simpleMode && (
+              <button
+                type="button"
+                onClick={onSaveCurrentSearch}
+                title={
+                  isCurrentSearchSaved
+                    ? 'Busca salva na barra lateral'
+                    : 'Salvar esta busca na barra lateral'
+                }
+                aria-label="Salvar busca na barra lateral"
+                className={`p-1 rounded transition-colors ${
+                  isCurrentSearchSaved
+                    ? 'text-amber-500'
+                    : 'text-slate-400 hover:text-amber-500'
+                }`}
+              >
+                <Bookmark className={`w-3.5 h-3.5 ${isCurrentSearchSaved ? 'fill-amber-500' : ''}`} />
+              </button>
+            )}
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                aria-label="Limpar busca"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Quick Search Filter Chips */}
@@ -531,7 +561,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
         {globalTasksStats && (
           <div className="pt-1 space-y-1">
             <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
-              <span>Progresso geral das tarefas</span>
+              <span>Tarefas desta lista</span>
               <span className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
                 {globalTasksStats.done}/{globalTasksStats.total} (
                 {Math.round((globalTasksStats.done / globalTasksStats.total) * 100)}%)
@@ -1134,6 +1164,25 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                         >
                           <CalendarClock className="w-2.5 h-2.5" />
                           <span>{dueBadge.label}</span>
+                        </span>
+                      )}
+                      {note.reminderAt && (
+                        <span
+                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                            new Date(note.reminderAt).getTime() <= Date.now()
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                              : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                          }`}
+                        >
+                          <Bell className="w-2.5 h-2.5" />
+                          <span>
+                            {new Date(note.reminderAt).toLocaleString('pt-BR', {
+                              day: '2-digit',
+                              month: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
                         </span>
                       )}
                     </div>

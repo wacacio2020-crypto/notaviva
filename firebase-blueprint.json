@@ -135,6 +135,11 @@
           "maxLength": 20,
           "description": "Data opcional de lembrete ou vencimento no formato YYYY-MM-DD"
         },
+        "reminderAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Data e hora exata opcional do lembrete em formato ISO/datetime-local"
+        },
         "recurrence": {
           "type": "string",
           "maxLength": 20,

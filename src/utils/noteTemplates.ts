@@ -71,3 +71,39 @@ export const NOTE_TEMPLATES: NoteTemplate[] = [
 export function getNoteTemplate(id?: NoteTemplateId): NoteTemplate {
   return NOTE_TEMPLATES.find((t) => t.id === id) || NOTE_TEMPLATES[0];
 }
+
+const WEEKDAYS_PT = [
+  'Domingo',
+  'Segunda-feira',
+  'Terça-feira',
+  'Quarta-feira',
+  'Quinta-feira',
+  'Sexta-feira',
+  'Sábado',
+];
+
+function escapeHtmlSnippet(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function applyTemplateVariables(
+  templateText: string,
+  titleValue = '',
+  options?: { escapeForHtml?: boolean; now?: Date }
+): string {
+  const now = options?.now ?? new Date();
+  const dateStr = now.toLocaleDateString('pt-BR');
+  const timeStr = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const weekdayStr = WEEKDAYS_PT[now.getDay()] || '';
+  const safeTitle = options?.escapeForHtml ? escapeHtmlSnippet(titleValue) : titleValue;
+
+  return templateText
+    .replace(/\{\{\s*data\s*\}\}/gi, dateStr)
+    .replace(/\{\{\s*hora\s*\}\}/gi, timeStr)
+    .replace(/\{\{\s*dia(?:\s+|_)da(?:\s+|_)semana\s*\}\}/gi, weekdayStr)
+    .replace(/\{\{\s*t[ií]tulo\s*\}\}/gi, safeTitle);
+}

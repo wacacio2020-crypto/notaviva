@@ -206,3 +206,53 @@ export function markWelcomeModalSeen(): void {
   }
 }
 
+export interface SavedSearchItem {
+  id: string;
+  label: string;
+  query: string;
+  quickFilter: string;
+  view?: ActiveView;
+}
+
+const SAVED_SEARCHES_KEY = 'notaviva_saved_searches_v1';
+
+export function loadSavedSearches(): SavedSearchItem[] {
+  try {
+    const raw = localStorage.getItem(SAVED_SEARCHES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SavedSearchItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSavedSearch(item: SavedSearchItem): SavedSearchItem[] {
+  const itemViewJson = JSON.stringify(item.view || { type: 'all' });
+  const prev = loadSavedSearches().filter(
+    (s) =>
+      !(
+        s.query === item.query &&
+        s.quickFilter === item.quickFilter &&
+        JSON.stringify(s.view || { type: 'all' }) === itemViewJson
+      )
+  );
+  const next = [item, ...prev].slice(0, 12);
+  try {
+    localStorage.setItem(SAVED_SEARCHES_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
+
+export function deleteSavedSearch(id: string): SavedSearchItem[] {
+  const next = loadSavedSearches().filter((s) => s.id !== id);
+  try {
+    localStorage.setItem(SAVED_SEARCHES_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
+
