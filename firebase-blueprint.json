@@ -191,6 +191,45 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SecurityPin": {
+      "title": "SecurityPin",
+      "description": "Hash SHA-256 do PIN de proteção da conta sincronizado entre dispositivos.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 16,
+          "pattern": "^pin$",
+          "description": "Identificador fixo do documento de PIN"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do usuário proprietário"
+        },
+        "pinHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Hash SHA-256 hexadecimal do PIN de entrada"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data de criação no servidor"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data da última atualização no servidor"
+        }
+      },
+      "required": ["id", "ownerId", "pinHash", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -201,6 +240,10 @@
     "/users/{userId}/notes/{noteId}": {
       "schema": { "$ref": "#/entities/Note" },
       "description": "Notas privadas de cada usuário autenticado"
+    },
+    "/users/{userId}/security/{securityId}": {
+      "schema": { "$ref": "#/entities/SecurityPin" },
+      "description": "Configuração de PIN hash privada sincronizada por usuário"
     }
   }
 }

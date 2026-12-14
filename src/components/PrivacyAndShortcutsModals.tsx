@@ -141,13 +141,27 @@ export const PinConfigModal: React.FC<{
   onClose: () => void;
   onLockNow: () => void;
   userLabel?: string;
+  cloudSynced?: boolean;
+  onSavePin?: (pin: string) => Promise<void>;
+  onRemovePin?: () => Promise<void>;
   autoLockMinutes: 0 | 5 | 15 | 30;
   onChangeAutoLockMinutes: (mins: 0 | 5 | 15 | 30) => void;
-}> = ({ isOpen, onClose, onLockNow, userLabel, autoLockMinutes, onChangeAutoLockMinutes }) => {
+}> = ({
+  isOpen,
+  onClose,
+  onLockNow,
+  userLabel,
+  cloudSynced = false,
+  onSavePin,
+  onRemovePin,
+  autoLockMinutes,
+  onChangeAutoLockMinutes,
+}) => {
   const [pinConfigured, setPinConfigured] = useState(() => hasPrivacyPin());
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [pinBusy, setPinBusy] = useState(false);
   const [bioSupported, setBioSupported] = useState(false);
   const [bioEnrolled, setBioEnrolled] = useState(() => hasBiometricEnrollment());
   const [bioBusy, setBioBusy] = useState(false);
@@ -156,6 +170,7 @@ export const PinConfigModal: React.FC<{
     if (!isOpen) return;
     setPinConfigured(hasPrivacyPin());
     setBioEnrolled(hasBiometricEnrollment());
+    setFeedback(null);
     isBiometricsSupported().then(setBioSupported);
   }, [isOpen]);
 
@@ -172,17 +187,49 @@ export const PinConfigModal: React.FC<{
       setFeedback('Os dois campos do PIN não coincidem.');
       return;
     }
-    await savePrivacyPin(cleaned);
-    setPinConfigured(true);
-    setNewPin('');
-    setConfirmPin('');
-    setFeedback('PIN configurado! Ele será pedido ao entrar neste caderno na web e no app Android.');
+    setPinBusy(true);
+    setFeedback(null);
+    try {
+      if (onSavePin) {
+        await onSavePin(cleaned);
+      } else {
+        await savePrivacyPin(cleaned);
+      }
+      setPinConfigured(true);
+      setNewPin('');
+      setConfirmPin('');
+      setFeedback(
+        cloudSynced
+          ? 'PIN sincronizado na sua conta Google! Ele será pedido em todos os aparelhos (Web e Android), inclusive ao clicar em Entrar com Google.'
+          : 'PIN configurado! Ele será pedido ao entrar neste caderno na web e no app Android.'
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Não foi possível salvar o PIN.');
+    } finally {
+      setPinBusy(false);
+    }
   }
 
-  function handleRemovePin() {
-    clearPrivacyPin();
-    setPinConfigured(false);
-    setFeedback('PIN removido.');
+  async function handleRemovePin() {
+    setPinBusy(true);
+    setFeedback(null);
+    try {
+      if (onRemovePin) {
+        await onRemovePin();
+      } else {
+        clearPrivacyPin();
+      }
+      setPinConfigured(false);
+      setFeedback(
+        cloudSynced
+          ? 'PIN removido deste aparelho e da sua conta Google.'
+          : 'PIN removido.'
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Não foi possível remover o PIN.');
+    } finally {
+      setPinBusy(false);
+    }
   }
 
   async function handleEnableBiometrics() {
@@ -233,31 +280,35 @@ export const PinConfigModal: React.FC<{
 
         <div className="p-5 space-y-4 text-xs text-slate-600 dark:text-slate-300 overflow-y-auto">
           <p className="leading-relaxed">
-            Proteja a abertura do caderno na web e no app Android com PIN e ative a biometria (digital ou rosto) para destravar a tela e notas criptografadas rapidamente neste aparelho.
+            {cloudSynced
+              ? 'Seu PIN fica protegido e sincronizado na sua conta Google: qualquer navegador ou app Android vai exigir este PIN antes de abrir suas notas, mesmo após clicar em Entrar com Google.'
+              : 'Proteja a abertura do caderno na web e no app Android com PIN e ative a biometria (digital ou rosto) para destravar a tela e notas criptografadas rapidamente neste aparelho.'}
           </p>
 
           {pinConfigured && (
             <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-300">
                 <ShieldCheck className="w-4 h-4" />
-                <span>PIN ativo</span>
+                <span>{cloudSynced ? 'PIN ativo (nuvem + aparelho)' : 'PIN ativo'}</span>
               </span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
+                  disabled={pinBusy}
                   onClick={() => {
                     onClose();
                     onLockNow();
                   }}
-                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold"
                 >
                   Trancar agora
                 </button>
                 <button
                   type="button"
-                  onClick={handleRemovePin}
+                  disabled={pinBusy}
+                  onClick={() => void handleRemovePin()}
                   title="Remover PIN"
-                  className="p-1.5 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                  className="p-1.5 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -341,9 +392,10 @@ export const PinConfigModal: React.FC<{
             {feedback && <p className="text-emerald-700 dark:text-emerald-400 font-medium">{feedback}</p>}
             <button
               type="submit"
-              className="w-full py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200 text-white font-semibold transition-colors"
+              disabled={pinBusy}
+              className="w-full py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200 text-white font-semibold transition-colors"
             >
-              {pinConfigured ? 'Atualizar PIN' : 'Ativar PIN'}
+              {pinBusy ? 'Salvando PIN...' : pinConfigured ? 'Atualizar PIN' : 'Ativar PIN'}
             </button>
           </form>
 

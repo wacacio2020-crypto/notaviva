@@ -474,6 +474,10 @@ export function computeVaultStats(vault: VaultData): VaultStatsSummary {
   };
 }
 
+export function isValidPinHash(val: unknown): val is string {
+  return typeof val === 'string' && /^[a-f0-9]{64}$/.test(val);
+}
+
 async function hashPin(pin: string): Promise<string> {
   const normalized = `nv-pin:${pin.trim()}`;
   if (typeof crypto !== 'undefined' && crypto.subtle) {
@@ -483,20 +487,35 @@ async function hashPin(pin: string): Promise<string> {
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
   }
-  return btoa(normalized);
+  throw new Error('Navegador sem suporte a criptografia WebCrypto para gerar hash do PIN.');
 }
 
-export function hasPrivacyPin(): boolean {
+export function getStoredPinHash(): string | null {
   try {
-    return Boolean(localStorage.getItem(PIN_STORAGE_KEY));
+    const raw = localStorage.getItem(PIN_STORAGE_KEY);
+    return raw && raw.trim().length > 0 ? raw.trim() : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export async function savePrivacyPin(pin: string): Promise<void> {
+export function setStoredPinHash(hash: string): void {
+  if (!isValidPinHash(hash)) return;
+  try {
+    localStorage.setItem(PIN_STORAGE_KEY, hash);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function hasPrivacyPin(): boolean {
+  return Boolean(getStoredPinHash());
+}
+
+export async function savePrivacyPin(pin: string): Promise<string> {
   const hashed = await hashPin(pin);
   localStorage.setItem(PIN_STORAGE_KEY, hashed);
+  return hashed;
 }
 
 export function clearPrivacyPin(): void {
@@ -509,7 +528,7 @@ export function clearPrivacyPin(): void {
 
 export async function verifyPrivacyPin(pin: string): Promise<boolean> {
   try {
-    const stored = localStorage.getItem(PIN_STORAGE_KEY);
+    const stored = getStoredPinHash();
     if (!stored) return true;
     const hashed = await hashPin(pin);
     return hashed === stored;

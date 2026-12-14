@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   query,
@@ -508,5 +509,69 @@ export async function migrateLocalVaultToFirestore(uid: string, localVault: Vaul
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, notesPath);
+  }
+}
+
+export function subscribeToFirestoreSecurityPin(
+  uid: string,
+  onUpdate: (pinHash: string | null) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = `users/${uid}/security/pin`;
+  const ref = doc(db, path);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      const data = snap.data();
+      const raw = typeof data?.pinHash === 'string' ? data.pinHash : '';
+      onUpdate(/^[a-f0-9]{64}$/.test(raw) ? raw : null);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (err) {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
+  );
+}
+
+export async function saveFirestoreSecurityPin(uid: string, pinHash: string): Promise<void> {
+  if (!/^[a-f0-9]{64}$/.test(pinHash)) {
+    throw new Error('Hash de PIN inválido.');
+  }
+  const path = `users/${uid}/security/pin`;
+  const ref = doc(db, path);
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        pinHash,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: 'pin',
+        ownerId: uid,
+        pinHash,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteFirestoreSecurityPin(uid: string): Promise<void> {
+  const path = `users/${uid}/security/pin`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

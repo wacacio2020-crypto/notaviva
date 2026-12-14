@@ -55,9 +55,12 @@ import {
   createFirestoreNotebook,
   deleteFirestoreNoteForever,
   deleteFirestoreNotebook,
+  deleteFirestoreSecurityPin,
   emptyTrashFirestoreNotes,
   migrateLocalVaultToFirestore,
   reorderFirestoreNotes,
+  saveFirestoreSecurityPin,
+  subscribeToFirestoreSecurityPin,
   subscribeToUserVault,
   updateFirestoreNote,
   updateFirestoreNotebook,
@@ -89,10 +92,14 @@ import {
   parseUniversalImportFiles,
 } from './utils/importers';
 import {
+  clearPrivacyPin,
   getDaysSince,
+  getStoredPinHash,
   hasPrivacyPin,
   importedHtmlToCleanBody,
+  isValidPinHash,
   savePrivacyPin,
+  setStoredPinHash,
   verifyPrivacyPin,
 } from './utils/noteExtras';
 import {
@@ -233,10 +240,14 @@ export default function App() {
   const [offerLocalMigration, setOfferLocalMigration] = useState(false);
   const [isMigrating, setIsMigrating] = useState(false);
   const [fatalFirestoreError, setFatalFirestoreError] = useState<Error | null>(null);
+  const [cloudPinCheckedForUid, setCloudPinCheckedForUid] = useState<string | null>(null);
+  const [hasCloudPin, setHasCloudPin] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const pendingSaveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const lastSavedHashRef = useRef<Map<string, string>>(new Map());
+  const unlockedViaBiometricsRef = useRef(false);
+  const lastSyncedCloudHashRef = useRef<string | null>(null);
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
 
@@ -451,6 +462,92 @@ export default function App() {
     return unsubscribe;
   }, [authReady, user, syncWithLocalOrSelfHostedServer]);
 
+  // Mode 1 Security: Sync account PIN hash from Firestore & enforce lock across all devices
+  const currentUid = user?.uid ?? null;
+  useEffect(() => {
+    if (!authReady || !currentUid) {
+      setCloudPinCheckedForUid(null);
+      setHasCloudPin(false);
+      lastSyncedCloudHashRef.current = null;
+      return;
+    }
+
+    let active = true;
+    let initialChecked = false;
+    const offlineFallbackTimer = setTimeout(() => {
+      if (active && !initialChecked) {
+        initialChecked = true;
+        setCloudPinCheckedForUid(currentUid);
+      }
+    }, 4000);
+
+    const unsubPin = subscribeToFirestoreSecurityPin(
+      currentUid,
+      (cloudPinHash) => {
+        if (!active) return;
+        clearTimeout(offlineFallbackTimer);
+        const prevCloudHash = lastSyncedCloudHashRef.current;
+        lastSyncedCloudHashRef.current = cloudPinHash;
+        setHasCloudPin(Boolean(cloudPinHash));
+
+        if (!initialChecked) {
+          initialChecked = true;
+          if (cloudPinHash) {
+            setStoredPinHash(cloudPinHash);
+            if (unlockedViaBiometricsRef.current) {
+              unlockedViaBiometricsRef.current = false;
+              setIsPinLocked(false);
+            } else {
+              setIsPinLocked(true);
+            }
+          } else {
+            unlockedViaBiometricsRef.current = false;
+          }
+          setCloudPinCheckedForUid(currentUid);
+          return;
+        }
+
+        if (cloudPinHash) {
+          const currentLocal = getStoredPinHash();
+          setStoredPinHash(cloudPinHash);
+          if (prevCloudHash !== cloudPinHash && currentLocal !== cloudPinHash) {
+            setIsPinLocked(true);
+          }
+        } else if (prevCloudHash) {
+          clearPrivacyPin();
+          setIsPinLocked(false);
+        }
+      },
+      (err) => {
+        clearTimeout(offlineFallbackTimer);
+        if (!active) return;
+        if (!initialChecked) {
+          initialChecked = true;
+          setCloudPinCheckedForUid(currentUid);
+        }
+        setFatalFirestoreError(err);
+      }
+    );
+
+    return () => {
+      active = false;
+      clearTimeout(offlineFallbackTimer);
+      unsubPin();
+    };
+  }, [authReady, currentUid]);
+
+  // Automatically back up an already-unlocked local PIN to the user's Firestore account if cloud has none yet
+  useEffect(() => {
+    if (!authReady || !currentUid || cloudPinCheckedForUid !== currentUid || isPinLocked || hasCloudPin) {
+      return;
+    }
+    const localHash = getStoredPinHash();
+    if (!isValidPinHash(localHash)) return;
+    lastSyncedCloudHashRef.current = localHash;
+    setHasCloudPin(true);
+    void saveFirestoreSecurityPin(currentUid, localHash).catch(() => {});
+  }, [authReady, currentUid, cloudPinCheckedForUid, isPinLocked, hasCloudPin]);
+
   // Global Ctrl+Shift+P (Command Palette) & Ctrl+K / Cmd+K (Search) shortcuts
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -623,9 +720,12 @@ export default function App() {
 
   async function handleSignInGoogle() {
     setCloudBannerError(null);
+    unlockedViaBiometricsRef.current = false;
     try {
       await signInWithPopup(auth, googleProvider);
-      setIsPinLocked(false);
+      if (hasPrivacyPin()) {
+        setIsPinLocked(true);
+      }
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Falha no login Google.';
       if (!msg.includes('popup-closed-by-user')) {
@@ -642,9 +742,12 @@ export default function App() {
     rememberBiometrics: boolean
   ) {
     setCloudBannerError(null);
+    unlockedViaBiometricsRef.current = false;
     try {
       await signInWithEmailAndPassword(auth, email, password);
-      setIsPinLocked(false);
+      if (hasPrivacyPin()) {
+        setIsPinLocked(true);
+      }
       if (rememberBiometrics) {
         try {
           if (!hasBiometricEnrollment()) {
@@ -666,9 +769,12 @@ export default function App() {
     rememberBiometrics: boolean
   ) {
     setCloudBannerError(null);
+    unlockedViaBiometricsRef.current = false;
     try {
       const cred = await createUserWithEmailAndPassword(auth, email, password);
-      setIsPinLocked(false);
+      if (hasPrivacyPin()) {
+        setIsPinLocked(true);
+      }
       await sendEmailVerification(cred.user).catch(() => {});
       if (rememberBiometrics) {
         try {
@@ -721,6 +827,25 @@ export default function App() {
     setActionToast('PIN salvo! Nas próximas aberturas você já pode entrar direto com ele.');
   }
 
+  async function handleSavePinConfig(pin: string) {
+    const hash = await savePrivacyPin(pin);
+    if (user) {
+      lastSyncedCloudHashRef.current = hash;
+      await saveFirestoreSecurityPin(user.uid, hash);
+      setHasCloudPin(true);
+    }
+  }
+
+  async function handleRemovePinConfig() {
+    clearPrivacyPin();
+    if (user) {
+      lastSyncedCloudHashRef.current = null;
+      await deleteFirestoreSecurityPin(user.uid);
+      setHasCloudPin(false);
+    }
+    setIsPinLocked(false);
+  }
+
   async function handleBiometricEnter() {
     setCloudBannerError(null);
     if (hasBiometricEnrollment()) {
@@ -728,6 +853,7 @@ export default function App() {
       if (!ok) {
         throw new Error('Verificação biométrica cancelada ou não reconhecida.');
       }
+      unlockedViaBiometricsRef.current = true;
       setIsPinLocked(false);
       if (hasBiometricLoginCredentials()) {
         const creds = await unlockBiometricLoginCredentials().catch(() => null);
@@ -736,6 +862,7 @@ export default function App() {
             await signInWithEmailAndPassword(auth, creds.email, creds.password);
             return;
           } catch (err) {
+            unlockedViaBiometricsRef.current = false;
             throw new Error(mapFirebaseAuthError(err));
           }
         }
@@ -755,12 +882,14 @@ export default function App() {
     } catch {
       // Ignore storage failures
     }
+    unlockedViaBiometricsRef.current = true;
     setIsPinLocked(false);
     setLocalSessionAllowed(true);
     setActionToast('Biometria ativada neste aparelho!');
   }
 
   async function handleSignOut() {
+    unlockedViaBiometricsRef.current = false;
     await signOut(auth);
     try {
       sessionStorage.removeItem(LOCAL_ENTRY_KEY);
@@ -2308,6 +2437,8 @@ export default function App() {
     [prefs.viewLayout, prefs.themeMode, prefs.simpleMode, selectedNote]
   );
 
+  const isCheckingCloudPin = Boolean(user && cloudPinCheckedForUid !== user.uid);
+
   if (!authReady) {
     return (
       <div className="h-[100dvh] w-full max-w-full overflow-x-hidden flex items-center justify-center bg-[#0d3320] text-emerald-100">
@@ -2348,6 +2479,14 @@ export default function App() {
         userEmail={rawUser?.email}
         onSignOut={rawUser ? handleSignOut : undefined}
       />
+    );
+  }
+
+  if (isCheckingCloudPin) {
+    return (
+      <div className="h-[100dvh] w-full max-w-full overflow-x-hidden flex items-center justify-center bg-[#0d3320] text-emerald-100">
+        <div className="text-sm font-medium">Verificando proteção da conta...</div>
+      </div>
     );
   }
 
@@ -2848,6 +2987,9 @@ export default function App() {
         onClose={() => setIsPinConfigOpen(false)}
         onLockNow={() => setIsPinLocked(true)}
         userLabel={user?.email || user?.displayName || undefined}
+        cloudSynced={Boolean(user)}
+        onSavePin={handleSavePinConfig}
+        onRemovePin={handleRemovePinConfig}
         autoLockMinutes={prefs.autoLockMinutes}
         onChangeAutoLockMinutes={(mins) => updatePrefs({ autoLockMinutes: mins })}
       />

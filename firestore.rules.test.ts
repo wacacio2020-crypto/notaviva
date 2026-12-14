@@ -14,4 +14,5 @@ export const DIRTY_DOZEN_CASES = [
   { id: 10, description: 'Ghost field injection on update', expected: 'PERMISSION_DENIED' },
   { id: 11, description: 'Tags array exceeding 20 items or non-string element', expected: 'PERMISSION_DENIED' },
   { id: 12, description: 'Invalid hex color or oversized notebook name', expected: 'PERMISSION_DENIED' },
+  { id: 13, description: 'Plaintext or cross-user read/write on /users/u1/security/pin', expected: 'PERMISSION_DENIED' },
 ] as const;

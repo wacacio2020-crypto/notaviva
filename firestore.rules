@@ -96,6 +96,20 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSecurityPin(data, userId, securityId) {
+      return data.keys().hasAll(['id', 'ownerId', 'pinHash', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'pinHash', 'createdAt', 'updatedAt'])
+        && securityId == 'pin'
+        && data.id == 'pin'
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.pinHash is string
+        && data.pinHash.size() == 64
+        && data.pinHash.matches('^[a-f0-9]{64}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId}/notebooks/{notebookId} {
       allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(notebookId);
       allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
@@ -158,6 +172,30 @@ service cloud.firestore {
         );
 
       allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(noteId);
+    }
+
+    match /users/{userId}/security/{securityId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && securityId == 'pin';
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && securityId == 'pin'
+        && isValidSecurityPin(incoming(), userId, securityId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && securityId == 'pin'
+        && isValidSecurityPin(incoming(), userId, securityId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['pinHash', 'updatedAt']);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && securityId == 'pin';
     }
   }
 }
