@@ -5,7 +5,7 @@ import {
   hasBiometricLoginCredentials,
   isBiometricsSupported,
 } from '../utils/biometrics';
-import { hasPrivacyPin } from '../utils/noteExtras';
+import { getPinLockoutState, hasPrivacyPin } from '../utils/noteExtras';
 
 function GreenNotebookEmblem({ className = 'w-10 h-10' }: { className?: string }) {
   return (
@@ -63,12 +63,14 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
   const [localError, setLocalError] = useState<string | null>(null);
   const [localInfo, setLocalInfo] = useState<string | null>(null);
   const [showAccountPanel, setShowAccountPanel] = useState(false);
+  const [lockoutSeconds, setLockoutSeconds] = useState(() => getPinLockoutState().remainingSeconds);
 
   useEffect(() => {
     let active = true;
     setPinConfigured(hasPrivacyPin());
     setBioEnrolled(hasBiometricEnrollment());
     setBioHasCloudCreds(hasBiometricLoginCredentials());
+    setLockoutSeconds(getPinLockoutState().remainingSeconds);
     isBiometricsSupported().then((supported) => {
       if (active) setBioSupported(supported);
     });
@@ -76,6 +78,18 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (lockoutSeconds <= 0) return;
+    const id = setInterval(() => {
+      const next = getPinLockoutState().remainingSeconds;
+      setLockoutSeconds(next);
+      if (next <= 0) {
+        setLocalError((prev) => (prev && prev.includes('Aguarde') ? null : prev));
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [lockoutSeconds]);
 
   const displayedError = localError || errorMessage;
 
@@ -128,11 +142,21 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
       return;
     }
 
+    const currentLock = getPinLockoutState();
+    if (currentLock.remainingSeconds > 0) {
+      setLockoutSeconds(currentLock.remainingSeconds);
+      setLocalError(`Muitas tentativas incorretas. Aguarde ${currentLock.remainingSeconds}s para tentar novamente.`);
+      return;
+    }
+
     setBusyAction('pin');
     try {
       await onPinEnter(cleaned);
       setPinInput('');
+      setLockoutSeconds(0);
     } catch (err) {
+      const nextLock = getPinLockoutState();
+      setLockoutSeconds(nextLock.remainingSeconds);
       setLocalError(err instanceof Error ? err.message : 'PIN incorreto. Tente novamente.');
       setPinInput('');
     } finally {
@@ -252,10 +276,11 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
                     inputMode="numeric"
                     maxLength={8}
                     autoComplete="current-password"
+                    disabled={lockoutSeconds > 0}
                     value={pinInput}
                     onChange={(e) => setPinInput(e.target.value)}
-                    placeholder="PIN (4 a 8 dígitos)"
-                    className="w-full min-h-[40px] pl-3 pr-9 py-1.5 rounded-lg border border-slate-300 bg-white text-sm font-mono tracking-widest text-slate-900 placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
+                    placeholder={lockoutSeconds > 0 ? `Aguarde ${lockoutSeconds}s` : 'PIN (4 a 8 dígitos)'}
+                    className="w-full min-h-[40px] pl-3 pr-9 py-1.5 rounded-lg border border-slate-300 bg-white text-sm font-mono tracking-widest text-slate-900 placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-400 disabled:opacity-60 focus:outline-none focus:border-emerald-600"
                   />
                   <button
                     type="button"
@@ -268,10 +293,14 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
                 </div>
                 <button
                   type="submit"
-                  disabled={busyAction !== null || !pinInput.trim()}
+                  disabled={busyAction !== null || lockoutSeconds > 0 || !pinInput.trim()}
                   className="min-h-[40px] px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
                 >
-                  {busyAction === 'pin' ? 'Abrindo...' : 'Entrar'}
+                  {lockoutSeconds > 0
+                    ? `${lockoutSeconds}s`
+                    : busyAction === 'pin'
+                    ? 'Abrindo...'
+                    : 'Entrar'}
                 </button>
               </div>
             </form>

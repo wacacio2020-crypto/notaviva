@@ -7,16 +7,29 @@ export type EditorFontFamily = 'sans' | 'serif' | 'mono';
 export type EditorLineHeight = 'compact' | 'normal' | 'relaxed';
 export type ListDensity = 'detailed' | 'compact';
 export type ListViewLayout = 'list' | 'grid' | 'kanban';
+export type AutoLockMinutes = 0 | 1 | 2 | 5 | 10 | 15 | 30 | 60;
+
+export const AUTO_LOCK_OPTIONS: Array<{ value: AutoLockMinutes; label: string }> = [
+  { value: 0, label: 'Desativado' },
+  { value: 1, label: 'Após 1 minuto' },
+  { value: 2, label: 'Após 2 minutos' },
+  { value: 5, label: 'Após 5 minutos' },
+  { value: 10, label: 'Após 10 minutos' },
+  { value: 15, label: 'Após 15 minutos' },
+  { value: 30, label: 'Após 30 minutos' },
+  { value: 60, label: 'Após 1 hora' },
+];
 
 export interface UserPreferences {
   themeMode: AppThemeMode;
   accentColor: AccentColorId;
   listDensity: ListDensity;
   privacyBlur: boolean;
+  autoPrivacyCurtain: boolean;
   viewLayout: ListViewLayout;
   simpleMode: boolean;
   compactToolbar: boolean;
-  autoLockMinutes: 0 | 5 | 15 | 30;
+  autoLockMinutes: AutoLockMinutes;
   sidebarWidth: number;
   listWidth: number;
   editorFontFamily: EditorFontFamily;
@@ -25,6 +38,30 @@ export interface UserPreferences {
   typewriterScroll: boolean;
   printIncludeMeta: boolean;
   printHideDoneChecklist: boolean;
+  notificationsEnabled: boolean;
+}
+
+export type SyncedUserPreferences = Omit<UserPreferences, 'sidebarWidth' | 'listWidth'>;
+
+export function extractSyncedPreferences(prefs: UserPreferences): SyncedUserPreferences {
+  return {
+    themeMode: prefs.themeMode,
+    accentColor: prefs.accentColor,
+    listDensity: prefs.listDensity,
+    privacyBlur: prefs.privacyBlur,
+    autoPrivacyCurtain: prefs.autoPrivacyCurtain,
+    viewLayout: prefs.viewLayout,
+    simpleMode: prefs.simpleMode,
+    compactToolbar: prefs.compactToolbar,
+    autoLockMinutes: prefs.autoLockMinutes,
+    editorFontFamily: prefs.editorFontFamily,
+    editorLineHeight: prefs.editorLineHeight,
+    spellcheck: prefs.spellcheck,
+    typewriterScroll: prefs.typewriterScroll,
+    printIncludeMeta: prefs.printIncludeMeta,
+    printHideDoneChecklist: prefs.printHideDoneChecklist,
+    notificationsEnabled: prefs.notificationsEnabled,
+  };
 }
 
 export interface LastSessionState {
@@ -34,6 +71,7 @@ export interface LastSessionState {
 }
 
 const PREFS_KEY = 'notaviva_prefs_v2';
+const AUTOLOCK_DEFAULT_MIGRATED_KEY = 'notaviva_autolock_v1';
 const SESSION_KEY = 'notaviva_last_session_v1';
 const RECENT_KEY = 'notaviva_recent_notes_v1';
 const SCRATCHPAD_KEY = 'notaviva_scratchpad_v1';
@@ -44,10 +82,11 @@ export const DEFAULT_PREFS: UserPreferences = {
   accentColor: 'emerald',
   listDensity: 'detailed',
   privacyBlur: false,
+  autoPrivacyCurtain: true,
   viewLayout: 'list',
   simpleMode: false,
   compactToolbar: false,
-  autoLockMinutes: 0,
+  autoLockMinutes: 5,
   sidebarWidth: 256,
   listWidth: 336,
   editorFontFamily: 'sans',
@@ -56,6 +95,7 @@ export const DEFAULT_PREFS: UserPreferences = {
   typewriterScroll: false,
   printIncludeMeta: true,
   printHideDoneChecklist: false,
+  notificationsEnabled: true,
 };
 
 export const ACCENT_PALETTES: Record<
@@ -74,8 +114,17 @@ export function loadUserPreferences(): UserPreferences {
     const raw = localStorage.getItem(PREFS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<UserPreferences>;
-      return { ...DEFAULT_PREFS, ...parsed };
+      const merged = { ...DEFAULT_PREFS, ...parsed };
+      if (localStorage.getItem(AUTOLOCK_DEFAULT_MIGRATED_KEY) !== '1') {
+        localStorage.setItem(AUTOLOCK_DEFAULT_MIGRATED_KEY, '1');
+        if (!parsed.autoLockMinutes) {
+          merged.autoLockMinutes = 5;
+          saveUserPreferences(merged);
+        }
+      }
+      return merged;
     }
+    localStorage.setItem(AUTOLOCK_DEFAULT_MIGRATED_KEY, '1');
     const legacyTheme = localStorage.getItem('notaviva_theme_v1');
     if (legacyTheme === 'light') {
       return { ...DEFAULT_PREFS, themeMode: 'light' };

@@ -230,6 +230,99 @@
         }
       },
       "required": ["id", "ownerId", "pinHash", "createdAt", "updatedAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Preferências visuais, de editor, notificações e segurança sincronizadas por usuário.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 16,
+          "pattern": "^settings$",
+          "description": "Identificador fixo do documento de preferências"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do usuário proprietário"
+        },
+        "themeMode": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^(light|dark|sepia|contrast)$"
+        },
+        "accentColor": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^(emerald|blue|violet|amber|slate)$"
+        },
+        "listDensity": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^(detailed|compact)$"
+        },
+        "privacyBlur": { "type": "boolean" },
+        "autoPrivacyCurtain": { "type": "boolean" },
+        "viewLayout": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^(list|grid|kanban)$"
+        },
+        "simpleMode": { "type": "boolean" },
+        "compactToolbar": { "type": "boolean" },
+        "autoLockMinutes": { "type": "number" },
+        "editorFontFamily": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^(sans|serif|mono)$"
+        },
+        "editorLineHeight": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^(compact|normal|relaxed)$"
+        },
+        "spellcheck": { "type": "boolean" },
+        "typewriterScroll": { "type": "boolean" },
+        "printIncludeMeta": { "type": "boolean" },
+        "printHideDoneChecklist": { "type": "boolean" },
+        "notificationsEnabled": { "type": "boolean" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data de criação no servidor"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data da última atualização no servidor"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "themeMode",
+        "accentColor",
+        "listDensity",
+        "privacyBlur",
+        "autoPrivacyCurtain",
+        "viewLayout",
+        "simpleMode",
+        "compactToolbar",
+        "autoLockMinutes",
+        "editorFontFamily",
+        "editorLineHeight",
+        "spellcheck",
+        "typewriterScroll",
+        "printIncludeMeta",
+        "printHideDoneChecklist",
+        "notificationsEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -244,6 +337,10 @@
     "/users/{userId}/security/{securityId}": {
       "schema": { "$ref": "#/entities/SecurityPin" },
       "description": "Configuração de PIN hash privada sincronizada por usuário"
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Preferências do usuário sincronizadas entre dispositivos"
     }
   }
 }

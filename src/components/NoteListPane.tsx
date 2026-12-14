@@ -82,6 +82,8 @@ interface NoteListPaneProps {
   onOpenMobileSidebar: () => void;
   onSaveCurrentSearch?: () => void;
   isCurrentSearchSaved?: boolean;
+  hasPin?: boolean;
+  onQuickLock?: () => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
 }
 
@@ -124,6 +126,8 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   onOpenMobileSidebar,
   onSaveCurrentSearch,
   isCurrentSearchSaved = false,
+  hasPin = false,
+  onQuickLock,
   searchInputRef,
 }) => {
   const [draggedNoteId, setDraggedNoteId] = useState<string | null>(null);
@@ -369,6 +373,22 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
           <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 ml-1">
             {notes.length}
           </span>
+          {onQuickLock && (
+            <button
+              type="button"
+              onClick={onQuickLock}
+              title={hasPin ? 'Trancar agora (Ctrl+Shift+L)' : 'Configurar PIN para trancar rápido'}
+              aria-label={hasPin ? 'Trancar agora' : 'Configurar PIN'}
+              className={`ml-0.5 inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                hasPin
+                  ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800/70'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Lock className="w-3 h-3 shrink-0" />
+              <span className="hidden sm:inline">{hasPin ? 'Trancar' : 'PIN'}</span>
+            </button>
+          )}
         </div>
       </div>
 

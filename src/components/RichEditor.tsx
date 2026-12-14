@@ -229,6 +229,8 @@ interface RichEditorProps {
   onOpenEncryptModal: (mode: 'encrypt' | 'remove', note: Note, currentPlainHtml: string) => void;
   onOpenFloatingNote?: (noteId: string) => void;
   onMobileBack: () => void;
+  hasPin?: boolean;
+  onQuickLock?: () => void;
 }
 
 type EditorFontSize = 'sm' | 'md' | 'lg';
@@ -325,6 +327,8 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   onOpenEncryptModal,
   onOpenFloatingNote,
   onMobileBack,
+  hasPin = false,
+  onQuickLock,
 }) => {
   const editorRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -2448,6 +2452,23 @@ export const RichEditor: React.FC<RichEditorProps> = ({
               {fontSize === 'sm' ? 'P' : fontSize === 'md' ? 'M' : 'G'}
             </span>
           </button>
+
+          {onQuickLock && (
+            <button
+              type="button"
+              onClick={onQuickLock}
+              title={hasPin ? 'Trancar agora (Ctrl+Shift+L)' : 'Configurar PIN de proteção'}
+              aria-label={hasPin ? 'Trancar agora' : 'Configurar PIN'}
+              className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                hasPin
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/60'
+                  : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
+              }`}
+            >
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden lg:inline">{hasPin ? 'Trancar' : 'PIN'}</span>
+            </button>
+          )}
 
           <button
             type="button"

@@ -1,13 +1,16 @@
 import {
   BarChart3,
+  Bell,
   BookOpen,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Cloud,
   Copy,
   FilePlus2,
   Hash,
   Info,
+  Lock,
   NotebookPen,
   Palette,
   Pause,
@@ -20,12 +23,19 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import type { Note, Notebook, VaultData } from '../types';
-import { computeVaultStats } from '../utils/noteExtras';
+import { computeVaultStats, hasPrivacyPin } from '../utils/noteExtras';
 import { formatShortDate } from '../utils/noteHelpers';
 import {
+  getReminderNotificationPermission,
+  type ReminderNotificationPermission,
+  requestReminderNotificationPermission,
+} from '../utils/notifications';
+import {
   ACCENT_PALETTES,
+  AUTO_LOCK_OPTIONS,
   type AccentColorId,
   type AppThemeMode,
+  type AutoLockMinutes,
   type EditorFontFamily,
   type EditorLineHeight,
   loadScratchpad,
@@ -727,8 +737,36 @@ export const AppearanceAndPrintModal: React.FC<{
   onClose: () => void;
   prefs: UserPreferences;
   onUpdatePrefs: (patch: Partial<UserPreferences>) => void;
-}> = ({ isOpen, onClose, prefs, onUpdatePrefs }) => {
+  onOpenPinConfig?: () => void;
+  cloudSynced?: boolean;
+}> = ({ isOpen, onClose, prefs, onUpdatePrefs, onOpenPinConfig, cloudSynced = false }) => {
+  const [notifPermission, setNotifPermission] = useState<ReminderNotificationPermission>(() =>
+    getReminderNotificationPermission()
+  );
+  const [notifBusy, setNotifBusy] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setNotifPermission(getReminderNotificationPermission());
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  const pinReady = hasPrivacyPin();
+
+  async function handleEnableNotifications() {
+    setNotifBusy(true);
+    try {
+      const next = await requestReminderNotificationPermission();
+      setNotifPermission(next);
+      if (next === 'granted') {
+        onUpdatePrefs({ notificationsEnabled: true });
+      }
+    } finally {
+      setNotifBusy(false);
+    }
+  }
 
   const themes: Array<{ id: AppThemeMode; label: string }> = [
     { id: 'dark', label: 'Escuro' },
@@ -759,7 +797,7 @@ export const AppearanceAndPrintModal: React.FC<{
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 shrink-0">
           <div className="flex items-center gap-2 font-display font-bold text-sm text-slate-900 dark:text-white">
             <Palette className="w-4 h-4 text-emerald-600" />
-            <span>Aparência, Leitura & Impressão</span>
+            <span>Configurações, Aparência & Segurança</span>
           </div>
           <button
             type="button"
@@ -772,6 +810,120 @@ export const AppearanceAndPrintModal: React.FC<{
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4 text-xs">
+          {cloudSynced && (
+            <div className="px-3 py-2 rounded-lg bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/70 flex items-center gap-2 text-[11px] text-emerald-800 dark:text-emerald-300 font-medium">
+              <Cloud className="w-3.5 h-3.5 shrink-0" />
+              <span>Preferências sincronizadas automaticamente entre Web e Android na sua conta.</span>
+            </div>
+          )}
+
+          <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+                <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>Segurança & Bloqueio por Inatividade</span>
+              </div>
+              {onOpenPinConfig && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenPinConfig();
+                  }}
+                  className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline shrink-0"
+                >
+                  {pinReady ? 'Gerenciar PIN' : 'Criar PIN'}
+                </button>
+              )}
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-slate-600 dark:text-slate-300">
+                Tempo sem uso para trancar:
+              </span>
+              <select
+                value={prefs.autoLockMinutes}
+                onChange={(e) =>
+                  onUpdatePrefs({
+                    autoLockMinutes: Number(e.target.value) as AutoLockMinutes,
+                  })
+                }
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100"
+              >
+                {AUTO_LOCK_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <label className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/80 dark:border-slate-800 cursor-pointer">
+              <span className="text-slate-700 dark:text-slate-300">
+                Ocultar notas ao minimizar ou trocar de janela
+              </span>
+              <input
+                type="checkbox"
+                checked={prefs.autoPrivacyCurtain}
+                onChange={(e) => onUpdatePrefs({ autoPrivacyCurtain: e.target.checked })}
+                className="w-4 h-4 accent-emerald-600 shrink-0"
+              />
+            </label>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {pinReady
+                ? prefs.autoLockMinutes > 0
+                  ? `Ativo: seu caderno será bloqueado automaticamente após ${prefs.autoLockMinutes} min de inatividade (inclusive ao minimizar ou suspender a tela).`
+                  : 'Bloqueio por inatividade desativado no momento.'
+                : 'Crie um PIN de entrada para que o bloqueio automático proteja suas notas.'}
+            </p>
+          </div>
+
+          <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+                <Bell className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>Notificações de Lembretes</span>
+              </div>
+              {notifPermission === 'granted' && (
+                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  Permitidas
+                </span>
+              )}
+            </div>
+            {notifPermission === 'unsupported' ? (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Este navegador não suporta notificações do sistema; os avisos aparecerão dentro do NotaViva.
+              </p>
+            ) : notifPermission === 'denied' ? (
+              <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                As notificações foram bloqueadas no navegador/aparelho. Libere a permissão nas configurações do site para receber alertas fora da aba.
+              </p>
+            ) : notifPermission === 'default' ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Receba alertas no celular e computador quando um lembrete vencer.
+                </span>
+                <button
+                  type="button"
+                  disabled={notifBusy}
+                  onClick={() => void handleEnableNotifications()}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold shrink-0"
+                >
+                  {notifBusy ? 'Ativando...' : 'Ativar alertas'}
+                </button>
+              </div>
+            ) : (
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span className="text-slate-700 dark:text-slate-300">
+                  Enviar notificação do aparelho nos horários programados
+                </span>
+                <input
+                  type="checkbox"
+                  checked={prefs.notificationsEnabled}
+                  onChange={(e) => onUpdatePrefs({ notificationsEnabled: e.target.checked })}
+                  className="w-4 h-4 accent-emerald-600 shrink-0"
+                />
+              </label>
+            )}
+          </div>
           <div>
             <div className="font-semibold text-slate-700 dark:text-slate-200 mb-1.5">Tema visual</div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">

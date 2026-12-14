@@ -7,7 +7,15 @@ import {
   removeBiometrics,
   verifyBiometrics,
 } from '../utils/biometrics';
-import { clearPrivacyPin, hasPrivacyPin, savePrivacyPin, verifyPrivacyPin } from '../utils/noteExtras';
+import {
+  clearPrivacyPin,
+  getPinLockoutState,
+  hasPrivacyPin,
+  resetPinLockout,
+  savePrivacyPin,
+  verifyPrivacyPinWithGuard,
+} from '../utils/noteExtras';
+import { AUTO_LOCK_OPTIONS, type AutoLockMinutes } from '../utils/userPrefs';
 
 export const PinLockScreen: React.FC<{
   onUnlock: () => void;
@@ -23,6 +31,7 @@ export const PinLockScreen: React.FC<{
   const [bioReady, setBioReady] = useState(false);
   const [newPinInput, setNewPinInput] = useState('');
   const [newPinConfirm, setNewPinConfirm] = useState('');
+  const [lockoutSeconds, setLockoutSeconds] = useState(() => getPinLockoutState().remainingSeconds);
 
   useEffect(() => {
     let mounted = true;
@@ -36,18 +45,43 @@ export const PinLockScreen: React.FC<{
     };
   }, []);
 
+  useEffect(() => {
+    if (lockoutSeconds <= 0) return;
+    const id = setInterval(() => {
+      const next = getPinLockoutState().remainingSeconds;
+      setLockoutSeconds(next);
+      if (next <= 0) {
+        setErrorMsg((prev) => (prev && prev.includes('Aguarde') ? null : prev));
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [lockoutSeconds]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!pinInput.trim()) return;
+    const currentLock = getPinLockoutState();
+    if (currentLock.remainingSeconds > 0) {
+      setLockoutSeconds(currentLock.remainingSeconds);
+      setErrorMsg(`Muitas tentativas incorretas. Aguarde ${currentLock.remainingSeconds}s para tentar novamente.`);
+      return;
+    }
     setChecking(true);
     setErrorMsg(null);
-    const ok = await verifyPrivacyPin(pinInput);
+    const res = await verifyPrivacyPinWithGuard(pinInput);
     setChecking(false);
-    if (ok) {
+    if (res.ok) {
       setPinInput('');
+      setLockoutSeconds(0);
       onUnlock();
+    } else if (res.remainingSeconds > 0) {
+      setLockoutSeconds(res.remainingSeconds);
+      setErrorMsg(`Muitas tentativas incorretas. Aguarde ${res.remainingSeconds}s para tentar novamente.`);
+      setPinInput('');
     } else {
-      setErrorMsg('PIN incorreto. Tente novamente.');
+      setErrorMsg(
+        `PIN incorreto. Restam ${res.remainingAttempts} tentativa${res.remainingAttempts === 1 ? '' : 's'} antes da pausa de segurança.`
+      );
       setPinInput('');
     }
   }
@@ -68,6 +102,8 @@ export const PinLockScreen: React.FC<{
     setErrorMsg(null);
     try {
       await onResetPin(cleaned);
+      resetPinLockout();
+      setLockoutSeconds(0);
       setNewPinInput('');
       setNewPinConfirm('');
     } catch (err) {
@@ -83,6 +119,8 @@ export const PinLockScreen: React.FC<{
     try {
       const ok = await verifyBiometrics();
       if (ok) {
+        resetPinLockout();
+        setLockoutSeconds(0);
         setPinInput('');
         onUnlock();
       } else {
@@ -118,10 +156,11 @@ export const PinLockScreen: React.FC<{
             inputMode="numeric"
             autoFocus={!bioReady}
             maxLength={8}
+            disabled={lockoutSeconds > 0}
             value={pinInput}
             onChange={(e) => setPinInput(e.target.value)}
-            placeholder="••••"
-            className="w-full pl-10 pr-10 py-2.5 text-center text-lg font-mono tracking-[0.4em] rounded-lg border border-slate-700 bg-slate-950 text-white focus:outline-none focus:border-emerald-500"
+            placeholder={lockoutSeconds > 0 ? `Aguarde ${lockoutSeconds}s` : '••••'}
+            className="w-full pl-10 pr-10 py-2.5 text-center text-lg font-mono tracking-[0.4em] rounded-lg border border-slate-700 bg-slate-950 text-white disabled:opacity-60 focus:outline-none focus:border-emerald-500"
           />
           <button
             type="button"
@@ -135,10 +174,14 @@ export const PinLockScreen: React.FC<{
         {errorMsg && <p className="text-xs text-red-400">{errorMsg}</p>}
         <button
           type="submit"
-          disabled={checking || !pinInput.trim()}
+          disabled={checking || lockoutSeconds > 0 || !pinInput.trim()}
           className="w-full min-h-[44px] py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold transition-colors cursor-pointer"
         >
-          {checking ? 'Verificando...' : 'Entrar com PIN'}
+          {lockoutSeconds > 0
+            ? `Bloqueado (${lockoutSeconds}s)`
+            : checking
+            ? 'Verificando...'
+            : 'Entrar com PIN'}
         </button>
         {bioReady && (
           <button
@@ -211,8 +254,8 @@ export const PinConfigModal: React.FC<{
   cloudSynced?: boolean;
   onSavePin?: (pin: string) => Promise<void>;
   onRemovePin?: () => Promise<void>;
-  autoLockMinutes: 0 | 5 | 15 | 30;
-  onChangeAutoLockMinutes: (mins: 0 | 5 | 15 | 30) => void;
+  autoLockMinutes: AutoLockMinutes;
+  onChangeAutoLockMinutes: (mins: AutoLockMinutes) => void;
 }> = ({
   isOpen,
   onClose,
@@ -225,9 +268,13 @@ export const PinConfigModal: React.FC<{
   onChangeAutoLockMinutes,
 }) => {
   const [pinConfigured, setPinConfigured] = useState(() => hasPrivacyPin());
+  const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const [removeCurrentPin, setRemoveCurrentPin] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedbackError, setFeedbackError] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
   const [bioSupported, setBioSupported] = useState(false);
   const [bioEnrolled, setBioEnrolled] = useState(() => hasBiometricEnrollment());
@@ -237,7 +284,13 @@ export const PinConfigModal: React.FC<{
     if (!isOpen) return;
     setPinConfigured(hasPrivacyPin());
     setBioEnrolled(hasBiometricEnrollment());
+    setCurrentPin('');
+    setNewPin('');
+    setConfirmPin('');
+    setConfirmingRemove(false);
+    setRemoveCurrentPin('');
     setFeedback(null);
+    setFeedbackError(false);
     isBiometricsSupported().then(setBioSupported);
   }, [isOpen]);
 
@@ -245,12 +298,27 @@ export const PinConfigModal: React.FC<{
 
   async function handleSavePin(e: React.FormEvent) {
     e.preventDefault();
+    setFeedbackError(false);
+    if (pinConfigured) {
+      const check = await verifyPrivacyPinWithGuard(currentPin);
+      if (!check.ok) {
+        setFeedbackError(true);
+        setFeedback(
+          check.remainingSeconds > 0
+            ? `Muitas tentativas incorretas. Aguarde ${check.remainingSeconds}s.`
+            : `PIN atual incorreto. Restam ${check.remainingAttempts} tentativa(s).`
+        );
+        return;
+      }
+    }
     const cleaned = newPin.trim();
     if (cleaned.length < 4 || cleaned.length > 8) {
+      setFeedbackError(true);
       setFeedback('Escolha um PIN de 4 a 8 dígitos ou caracteres.');
       return;
     }
     if (cleaned !== confirmPin.trim()) {
+      setFeedbackError(true);
       setFeedback('Os dois campos do PIN não coincidem.');
       return;
     }
@@ -263,21 +331,36 @@ export const PinConfigModal: React.FC<{
         await savePrivacyPin(cleaned);
       }
       setPinConfigured(true);
+      setCurrentPin('');
       setNewPin('');
       setConfirmPin('');
+      setConfirmingRemove(false);
+      setRemoveCurrentPin('');
       setFeedback(
         cloudSynced
           ? 'PIN sincronizado na sua conta Google! Ele será pedido em todos os aparelhos (Web e Android), inclusive neste aparelho.'
           : 'PIN configurado! Ele será pedido ao entrar neste caderno na web e no app Android.'
       );
     } catch (err) {
+      setFeedbackError(true);
       setFeedback(err instanceof Error ? err.message : 'Não foi possível salvar o PIN.');
     } finally {
       setPinBusy(false);
     }
   }
 
-  async function handleRemovePin() {
+  async function handleConfirmRemovePin() {
+    setFeedbackError(false);
+    const check = await verifyPrivacyPinWithGuard(removeCurrentPin);
+    if (!check.ok) {
+      setFeedbackError(true);
+      setFeedback(
+        check.remainingSeconds > 0
+          ? `Muitas tentativas incorretas. Aguarde ${check.remainingSeconds}s.`
+          : `PIN atual incorreto. Restam ${check.remainingAttempts} tentativa(s).`
+      );
+      return;
+    }
     setPinBusy(true);
     setFeedback(null);
     try {
@@ -287,12 +370,16 @@ export const PinConfigModal: React.FC<{
         clearPrivacyPin();
       }
       setPinConfigured(false);
+      setConfirmingRemove(false);
+      setRemoveCurrentPin('');
+      setCurrentPin('');
       setFeedback(
         cloudSynced
           ? 'PIN removido deste aparelho e da sua conta Google.'
           : 'PIN removido.'
       );
     } catch (err) {
+      setFeedbackError(true);
       setFeedback(err instanceof Error ? err.message : 'Não foi possível remover o PIN.');
     } finally {
       setPinBusy(false);
@@ -353,33 +440,76 @@ export const PinConfigModal: React.FC<{
           </p>
 
           {pinConfigured && (
-            <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-300">
-                <ShieldCheck className="w-4 h-4" />
-                <span>{cloudSynced ? 'PIN ativo (nuvem + aparelho)' : 'PIN ativo'}</span>
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={pinBusy}
-                  onClick={() => {
-                    onClose();
-                    onLockNow();
-                  }}
-                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold"
-                >
-                  Trancar agora
-                </button>
-                <button
-                  type="button"
-                  disabled={pinBusy}
-                  onClick={() => void handleRemovePin()}
-                  title="Remover PIN"
-                  className="p-1.5 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+            <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-300">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>{cloudSynced ? 'PIN ativo (nuvem + aparelho)' : 'PIN ativo'}</span>
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={pinBusy}
+                    onClick={() => {
+                      onClose();
+                      onLockNow();
+                    }}
+                    className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold"
+                  >
+                    Trancar agora
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pinBusy}
+                    onClick={() => {
+                      setConfirmingRemove((v) => !v);
+                      setRemoveCurrentPin('');
+                      setFeedback(null);
+                      setFeedbackError(false);
+                    }}
+                    title="Remover PIN"
+                    className="p-1.5 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
+              {confirmingRemove && (
+                <div className="pt-2 border-t border-emerald-200 dark:border-emerald-900/70 space-y-2">
+                  <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                    Digite seu PIN atual para remover a proteção:
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={8}
+                      value={removeCurrentPin}
+                      onChange={(e) => setRemoveCurrentPin(e.target.value)}
+                      placeholder="PIN atual"
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-red-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={pinBusy || !removeCurrentPin.trim()}
+                      onClick={() => void handleConfirmRemovePin()}
+                      className="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-semibold"
+                    >
+                      Remover
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmingRemove(false);
+                        setRemoveCurrentPin('');
+                      }}
+                      className="px-2 py-1.5 text-slate-500 hover:underline"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -430,9 +560,23 @@ export const PinConfigModal: React.FC<{
           </div>
 
           <form onSubmit={handleSavePin} className="space-y-2.5">
+            {pinConfigured && (
+              <div>
+                <label className="block font-medium mb-1">PIN atual (obrigatório para alterar)</label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={currentPin}
+                  onChange={(e) => setCurrentPin(e.target.value)}
+                  placeholder="Digite o PIN atual"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+            )}
             <div>
               <label className="block font-medium mb-1">
-                {pinConfigured ? 'Alterar PIN (4 a 8 dígitos)' : 'Criar PIN (4 a 8 dígitos)'}
+                {pinConfigured ? 'Novo PIN (4 a 8 dígitos)' : 'Criar PIN (4 a 8 dígitos)'}
               </label>
               <input
                 type="password"
@@ -445,7 +589,7 @@ export const PinConfigModal: React.FC<{
               />
             </div>
             <div>
-              <label className="block font-medium mb-1">Confirmar PIN</label>
+              <label className="block font-medium mb-1">Confirmar novo PIN</label>
               <input
                 type="password"
                 inputMode="numeric"
@@ -456,7 +600,17 @@ export const PinConfigModal: React.FC<{
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
               />
             </div>
-            {feedback && <p className="text-emerald-700 dark:text-emerald-400 font-medium">{feedback}</p>}
+            {feedback && (
+              <p
+                className={`font-medium ${
+                  feedbackError
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
+                {feedback}
+              </p>
+            )}
             <button
               type="submit"
               disabled={pinBusy}
@@ -466,25 +620,31 @@ export const PinConfigModal: React.FC<{
             </button>
           </form>
 
-          {pinConfigured && (
-            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-slate-700 dark:text-slate-300">
-                Trancar automaticamente por inatividade:
+                Bloquear por inatividade:
               </span>
               <select
                 value={autoLockMinutes}
                 onChange={(e) =>
-                  onChangeAutoLockMinutes(Number(e.target.value) as 0 | 5 | 15 | 30)
+                  onChangeAutoLockMinutes(Number(e.target.value) as AutoLockMinutes)
                 }
-                className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
               >
-                <option value={0}>Desativado</option>
-                <option value={5}>Após 5 min</option>
-                <option value={15}>Após 15 min</option>
-                <option value={30}>Após 30 min</option>
+                {AUTO_LOCK_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
-          )}
+            {!pinConfigured && autoLockMinutes > 0 && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                Defina um PIN acima para que o bloqueio por inatividade tranque a tela automaticamente.
+              </p>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -498,6 +658,7 @@ export const ShortcutsModal: React.FC<{
   if (!isOpen) return null;
 
   const keyboardList = [
+    { keys: 'Ctrl + Shift + L', desc: 'Trancar o NotaViva imediatamente (exige PIN)' },
     { keys: 'Ctrl + Shift + P', desc: 'Abrir Paleta de Comandos global' },
     { keys: 'Ctrl + K', desc: 'Buscar em todas as notas' },
     { keys: 'Ctrl + F', desc: 'Buscar e substituir dentro da nota aberta' },

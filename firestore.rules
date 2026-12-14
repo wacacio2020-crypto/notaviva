@@ -110,6 +110,45 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidUserSettings(data, userId, prefId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'themeMode', 'accentColor', 'listDensity', 'privacyBlur',
+          'autoPrivacyCurtain', 'viewLayout', 'simpleMode', 'compactToolbar',
+          'autoLockMinutes', 'editorFontFamily', 'editorLineHeight', 'spellcheck',
+          'typewriterScroll', 'printIncludeMeta', 'printHideDoneChecklist',
+          'notificationsEnabled', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'themeMode', 'accentColor', 'listDensity', 'privacyBlur',
+          'autoPrivacyCurtain', 'viewLayout', 'simpleMode', 'compactToolbar',
+          'autoLockMinutes', 'editorFontFamily', 'editorLineHeight', 'spellcheck',
+          'typewriterScroll', 'printIncludeMeta', 'printHideDoneChecklist',
+          'notificationsEnabled', 'createdAt', 'updatedAt'
+        ])
+        && prefId == 'settings'
+        && data.id == 'settings'
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.themeMode is string && data.themeMode.size() <= 16 && data.themeMode.matches('^(light|dark|sepia|contrast)$')
+        && data.accentColor is string && data.accentColor.size() <= 16 && data.accentColor.matches('^(emerald|blue|violet|amber|slate)$')
+        && data.listDensity is string && data.listDensity.size() <= 16 && data.listDensity.matches('^(detailed|compact)$')
+        && data.privacyBlur is bool
+        && data.autoPrivacyCurtain is bool
+        && data.viewLayout is string && data.viewLayout.size() <= 16 && data.viewLayout.matches('^(list|grid|kanban)$')
+        && data.simpleMode is bool
+        && data.compactToolbar is bool
+        && data.autoLockMinutes is number && data.autoLockMinutes in [0, 1, 2, 5, 10, 15, 30, 60]
+        && data.editorFontFamily is string && data.editorFontFamily.size() <= 16 && data.editorFontFamily.matches('^(sans|serif|mono)$')
+        && data.editorLineHeight is string && data.editorLineHeight.size() <= 16 && data.editorLineHeight.matches('^(compact|normal|relaxed)$')
+        && data.spellcheck is bool
+        && data.typewriterScroll is bool
+        && data.printIncludeMeta is bool
+        && data.printHideDoneChecklist is bool
+        && data.notificationsEnabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId}/notebooks/{notebookId} {
       allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(notebookId);
       allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
@@ -196,6 +235,36 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['pinHash', 'updatedAt']);
 
       allow delete: if isVerifiedOwner(userId) && isValidId(userId) && securityId == 'pin';
+    }
+
+    match /users/{userId}/preferences/{prefId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && prefId == 'settings';
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && prefId == 'settings'
+        && isValidUserSettings(incoming(), userId, prefId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && prefId == 'settings'
+        && isValidUserSettings(incoming(), userId, prefId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'themeMode', 'accentColor', 'listDensity', 'privacyBlur',
+          'autoPrivacyCurtain', 'viewLayout', 'simpleMode', 'compactToolbar',
+          'autoLockMinutes', 'editorFontFamily', 'editorLineHeight', 'spellcheck',
+          'typewriterScroll', 'printIncludeMeta', 'printHideDoneChecklist',
+          'notificationsEnabled', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && prefId == 'settings';
     }
   }
 }

@@ -9,7 +9,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { Bell } from 'lucide-react';
+import { Bell, EyeOff } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CommandPaletteModal,
@@ -61,7 +61,9 @@ import {
   migrateLocalVaultToFirestore,
   reorderFirestoreNotes,
   saveFirestoreSecurityPin,
+  saveFirestoreUserSettings,
   subscribeToFirestoreSecurityPin,
+  subscribeToFirestoreUserSettings,
   subscribeToUserVault,
   updateFirestoreNote,
   updateFirestoreNotebook,
@@ -101,7 +103,7 @@ import {
   isValidPinHash,
   savePrivacyPin,
   setStoredPinHash,
-  verifyPrivacyPin,
+  verifyPrivacyPinWithGuard,
 } from './utils/noteExtras';
 import {
   createDefaultLocalVault,
@@ -120,10 +122,18 @@ import {
   type NoteTemplateId,
 } from './utils/noteTemplates';
 import {
+  dispatchReminderNotification,
+  getReminderNotificationPermission,
+  loadNotifiedReminderKeys,
+  markReminderKeyNotified,
+  requestReminderNotificationPermission,
+} from './utils/notifications';
+import {
   ACCENT_PALETTES,
   type CustomUserTemplate,
   deleteCustomTemplate,
   deleteSavedSearch,
+  extractSyncedPreferences,
   hasSeenWelcomeModal,
   loadCustomTemplates,
   loadLastSession,
@@ -244,14 +254,22 @@ export default function App() {
   const [cloudPinCheckedForUid, setCloudPinCheckedForUid] = useState<string | null>(null);
   const [hasCloudPin, setHasCloudPin] = useState(false);
   const [pinRecoveryVerified, setPinRecoveryVerified] = useState(false);
+  const [isPrivacyCurtainVisible, setIsPrivacyCurtainVisible] = useState(false);
+  const [notifPermission, setNotifPermission] = useState(() => getReminderNotificationPermission());
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const pendingSaveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const lastSavedHashRef = useRef<Map<string, string>>(new Map());
   const unlockedViaBiometricsRef = useRef(false);
   const lastSyncedCloudHashRef = useRef<string | null>(null);
+  const lastSyncedPrefsHashRef = useRef<string | null>(null);
+  const cloudPrefsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentUidRef = useRef<string | null>(null);
+  currentUidRef.current = user?.uid ?? null;
+  const notifiedReminderKeysRef = useRef<Set<string>>(loadNotifiedReminderKeys());
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
+  const lastActivityAtRef = useRef<number>(Date.now());
 
   if (fatalFirestoreError) {
     throw fatalFirestoreError;
@@ -261,8 +279,29 @@ export default function App() {
     setPrefs((prev) => {
       const next = { ...prev, ...patch };
       saveUserPreferences(next);
+      const uid = currentUidRef.current;
+      if (uid) {
+        const synced = extractSyncedPreferences(next);
+        const hash = JSON.stringify(synced);
+        if (hash !== lastSyncedPrefsHashRef.current) {
+          if (cloudPrefsTimerRef.current) clearTimeout(cloudPrefsTimerRef.current);
+          cloudPrefsTimerRef.current = setTimeout(() => {
+            lastSyncedPrefsHashRef.current = hash;
+            void saveFirestoreUserSettings(uid, synced).catch(() => {});
+          }, 1100);
+        }
+      }
       return next;
     });
+  }, []);
+
+  const handleQuickLock = useCallback(() => {
+    if (hasPrivacyPin()) {
+      setIsPinLocked(true);
+    } else {
+      setIsPinConfigOpen(true);
+      setActionToast('Crie um PIN para ativar o bloqueio instantâneo.');
+    }
   }, []);
 
   // Apply themeMode & custom accent palette to <html>
@@ -319,28 +358,71 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [saveState]);
 
-  // Inactivity PIN auto-lock
+  // Inactivity PIN auto-lock (wall-clock aware so sleep/backgrounding cannot bypass elapsed idle time)
   useEffect(() => {
-    if (prefs.autoLockMinutes <= 0 || isPinLocked || !hasPrivacyPin()) return;
-    let timer: ReturnType<typeof setTimeout>;
-    const resetTimer = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (hasPrivacyPin()) setIsPinLocked(true);
-      }, prefs.autoLockMinutes * 60_000);
+    const inWorkspace = Boolean(user) || localSessionAllowed;
+    if (!inWorkspace || prefs.autoLockMinutes <= 0 || isPinLocked || !hasPrivacyPin()) return;
+
+    const limitMs = prefs.autoLockMinutes * 60_000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    lastActivityAtRef.current = Date.now();
+
+    const checkIdleNow = () => {
+      if (!hasPrivacyPin()) return false;
+      if (Date.now() - lastActivityAtRef.current >= limitMs) {
+        setIsPinLocked(true);
+        return true;
+      }
+      return false;
     };
-    resetTimer();
-    const events = ['pointerdown', 'keydown', 'mousemove', 'touchstart'] as const;
-    for (const ev of events) {
-      window.addEventListener(ev, resetTimer, { passive: true });
-    }
-    return () => {
-      clearTimeout(timer);
-      for (const ev of events) {
-        window.removeEventListener(ev, resetTimer);
+
+    const scheduleTimer = () => {
+      if (timer) clearTimeout(timer);
+      const remaining = Math.max(250, limitMs - (Date.now() - lastActivityAtRef.current));
+      timer = setTimeout(() => {
+        checkIdleNow();
+      }, remaining);
+    };
+
+    let lastBumpAt = Date.now();
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastActivityAtRef.current >= limitMs) {
+        if (checkIdleNow()) return;
+      }
+      if (now - lastBumpAt < 1000) return;
+      lastBumpAt = now;
+      lastActivityAtRef.current = now;
+      scheduleTimer();
+    };
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (!checkIdleNow()) {
+        scheduleTimer();
       }
     };
-  }, [prefs.autoLockMinutes, isPinLocked]);
+
+    scheduleTimer();
+    const pollInterval = setInterval(checkIdleNow, 10_000);
+
+    const events = ['pointerdown', 'keydown', 'mousemove', 'touchstart', 'scroll', 'wheel'] as const;
+    for (const ev of events) {
+      window.addEventListener(ev, recordActivity, { passive: true, capture: true });
+    }
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('focus', onVisibilityOrFocus);
+
+    return () => {
+      if (timer) clearTimeout(timer);
+      clearInterval(pollInterval);
+      for (const ev of events) {
+        window.removeEventListener(ev, recordActivity, { capture: true });
+      }
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+    };
+  }, [user, localSessionAllowed, prefs.autoLockMinutes, isPinLocked, hasCloudPin, isPinConfigOpen]);
 
   // Subscribe to Firebase Auth state
   useEffect(() => {
@@ -550,10 +632,88 @@ export default function App() {
     void saveFirestoreSecurityPin(currentUid, localHash).catch(() => {});
   }, [authReady, currentUid, cloudPinCheckedForUid, isPinLocked, hasCloudPin]);
 
-  // Global Ctrl+Shift+P (Command Palette) & Ctrl+K / Cmd+K (Search) shortcuts
+  // Sync user preferences (theme, fonts, Simple Mode, auto-lock, privacy curtain, notifications) with Firestore
+  useEffect(() => {
+    if (!authReady || !currentUid) {
+      lastSyncedPrefsHashRef.current = null;
+      return;
+    }
+
+    let initialized = false;
+    const unsubSettings = subscribeToFirestoreUserSettings(
+      currentUid,
+      (remote) => {
+        if (!remote) {
+          if (!initialized) {
+            initialized = true;
+            const localSynced = extractSyncedPreferences(prefsRef.current);
+            const hash = JSON.stringify(localSynced);
+            lastSyncedPrefsHashRef.current = hash;
+            void saveFirestoreUserSettings(currentUid, localSynced).catch(() => {});
+          }
+          return;
+        }
+        initialized = true;
+        const remoteHash = JSON.stringify(remote);
+        if (remoteHash !== lastSyncedPrefsHashRef.current) {
+          lastSyncedPrefsHashRef.current = remoteHash;
+          setPrefs((prev) => {
+            const merged = { ...prev, ...remote };
+            saveUserPreferences(merged);
+            return merged;
+          });
+        }
+      },
+      (err) => {
+        setFatalFirestoreError(err);
+      }
+    );
+
+    return () => {
+      unsubSettings();
+      if (cloudPrefsTimerRef.current) {
+        clearTimeout(cloudPrefsTimerRef.current);
+        cloudPrefsTimerRef.current = null;
+      }
+    };
+  }, [authReady, currentUid]);
+
+  // Privacy curtain: hide notes immediately when switching tabs, minimizing, or losing window focus
+  useEffect(() => {
+    const inWorkspace = Boolean(user) || localSessionAllowed;
+    if (!inWorkspace || !prefs.autoPrivacyCurtain || isPinLocked) {
+      setIsPrivacyCurtainVisible(false);
+      return;
+    }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        setIsPrivacyCurtainVisible(true);
+      } else {
+        setIsPrivacyCurtainVisible(false);
+      }
+    };
+    const onBlur = () => setIsPrivacyCurtainVisible(true);
+    const onFocus = () => setIsPrivacyCurtainVisible(false);
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [user, localSessionAllowed, prefs.autoPrivacyCurtain, isPinLocked]);
+
+  // Global Ctrl+Shift+L (Quick Lock), Ctrl+Shift+P (Command Palette) & Ctrl+K / Cmd+K (Search)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        handleQuickLock();
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
         e.preventDefault();
         setIsCommandPaletteOpen((v) => !v);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -569,7 +729,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [handleQuickLock]);
 
   // Auto-dismiss Undo Trash toast after 7 seconds
   useEffect(() => {
@@ -851,9 +1011,16 @@ export default function App() {
 
   async function handlePinEnter(pin: string) {
     setCloudBannerError(null);
-    const ok = await verifyPrivacyPin(pin);
-    if (!ok) {
-      throw new Error('PIN incorreto. Tente novamente.');
+    const res = await verifyPrivacyPinWithGuard(pin);
+    if (!res.ok) {
+      if (res.remainingSeconds > 0) {
+        throw new Error(
+          `Muitas tentativas incorretas. Aguarde ${res.remainingSeconds}s para tentar novamente.`
+        );
+      }
+      throw new Error(
+        `PIN incorreto. Restam ${res.remainingAttempts} tentativa${res.remainingAttempts === 1 ? '' : 's'} antes da pausa de segurança.`
+      );
     }
     try {
       sessionStorage.setItem(LOCAL_ENTRY_KEY, '1');
@@ -2325,6 +2492,26 @@ export default function App() {
       .sort((a, b) => (a.reminderAt || '').localeCompare(b.reminderAt || ''));
   }, [vault.notes, nowTick, dismissedReminderKeys]);
 
+  // Dispatch Web & Android PWA system notifications when scheduled reminders come due
+  useEffect(() => {
+    const inWorkspace = Boolean(user) || localSessionAllowed;
+    if (!inWorkspace || isPinLocked || !prefs.notificationsEnabled) return;
+    if (getReminderNotificationPermission() !== 'granted') return;
+
+    for (const note of dueReminders) {
+      if (!note.reminderAt) continue;
+      const key = `${note.id}:${note.reminderAt}`;
+      if (notifiedReminderKeysRef.current.has(key)) continue;
+      notifiedReminderKeysRef.current.add(key);
+      markReminderKeyNotified(key);
+      void dispatchReminderNotification(note, (targetId) => {
+        setSelectedNoteId(targetId);
+        setIsEditing(false);
+        setMobileShowEditor(true);
+      });
+    }
+  }, [dueReminders, prefs.notificationsEnabled, isPinLocked, user, localSessionAllowed]);
+
   function handleSnoozeReminder(note: Note) {
     const next = new Date(Date.now() + 60 * 60 * 1000);
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -2431,6 +2618,12 @@ export default function App() {
           setDesktopModalTab('import');
           setIsDesktopModalOpen(true);
         },
+      },
+      {
+        id: 'quick-lock',
+        label: 'Trancar caderno agora (Ctrl+Shift+L)',
+        hint: 'Segurança',
+        run: handleQuickLock,
       },
       {
         id: 'toggle-theme',
@@ -2685,6 +2878,22 @@ export default function App() {
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {notifPermission === 'default' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await requestReminderNotificationPermission();
+                  setNotifPermission(res);
+                  if (res === 'granted') {
+                    updatePrefs({ notificationsEnabled: true });
+                    setActionToast('Notificações de lembretes ativadas neste aparelho.');
+                  }
+                }}
+                className="px-2.5 py-1 rounded border border-amber-400 dark:border-amber-700 bg-amber-100/70 dark:bg-amber-900/40 hover:bg-amber-200/80 font-semibold"
+              >
+                Ativar alertas
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleSelectInternalNote(dueReminders[0].id)}
@@ -2880,6 +3089,8 @@ export default function App() {
                     onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
                     onSaveCurrentSearch={handleSaveCurrentSearch}
                     isCurrentSearchSaved={isCurrentSearchSaved}
+                    hasPin={hasPrivacyPin()}
+                    onQuickLock={handleQuickLock}
                     searchInputRef={searchInputRef}
                   />
                 </div>
@@ -2963,6 +3174,8 @@ export default function App() {
                   setMobileShowEditor(false);
                   setKanbanShowEditor(false);
                 }}
+                hasPin={hasPrivacyPin()}
+                onQuickLock={handleQuickLock}
               />
             </div>
           </>
@@ -3072,6 +3285,8 @@ export default function App() {
         onClose={() => setIsAppearanceOpen(false)}
         prefs={prefs}
         onUpdatePrefs={updatePrefs}
+        onOpenPinConfig={() => setIsPinConfigOpen(true)}
+        cloudSynced={Boolean(user)}
       />
 
       <WhatsNewModal
@@ -3189,6 +3404,28 @@ export default function App() {
           }
         }}
       />
+
+      {prefs.autoPrivacyCurtain && isPrivacyCurtainVisible && !isPinLocked && (
+        <div
+          onClick={() => setIsPrivacyCurtainVisible(false)}
+          className="fixed inset-0 z-[60] flex flex-col items-center justify-center p-6 bg-slate-950/95 backdrop-blur-md text-white text-center select-none print:hidden"
+        >
+          <div className="w-12 h-12 rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-400 mb-3">
+            <EyeOff className="w-6 h-6" />
+          </div>
+          <h2 className="font-display text-lg font-bold">Conteúdo protegido</h2>
+          <p className="text-xs text-slate-300 mt-1 max-w-xs">
+            Suas notas ficam ocultas enquanto a janela está minimizada ou em segundo plano.
+          </p>
+          <button
+            type="button"
+            onClick={() => setIsPrivacyCurtainVisible(false)}
+            className="mt-4 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+          >
+            Mostrar notas
+          </button>
+        </div>
+      )}
 
       {isPinLocked && (
         <PinLockScreen

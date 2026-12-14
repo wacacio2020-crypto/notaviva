@@ -490,6 +490,61 @@ async function hashPin(pin: string): Promise<string> {
   throw new Error('Navegador sem suporte a criptografia WebCrypto para gerar hash do PIN.');
 }
 
+const PIN_ATTEMPTS_KEY = 'notaviva_pin_attempts_v1';
+export const MAX_PIN_ATTEMPTS = 5;
+const PIN_LOCKOUT_BASE_MS = 30_000;
+
+export interface PinLockoutState {
+  failedCount: number;
+  lockedUntil: number;
+  remainingSeconds: number;
+  remainingAttempts: number;
+}
+
+export function getPinLockoutState(): PinLockoutState {
+  try {
+    const raw = localStorage.getItem(PIN_ATTEMPTS_KEY);
+    if (!raw) {
+      return { failedCount: 0, lockedUntil: 0, remainingSeconds: 0, remainingAttempts: MAX_PIN_ATTEMPTS };
+    }
+    const parsed = JSON.parse(raw) as { failedCount?: number; lockedUntil?: number };
+    const failedCount = typeof parsed.failedCount === 'number' && parsed.failedCount > 0 ? parsed.failedCount : 0;
+    const lockedUntil = typeof parsed.lockedUntil === 'number' && parsed.lockedUntil > 0 ? parsed.lockedUntil : 0;
+    const now = Date.now();
+    const remainingMs = Math.max(0, lockedUntil - now);
+    const remainingSeconds = remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
+    const cycleFailures = failedCount % MAX_PIN_ATTEMPTS;
+    const remainingAttempts = remainingSeconds > 0 ? 0 : MAX_PIN_ATTEMPTS - cycleFailures;
+    return { failedCount, lockedUntil, remainingSeconds, remainingAttempts };
+  } catch {
+    return { failedCount: 0, lockedUntil: 0, remainingSeconds: 0, remainingAttempts: MAX_PIN_ATTEMPTS };
+  }
+}
+
+export function recordFailedPinAttempt(): PinLockoutState {
+  const prev = getPinLockoutState();
+  const nextCount = prev.failedCount + 1;
+  let lockedUntil = 0;
+  if (nextCount % MAX_PIN_ATTEMPTS === 0) {
+    const multiplier = Math.min(4, Math.max(1, Math.floor(nextCount / MAX_PIN_ATTEMPTS)));
+    lockedUntil = Date.now() + PIN_LOCKOUT_BASE_MS * multiplier;
+  }
+  try {
+    localStorage.setItem(PIN_ATTEMPTS_KEY, JSON.stringify({ failedCount: nextCount, lockedUntil }));
+  } catch {
+    // Ignore storage errors
+  }
+  return getPinLockoutState();
+}
+
+export function resetPinLockout(): void {
+  try {
+    localStorage.removeItem(PIN_ATTEMPTS_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function getStoredPinHash(): string | null {
   try {
     const raw = localStorage.getItem(PIN_STORAGE_KEY);
@@ -515,6 +570,7 @@ export function hasPrivacyPin(): boolean {
 export async function savePrivacyPin(pin: string): Promise<string> {
   const hashed = await hashPin(pin);
   localStorage.setItem(PIN_STORAGE_KEY, hashed);
+  resetPinLockout();
   return hashed;
 }
 
@@ -524,15 +580,50 @@ export function clearPrivacyPin(): void {
   } catch {
     // Ignore storage errors
   }
+  resetPinLockout();
 }
 
 export async function verifyPrivacyPin(pin: string): Promise<boolean> {
+  const res = await verifyPrivacyPinWithGuard(pin);
+  return res.ok;
+}
+
+export async function verifyPrivacyPinWithGuard(pin: string): Promise<{
+  ok: boolean;
+  remainingAttempts: number;
+  remainingSeconds: number;
+}> {
+  const state = getPinLockoutState();
+  if (state.remainingSeconds > 0) {
+    return {
+      ok: false,
+      remainingAttempts: 0,
+      remainingSeconds: state.remainingSeconds,
+    };
+  }
   try {
     const stored = getStoredPinHash();
-    if (!stored) return true;
+    if (!stored) {
+      resetPinLockout();
+      return { ok: true, remainingAttempts: MAX_PIN_ATTEMPTS, remainingSeconds: 0 };
+    }
     const hashed = await hashPin(pin);
-    return hashed === stored;
+    if (hashed === stored) {
+      resetPinLockout();
+      return { ok: true, remainingAttempts: MAX_PIN_ATTEMPTS, remainingSeconds: 0 };
+    }
+    const after = recordFailedPinAttempt();
+    return {
+      ok: false,
+      remainingAttempts: after.remainingAttempts,
+      remainingSeconds: after.remainingSeconds,
+    };
   } catch {
-    return false;
+    const after = recordFailedPinAttempt();
+    return {
+      ok: false,
+      remainingAttempts: after.remainingAttempts,
+      remainingSeconds: after.remainingSeconds,
+    };
   }
 }

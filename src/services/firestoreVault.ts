@@ -16,6 +16,17 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { Note, NoteBgColor, Notebook, NotePriority, NoteRecurrence, VaultData } from '../types';
 import { sanitizeHtml } from '../utils/noteHelpers';
+import {
+  type AccentColorId,
+  type AppThemeMode,
+  type AutoLockMinutes,
+  DEFAULT_PREFS,
+  type EditorFontFamily,
+  type EditorLineHeight,
+  type ListDensity,
+  type ListViewLayout,
+  type SyncedUserPreferences,
+} from '../utils/userPrefs';
 
 function timestampToIso(value: unknown): string {
   if (value instanceof Timestamp) {
@@ -573,5 +584,134 @@ export async function deleteFirestoreSecurityPin(uid: string): Promise<void> {
     await deleteDoc(doc(db, path));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+const VALID_THEME_MODES = new Set<AppThemeMode>(['light', 'dark', 'sepia', 'contrast']);
+const VALID_ACCENT_COLORS = new Set<AccentColorId>(['emerald', 'blue', 'violet', 'amber', 'slate']);
+const VALID_DENSITIES = new Set<ListDensity>(['detailed', 'compact']);
+const VALID_LAYOUTS = new Set<ListViewLayout>(['list', 'grid', 'kanban']);
+const VALID_AUTO_LOCK = new Set<AutoLockMinutes>([0, 1, 2, 5, 10, 15, 30, 60]);
+const VALID_FONTS = new Set<EditorFontFamily>(['sans', 'serif', 'mono']);
+const VALID_LEADINGS = new Set<EditorLineHeight>(['compact', 'normal', 'relaxed']);
+
+function sanitizeSyncedSettings(raw: Record<string, unknown>): SyncedUserPreferences {
+  const themeMode =
+    typeof raw.themeMode === 'string' && VALID_THEME_MODES.has(raw.themeMode as AppThemeMode)
+      ? (raw.themeMode as AppThemeMode)
+      : DEFAULT_PREFS.themeMode;
+  const accentColor =
+    typeof raw.accentColor === 'string' && VALID_ACCENT_COLORS.has(raw.accentColor as AccentColorId)
+      ? (raw.accentColor as AccentColorId)
+      : DEFAULT_PREFS.accentColor;
+  const listDensity =
+    typeof raw.listDensity === 'string' && VALID_DENSITIES.has(raw.listDensity as ListDensity)
+      ? (raw.listDensity as ListDensity)
+      : DEFAULT_PREFS.listDensity;
+  const viewLayout =
+    typeof raw.viewLayout === 'string' && VALID_LAYOUTS.has(raw.viewLayout as ListViewLayout)
+      ? (raw.viewLayout as ListViewLayout)
+      : DEFAULT_PREFS.viewLayout;
+  const autoLockMinutes =
+    typeof raw.autoLockMinutes === 'number' &&
+    VALID_AUTO_LOCK.has(raw.autoLockMinutes as AutoLockMinutes)
+      ? (raw.autoLockMinutes as AutoLockMinutes)
+      : DEFAULT_PREFS.autoLockMinutes;
+  const editorFontFamily =
+    typeof raw.editorFontFamily === 'string' && VALID_FONTS.has(raw.editorFontFamily as EditorFontFamily)
+      ? (raw.editorFontFamily as EditorFontFamily)
+      : DEFAULT_PREFS.editorFontFamily;
+  const editorLineHeight =
+    typeof raw.editorLineHeight === 'string' && VALID_LEADINGS.has(raw.editorLineHeight as EditorLineHeight)
+      ? (raw.editorLineHeight as EditorLineHeight)
+      : DEFAULT_PREFS.editorLineHeight;
+
+  return {
+    themeMode,
+    accentColor,
+    listDensity,
+    privacyBlur: typeof raw.privacyBlur === 'boolean' ? raw.privacyBlur : DEFAULT_PREFS.privacyBlur,
+    autoPrivacyCurtain:
+      typeof raw.autoPrivacyCurtain === 'boolean'
+        ? raw.autoPrivacyCurtain
+        : DEFAULT_PREFS.autoPrivacyCurtain,
+    viewLayout,
+    simpleMode: typeof raw.simpleMode === 'boolean' ? raw.simpleMode : DEFAULT_PREFS.simpleMode,
+    compactToolbar:
+      typeof raw.compactToolbar === 'boolean' ? raw.compactToolbar : DEFAULT_PREFS.compactToolbar,
+    autoLockMinutes,
+    editorFontFamily,
+    editorLineHeight,
+    spellcheck: typeof raw.spellcheck === 'boolean' ? raw.spellcheck : DEFAULT_PREFS.spellcheck,
+    typewriterScroll:
+      typeof raw.typewriterScroll === 'boolean'
+        ? raw.typewriterScroll
+        : DEFAULT_PREFS.typewriterScroll,
+    printIncludeMeta:
+      typeof raw.printIncludeMeta === 'boolean'
+        ? raw.printIncludeMeta
+        : DEFAULT_PREFS.printIncludeMeta,
+    printHideDoneChecklist:
+      typeof raw.printHideDoneChecklist === 'boolean'
+        ? raw.printHideDoneChecklist
+        : DEFAULT_PREFS.printHideDoneChecklist,
+    notificationsEnabled:
+      typeof raw.notificationsEnabled === 'boolean'
+        ? raw.notificationsEnabled
+        : DEFAULT_PREFS.notificationsEnabled,
+  };
+}
+
+export function subscribeToFirestoreUserSettings(
+  uid: string,
+  onUpdate: (settings: SyncedUserPreferences | null) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = `users/${uid}/preferences/settings`;
+  const ref = doc(db, path);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      onUpdate(sanitizeSyncedSettings(snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (err) {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
+  );
+}
+
+export async function saveFirestoreUserSettings(
+  uid: string,
+  prefs: SyncedUserPreferences
+): Promise<void> {
+  const path = `users/${uid}/preferences/settings`;
+  const ref = doc(db, path);
+  const clean = sanitizeSyncedSettings(prefs as unknown as Record<string, unknown>);
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        ...clean,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: 'settings',
+        ownerId: uid,
+        ...clean,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
