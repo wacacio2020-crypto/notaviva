@@ -1,5 +1,6 @@
 import {
   createUserWithEmailAndPassword,
+  GoogleAuthProvider,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -242,6 +243,7 @@ export default function App() {
   const [fatalFirestoreError, setFatalFirestoreError] = useState<Error | null>(null);
   const [cloudPinCheckedForUid, setCloudPinCheckedForUid] = useState<string | null>(null);
   const [hasCloudPin, setHasCloudPin] = useState(false);
+  const [pinRecoveryVerified, setPinRecoveryVerified] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const pendingSaveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
@@ -730,10 +732,58 @@ export default function App() {
       const msg = error instanceof Error ? error.message : 'Falha no login Google.';
       if (!msg.includes('popup-closed-by-user')) {
         setCloudBannerError(
-          'Não foi possível entrar com Google. Verifique se os popups estão permitidos e se o domínio está autorizado no Firebase.'
+          'Não foi possível conectar o Google para sincronizar. Verifique se os popups estão permitidos e se o domínio está autorizado no Firebase.'
         );
       }
     }
+  }
+
+  // "Esqueci o PIN": provar identidade na conta dele para criar um PIN novo.
+  // Não é entrada de um clique: o Google pede login de novo (senha da conta)
+  // e, mesmo confirmado, só libera criar o PIN — as notas abrem depois disso.
+  async function handleRecoverPinWithGoogle() {
+    setCloudBannerError(null);
+    unlockedViaBiometricsRef.current = false;
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'login' });
+    try {
+      await signInWithPopup(auth, provider);
+      setPinRecoveryVerified(true);
+      setIsPinLocked(true);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : '';
+      if (msg.includes('popup-closed-by-user')) {
+        throw new Error('Confirmação cancelada. Seu PIN continua o mesmo.');
+      }
+      throw new Error(
+        'Não foi possível confirmar sua identidade com o Google. Verifique se os popups estão permitidos.'
+      );
+    }
+  }
+
+  async function handleRecoverPinWithEmail(email: string, password: string) {
+    setCloudBannerError(null);
+    unlockedViaBiometricsRef.current = false;
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+      setPinRecoveryVerified(true);
+      setIsPinLocked(true);
+    } catch (err) {
+      throw new Error(mapFirebaseAuthError(err));
+    }
+  }
+
+  async function handleResetPinAfterRecovery(pin: string) {
+    await handleSavePinConfig(pin);
+    setPinRecoveryVerified(false);
+    try {
+      sessionStorage.setItem(LOCAL_ENTRY_KEY, '1');
+    } catch {
+      // Ignore storage failures
+    }
+    setLocalSessionAllowed(true);
+    setIsPinLocked(false);
+    setActionToast('PIN novo salvo! Ele vale neste aparelho e na sua conta.');
   }
 
   async function handleSignInWithEmail(
@@ -890,6 +940,7 @@ export default function App() {
 
   async function handleSignOut() {
     unlockedViaBiometricsRef.current = false;
+    setPinRecoveryVerified(false);
     await signOut(auth);
     try {
       sessionStorage.removeItem(LOCAL_ENTRY_KEY);
@@ -2450,23 +2501,14 @@ export default function App() {
   if (!rawUser && !localSessionAllowed) {
     return (
       <EntryGateScreen
-        onSignInGoogle={handleSignInGoogle}
+        onRecoverPinWithGoogle={handleRecoverPinWithGoogle}
+        onRecoverPinWithEmail={handleRecoverPinWithEmail}
         onSignInEmail={handleSignInWithEmail}
         onRegisterEmail={handleRegisterWithEmail}
         onResetPassword={handleResetPassword}
         onPinEnter={handlePinEnter}
         onCreatePinAndEnter={handleCreatePinAndEnter}
         onBiometricEnter={handleBiometricEnter}
-        onContinueLocal={() => {
-          try {
-            sessionStorage.setItem(LOCAL_ENTRY_KEY, '1');
-          } catch {
-            // Ignore storage failures
-          }
-          setCloudBannerError(null);
-          setIsPinLocked(false);
-          setLocalSessionAllowed(true);
-        }}
         errorMessage={cloudBannerError}
       />
     );
@@ -2475,9 +2517,14 @@ export default function App() {
   if (isPinLocked) {
     return (
       <PinLockScreen
-        onUnlock={() => setIsPinLocked(false)}
+        onUnlock={() => {
+          setPinRecoveryVerified(false);
+          setIsPinLocked(false);
+        }}
         userEmail={rawUser?.email}
         onSignOut={rawUser ? handleSignOut : undefined}
+        canResetPin={pinRecoveryVerified}
+        onResetPin={handleResetPinAfterRecovery}
       />
     );
   }
@@ -2522,23 +2569,14 @@ export default function App() {
   if (!user && !localSessionAllowed) {
     return (
       <EntryGateScreen
-        onSignInGoogle={handleSignInGoogle}
+        onRecoverPinWithGoogle={handleRecoverPinWithGoogle}
+        onRecoverPinWithEmail={handleRecoverPinWithEmail}
         onSignInEmail={handleSignInWithEmail}
         onRegisterEmail={handleRegisterWithEmail}
         onResetPassword={handleResetPassword}
         onPinEnter={handlePinEnter}
         onCreatePinAndEnter={handleCreatePinAndEnter}
         onBiometricEnter={handleBiometricEnter}
-        onContinueLocal={() => {
-          try {
-            sessionStorage.setItem(LOCAL_ENTRY_KEY, '1');
-          } catch {
-            // Ignore storage failures
-          }
-          setCloudBannerError(null);
-          setIsPinLocked(false);
-          setLocalSessionAllowed(true);
-        }}
         errorMessage={cloudBannerError}
       />
     );
@@ -3154,9 +3192,14 @@ export default function App() {
 
       {isPinLocked && (
         <PinLockScreen
-          onUnlock={() => setIsPinLocked(false)}
+          onUnlock={() => {
+            setPinRecoveryVerified(false);
+            setIsPinLocked(false);
+          }}
           userEmail={user?.email}
           onSignOut={user ? handleSignOut : undefined}
+          canResetPin={pinRecoveryVerified}
+          onResetPin={handleResetPinAfterRecovery}
         />
       )}
 

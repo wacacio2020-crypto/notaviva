@@ -13,12 +13,16 @@ export const PinLockScreen: React.FC<{
   onUnlock: () => void;
   userEmail?: string | null;
   onSignOut?: () => Promise<void> | void;
-}> = ({ onUnlock, userEmail, onSignOut }) => {
+  canResetPin?: boolean;
+  onResetPin?: (pin: string) => Promise<void>;
+}> = ({ onUnlock, userEmail, onSignOut, canResetPin = false, onResetPin }) => {
   const [pinInput, setPinInput] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [bioReady, setBioReady] = useState(false);
+  const [newPinInput, setNewPinInput] = useState('');
+  const [newPinConfirm, setNewPinConfirm] = useState('');
 
   useEffect(() => {
     let mounted = true;
@@ -45,6 +49,31 @@ export const PinLockScreen: React.FC<{
     } else {
       setErrorMsg('PIN incorreto. Tente novamente.');
       setPinInput('');
+    }
+  }
+
+  async function handleResetPin(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = newPinInput.trim();
+    if (cleaned.length < 4 || cleaned.length > 8) {
+      setErrorMsg('Escolha um PIN de 4 a 8 dígitos ou caracteres.');
+      return;
+    }
+    if (cleaned !== newPinConfirm.trim()) {
+      setErrorMsg('Os dois campos do PIN não coincidem.');
+      return;
+    }
+    if (!onResetPin) return;
+    setChecking(true);
+    setErrorMsg(null);
+    try {
+      await onResetPin(cleaned);
+      setNewPinInput('');
+      setNewPinConfirm('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Não foi possível salvar o PIN novo.');
+    } finally {
+      setChecking(false);
     }
   }
 
@@ -121,6 +150,44 @@ export const PinLockScreen: React.FC<{
             <Fingerprint className="w-4 h-4 shrink-0" />
             <span>Desbloquear com biometria</span>
           </button>
+        )}
+        {canResetPin && onResetPin ? (
+          <div className="pt-2 border-t border-slate-800 space-y-2 text-left">
+            <p className="text-xs text-emerald-300 font-medium text-center">
+              Identidade confirmada. Crie um PIN novo para entrar:
+            </p>
+            <input
+              type={showPin ? 'text' : 'password'}
+              inputMode="numeric"
+              maxLength={8}
+              value={newPinInput}
+              onChange={(e) => setNewPinInput(e.target.value)}
+              placeholder="PIN novo (4 a 8 dígitos)"
+              className="w-full px-3 py-2.5 text-center text-base font-mono tracking-[0.3em] rounded-lg border border-slate-700 bg-slate-950 text-white placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+            />
+            <input
+              type={showPin ? 'text' : 'password'}
+              inputMode="numeric"
+              maxLength={8}
+              value={newPinConfirm}
+              onChange={(e) => setNewPinConfirm(e.target.value)}
+              placeholder="Confirmar PIN novo"
+              className="w-full px-3 py-2.5 text-center text-base font-mono tracking-[0.3em] rounded-lg border border-slate-700 bg-slate-950 text-white placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+            />
+            <button
+              type="button"
+              disabled={checking || !newPinInput.trim()}
+              onClick={(e) => void handleResetPin(e)}
+              className="w-full min-h-[44px] py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold transition-colors cursor-pointer"
+            >
+              {checking ? 'Salvando...' : 'Salvar PIN novo e entrar'}
+            </button>
+          </div>
+        ) : (
+          <p className="text-[11px] text-slate-500 pt-1">
+            Esqueceu o PIN? Saia da conta e use “Esqueci o PIN” na tela de entrada para provar
+            que é você e criar um PIN novo.
+          </p>
         )}
         {userEmail && onSignOut && (
           <button
@@ -200,7 +267,7 @@ export const PinConfigModal: React.FC<{
       setConfirmPin('');
       setFeedback(
         cloudSynced
-          ? 'PIN sincronizado na sua conta Google! Ele será pedido em todos os aparelhos (Web e Android), inclusive ao clicar em Entrar com Google.'
+          ? 'PIN sincronizado na sua conta Google! Ele será pedido em todos os aparelhos (Web e Android), inclusive neste aparelho.'
           : 'PIN configurado! Ele será pedido ao entrar neste caderno na web e no app Android.'
       );
     } catch (err) {
@@ -281,7 +348,7 @@ export const PinConfigModal: React.FC<{
         <div className="p-5 space-y-4 text-xs text-slate-600 dark:text-slate-300 overflow-y-auto">
           <p className="leading-relaxed">
             {cloudSynced
-              ? 'Seu PIN fica protegido e sincronizado na sua conta Google: qualquer navegador ou app Android vai exigir este PIN antes de abrir suas notas, mesmo após clicar em Entrar com Google.'
+              ? 'Seu PIN fica protegido e sincronizado na sua conta Google: qualquer navegador ou app Android vai exigir este PIN antes de abrir suas notas, antes de abrir suas notas.'
               : 'Proteja a abertura do caderno na web e no app Android com PIN e ative a biometria (digital ou rosto) para destravar a tela e notas criptografadas rapidamente neste aparelho.'}
           </p>
 

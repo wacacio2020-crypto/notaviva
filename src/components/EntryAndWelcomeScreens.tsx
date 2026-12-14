@@ -23,50 +23,27 @@ function GreenNotebookEmblem({ className = 'w-10 h-10' }: { className?: string }
   );
 }
 
-function GoogleLogoG() {
-  return (
-    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
-      <path
-        fill="#4285F4"
-        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-      />
-      <path
-        fill="#34A853"
-        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-      />
-      <path
-        fill="#FBBC05"
-        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-      />
-      <path
-        fill="#EA4335"
-        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-      />
-    </svg>
-  );
-}
-
 interface EntryGateScreenProps {
-  onSignInGoogle: () => Promise<void>;
+  onRecoverPinWithGoogle: () => Promise<void>;
+  onRecoverPinWithEmail: (email: string, password: string) => Promise<void>;
   onSignInEmail: (email: string, password: string, rememberBiometrics: boolean) => Promise<void>;
   onRegisterEmail: (email: string, password: string, rememberBiometrics: boolean) => Promise<void>;
   onResetPassword: (email: string) => Promise<void>;
   onPinEnter: (pin: string) => Promise<void>;
   onCreatePinAndEnter: (pin: string) => Promise<void>;
   onBiometricEnter: () => Promise<void>;
-  onContinueLocal: () => void;
   errorMessage?: string | null;
 }
 
 export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
-  onSignInGoogle,
+  onRecoverPinWithGoogle,
+  onRecoverPinWithEmail,
   onSignInEmail,
   onRegisterEmail,
   onResetPassword,
   onPinEnter,
   onCreatePinAndEnter,
   onBiometricEnter,
-  onContinueLocal,
   errorMessage,
 }) => {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
@@ -85,6 +62,7 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
   const [busyAction, setBusyAction] = useState<'google' | 'bio' | 'pin' | 'email' | 'reset' | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localInfo, setLocalInfo] = useState<string | null>(null);
+  const [showAccountPanel, setShowAccountPanel] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -101,12 +79,16 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
 
   const displayedError = localError || errorMessage;
 
-  async function handleGoogleClick() {
+  async function handleRecoverGoogleClick() {
     setLocalError(null);
     setLocalInfo(null);
     setBusyAction('google');
     try {
-      await onSignInGoogle();
+      await onRecoverPinWithGoogle();
+    } catch (err) {
+      setLocalError(
+        err instanceof Error ? err.message : 'Não foi possível confirmar sua identidade.'
+      );
     } finally {
       setBusyAction(null);
     }
@@ -194,7 +176,9 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
 
     setBusyAction('email');
     try {
-      if (authMode === 'login') {
+      if (pinConfigured && authMode === 'login') {
+        await onRecoverPinWithEmail(trimmedEmail, password);
+      } else if (authMode === 'login') {
         await onSignInEmail(trimmedEmail, password, bioSupported && rememberBio);
       } else {
         await onRegisterEmail(trimmedEmail, password, bioSupported && rememberBio);
@@ -241,21 +225,11 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
             NotaViva
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-xs mx-auto">
-            Entre com Google, PIN do aparelho, biometria ou e-mail e senha para abrir seus cadernos.
+            Desbloqueie com PIN ou biometria para abrir seus cadernos. O Google fica dentro do aplicativo, só para sincronizar na nuvem.
           </p>
         </div>
 
         <div className="space-y-2.5 pt-1">
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={handleGoogleClick}
-            className="w-full min-h-[44px] inline-flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 active:bg-slate-100 border border-slate-300 text-slate-800 text-sm font-semibold shadow-xs transition-colors disabled:opacity-60 cursor-pointer"
-          >
-            <GoogleLogoG />
-            <span>{busyAction === 'google' ? 'Conectando...' : 'Entrar com o Google'}</span>
-          </button>
-
           {pinConfigured ? (
             <form
               onSubmit={handlePinSubmit}
@@ -402,15 +376,37 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
           )}
         </div>
 
+        <div className="pt-1">
+          <button
+            type="button"
+            disabled={busyAction !== null}
+            onClick={() => {
+              setShowAccountPanel((v) => !v);
+              setLocalError(null);
+              setLocalInfo(null);
+            }}
+            className="text-xs text-slate-500 hover:text-emerald-700 hover:underline underline-offset-4 py-1 cursor-pointer"
+          >
+            {showAccountPanel
+              ? 'Fechar'
+              : pinConfigured
+              ? 'Esqueci o PIN'
+              : 'Já tenho conta: conectar com e-mail'}
+          </button>
+        </div>
+
+        {showAccountPanel && (
+          <>
         <div className="relative flex items-center py-0.5">
           <div className="flex-grow border-t border-slate-200" />
           <span className="shrink-0 mx-3 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-            ou com e-mail e senha
+            {pinConfigured ? 'prove que é você para criar um PIN novo' : 'conectar conta com e-mail e senha'}
           </span>
           <div className="flex-grow border-t border-slate-200" />
         </div>
 
         <form onSubmit={handleEmailSubmit} className="space-y-2.5 text-left">
+          {!pinConfigured && (
           <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-200/70 border border-slate-200 text-xs font-semibold">
             <button
               type="button"
@@ -443,6 +439,7 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
               Criar conta
             </button>
           </div>
+          )}
 
           <div className="relative">
             <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -500,6 +497,8 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
               ? authMode === 'login'
                 ? 'Entrando...'
                 : 'Criando conta...'
+              : pinConfigured
+              ? 'Confirmar identidade e criar PIN novo'
               : authMode === 'login'
               ? 'Entrar com e-mail e senha'
               : 'Criar conta com e-mail'}
@@ -519,6 +518,21 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
           )}
         </form>
 
+        {pinConfigured && (
+          <button
+            type="button"
+            disabled={busyAction !== null}
+            onClick={handleRecoverGoogleClick}
+            className="text-xs text-slate-500 hover:text-emerald-700 hover:underline underline-offset-4 py-1 cursor-pointer"
+          >
+            {busyAction === 'google'
+              ? 'Confirmando...'
+              : 'Provar identidade com a minha conta Google'}
+          </button>
+        )}
+          </>
+        )}
+
         {localInfo && (
           <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 text-left leading-relaxed">
             {localInfo}
@@ -531,25 +545,14 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
           </p>
         )}
 
-        {!pinConfigured ? (
-          <div className="pt-1">
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={onContinueLocal}
-              className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 underline underline-offset-4 py-1 cursor-pointer"
-            >
-              Continuar sem login (modo local)
-            </button>
-          </div>
-        ) : (
-          <p className="text-[11px] text-emerald-800 font-medium pt-0.5">
-            PIN ativo neste aparelho: digite seu PIN acima, use sua biometria ou entre com Google.
-          </p>
-        )}
+        <p className="text-[11px] text-emerald-800 font-medium pt-0.5">
+          {pinConfigured
+            ? 'PIN ativo neste aparelho: digite seu PIN acima ou use sua biometria.'
+            : 'Primeira vez neste aparelho: crie um PIN para entrar. Depois de desbloquear, conecte o Google dentro do aplicativo para sincronizar.'}
+        </p>
 
         <div className="pt-2.5 border-t border-slate-200/80 text-[11px] text-slate-500">
-          Somente a sua conta ou seu PIN deste aparelho abre as suas anotações.
+          Somente seu PIN ou sua biometria abre as suas anotações neste aparelho.
         </div>
       </div>
     </div>

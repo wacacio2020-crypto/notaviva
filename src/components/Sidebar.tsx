@@ -1062,7 +1062,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200 text-white text-xs font-semibold transition-colors whitespace-nowrap"
             >
               <LogIn className="w-3.5 h-3.5 shrink-0" />
-              <span>Entrar com Google (Nuvem)</span>
+              <span>Conectar Google para sincronizar</span>
             </button>
           )
         )}
