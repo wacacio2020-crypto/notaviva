@@ -369,6 +369,11 @@
   color: inherit;
 }
 
+::highlight(nv-search-active) {
+  background-color: rgba(16, 185, 129, 0.58);
+  color: #ffffff;
+}
+
 /* Interactive Checklist Blocks */
 .notaviva-editor .nv-todo {
   display: flex;

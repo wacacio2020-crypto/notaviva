@@ -23,11 +23,13 @@ import {
   ChevronUp,
   ChevronsUpDown,
   Clock,
+  Cloud,
   Code,
   Code2,
   Columns2,
   Copy,
   Download,
+  Eye,
   Fingerprint,
   GitBranch,
   Hash,
@@ -129,15 +131,19 @@ import {
   readingTimeMinutes,
   sanitizeHtml,
 } from '../utils/noteHelpers';
+import { parseSearchQuery } from '../utils/searchParser';
 import type { EditorFontFamily, EditorLineHeight } from '../utils/userPrefs';
 import {
   CompareNotesModal,
   DrawingPadModal,
   MindMapModal,
   NOTE_BG_THEMES,
+  NOTE_COVER_THEMES,
+  NOTE_ICON_PRESETS,
   SocialCountersModal,
   TranslateNoteModal,
   getNoteBgSurfaceClass,
+  getNoteCoverTheme,
 } from './EditorToolsModals';
 import { OcrExtractModal, ShareNoteModal } from './Category3Modals';
 import { NoteRichPreviews } from './RichBlocksViewer';
@@ -231,6 +237,11 @@ interface RichEditorProps {
   onMobileBack: () => void;
   hasPin?: boolean;
   onQuickLock?: () => void;
+  lockSignal?: number;
+  onSaveConflictCopy?: (sourceNote: Note, localPlainHtml: string) => void;
+  cloudVersionsEnabled?: boolean;
+  onLoadCloudVersions?: (noteId: string) => Promise<NoteVersionSnapshot[]>;
+  onSaveCloudVersionSnapshot?: (note: Note, snapshot: NoteVersionSnapshot) => Promise<void>;
 }
 
 type EditorFontSize = 'sm' | 'md' | 'lg';
@@ -280,22 +291,29 @@ const QUICK_EMOJIS = [
 ];
 
 const SLASH_COMMANDS = [
-  { id: 'h1', label: 'Título 1', hint: 'Seção principal' },
-  { id: 'h2', label: 'Título 2', hint: 'Subtítulo' },
-  { id: 'h3', label: 'Título 3', hint: 'Tópico menor' },
-  { id: 'todo', label: 'Checklist', hint: 'Caixa de tarefa' },
-  { id: 'callout-info', label: 'Callout Nota', hint: 'Caixa informativa azul' },
-  { id: 'callout-tip', label: 'Callout Dica', hint: 'Caixa verde de destaque' },
-  { id: 'callout-warn', label: 'Callout Alerta', hint: 'Caixa amarela de atenção' },
-  { id: 'accordion', label: 'Bloco expansível', hint: 'Seção recolhível' },
-  { id: 'table', label: 'Tabela 3×3', hint: 'Grade editável' },
-  { id: 'code', label: 'Bloco de código', hint: 'Monoespaçado escuro' },
-  { id: 'mermaid', label: 'Diagrama Mermaid', hint: 'Fluxograma automático' },
-  { id: 'math', label: 'Fórmula LaTeX', hint: 'Equação matemática' },
-  { id: 'draw', label: 'Desenho à mão', hint: 'Quadro para desenhar' },
-  { id: 'ocr', label: 'Ler texto de imagem (OCR)', hint: 'Extrair texto de foto ou print' },
-  { id: 'attach', label: 'Anexar arquivo', hint: 'PDF, documento ou texto' },
-  { id: 'hr', label: 'Linha divisória', hint: 'Separador horizontal' },
+  { id: 'h1', label: 'Título 1', hint: 'Seção principal', keywords: 'h1 titulo cabecalho grande' },
+  { id: 'h2', label: 'Título 2', hint: 'Subtítulo', keywords: 'h2 subtitulo cabecalho medio' },
+  { id: 'h3', label: 'Título 3', hint: 'Tópico menor', keywords: 'h3 topico cabecalho' },
+  { id: 'todo', label: 'Checklist', hint: 'Caixa de tarefa', keywords: 'checklist tarefa todo check' },
+  { id: 'ul', label: 'Lista com marcadores', hint: 'Tópicos simples', keywords: 'lista bullets pontos marcador' },
+  { id: 'ol', label: 'Lista numerada', hint: 'Passos ordenados', keywords: 'lista numerada numeros passos' },
+  { id: 'quote', label: 'Citação', hint: 'Bloco destacado', keywords: 'citacao quote aspas' },
+  { id: 'callout-info', label: 'Callout Nota', hint: 'Caixa informativa azul', keywords: 'callout nota info aviso' },
+  { id: 'callout-tip', label: 'Callout Dica', hint: 'Caixa verde de destaque', keywords: 'callout dica tip destaque' },
+  { id: 'callout-warn', label: 'Callout Alerta', hint: 'Caixa amarela de atenção', keywords: 'callout alerta warn cuidado' },
+  { id: 'accordion', label: 'Bloco expansível', hint: 'Seção recolhível', keywords: 'acordeao accordion expansivel recolher' },
+  { id: 'table', label: 'Tabela 3×3', hint: 'Grade editável', keywords: 'tabela table planilha grade' },
+  { id: 'code', label: 'Bloco de código', hint: 'Monoespaçado escuro', keywords: 'codigo code programacao' },
+  { id: 'mermaid', label: 'Diagrama Mermaid', hint: 'Fluxograma automático', keywords: 'diagrama mermaid fluxograma grafico' },
+  { id: 'math', label: 'Fórmula LaTeX', hint: 'Equação matemática', keywords: 'formula matematica latex equacao' },
+  { id: 'draw', label: 'Desenho à mão', hint: 'Quadro para desenhar', keywords: 'desenho rabisco pincel quadro' },
+  { id: 'ocr', label: 'Ler texto de imagem (OCR)', hint: 'Extrair texto de foto ou print', keywords: 'ocr imagem texto foto scanner' },
+  { id: 'attach', label: 'Anexar arquivo', hint: 'PDF, documento ou texto', keywords: 'anexo arquivo pdf documento' },
+  { id: 'note-link', label: 'Link para outra nota', hint: 'Conectar notas do cofre', keywords: 'link nota wiki referencia' },
+  { id: 'timestamp', label: 'Data e hora atual', hint: 'Carimbo temporal', keywords: 'data hora hoje agora relogio' },
+  { id: 'dictate', label: 'Ditar texto por voz', hint: 'Transcrição em português', keywords: 'voz ditar microfone falar' },
+  { id: 'audio', label: 'Gravar nota de áudio', hint: 'Áudio embutido até 45s', keywords: 'audio gravar microfone som' },
+  { id: 'hr', label: 'Linha divisória', hint: 'Separador horizontal', keywords: 'linha divisoria separador hr' },
 ] as const;
 
 export const RichEditor: React.FC<RichEditorProps> = ({
@@ -329,6 +347,11 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   onMobileBack,
   hasPin = false,
   onQuickLock,
+  lockSignal = 0,
+  onSaveConflictCopy,
+  cloudVersionsEnabled = false,
+  onLoadCloudVersions,
+  onSaveCloudVersionSnapshot,
 }) => {
   const editorRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -338,6 +361,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const lastLoadedNoteIdRef = useRef<string | null>(null);
   const lastLoadedUpdatedAtRef = useRef<string | null>(null);
   const lastEmittedHtmlRef = useRef<string | null>(null);
+  const lastCloudVersionSyncRef = useRef<Record<string, number>>({});
   const selectedImgRef = useRef<HTMLImageElement | null>(null);
   const activeTodoRowRef = useRef<HTMLElement | null>(null);
   const hoveredPreRef = useRef<HTMLPreElement | null>(null);
@@ -363,6 +387,9 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const [showTocMenu, setShowTocMenu] = useState(false);
   const [showVersionsBar, setShowVersionsBar] = useState(false);
   const [versionsList, setVersionsList] = useState<NoteVersionSnapshot[]>([]);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [savingVersionNow, setSavingVersionNow] = useState(false);
+  const [previewVersionId, setPreviewVersionId] = useState<string | null>(null);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [selectionStats, setSelectionStats] = useState<{ words: number; chars: number } | null>(null);
   const [currentBlockLabel, setCurrentBlockLabel] = useState('P');
@@ -370,7 +397,20 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const [activeTodoText, setActiveTodoText] = useState<string | null>(null);
   const [moveTodoTargetId, setMoveTodoTargetId] = useState('');
   const [showSlashMenu, setShowSlashMenu] = useState(false);
+  const [slashQuery, setSlashQuery] = useState('');
+  const [slashCoords, setSlashCoords] = useState<{ top: number; left: number } | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
+  const [inlineMention, setInlineMention] = useState<{
+    trigger: '[[' | '@';
+    query: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const [inlineMentionIndex, setInlineMentionIndex] = useState(0);
+  const [showIconCoverPicker, setShowIconCoverPicker] = useState(false);
+  const [editorFileDropActive, setEditorFileDropActive] = useState(false);
+  const [searchMatchTotal, setSearchMatchTotal] = useState(0);
+  const [searchMatchIdx, setSearchMatchIdx] = useState(0);
   const [splitNoteId, setSplitNoteId] = useState<string | null>(null);
   const [showWordGoalInput, setShowWordGoalInput] = useState(false);
   const [wordGoalDraft, setWordGoalDraft] = useState('');
@@ -529,33 +569,84 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     };
   }, [findQuery, showFindBar, note?.id, clearFindHighlights]);
 
-  // Global search highlight inside open note via CSS Custom Highlight API
-  useEffect(() => {
-    const g = globalThis as unknown as {
-      CSS?: {
-        highlights?: {
-          set: (k: string, h: unknown) => void;
-          delete: (k: string) => void;
+  // Global search highlight inside open note via CSS Custom Highlight API (multi-term + active nav)
+  const searchHighlightTerms = useMemo(
+    () => parseSearchQuery(searchQuery).positiveTerms,
+    [searchQuery]
+  );
+
+  const collectGlobalSearchMatches = useCallback((): TextMatch[] => {
+    const el = editorRef.current;
+    if (!el || searchHighlightTerms.length === 0) return [];
+    const seen = new Set<string>();
+    const matches: TextMatch[] = [];
+    for (const term of searchHighlightTerms) {
+      for (const m of collectFindMatches(term)) {
+        const key = `${m.start}:${m.end}:${m.node.nodeValue?.slice(m.start, m.end) || ''}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        matches.push(m);
+      }
+    }
+    return matches.slice(0, 120);
+  }, [collectFindMatches, searchHighlightTerms]);
+
+  const applyGlobalSearchHighlight = useCallback(
+    (targetIdx?: number, shouldScroll = false) => {
+      const g = globalThis as unknown as {
+        CSS?: {
+          highlights?: {
+            set: (k: string, h: unknown) => void;
+            delete: (k: string) => void;
+          };
         };
+        Highlight?: new (...ranges: Range[]) => unknown;
       };
-      Highlight?: new (...ranges: Range[]) => unknown;
-    };
-    g.CSS?.highlights?.delete('nv-search-match');
-    const q = searchQuery.trim();
-    if (!q || !note || !g.CSS?.highlights || !g.Highlight) return;
-    const matches = collectFindMatches(q);
-    if (matches.length === 0) return;
-    const ranges = matches.slice(0, 80).map((m) => {
-      const r = document.createRange();
-      r.setStart(m.node, m.start);
-      r.setEnd(m.node, m.end);
-      return r;
-    });
-    g.CSS.highlights.set('nv-search-match', new g.Highlight(...ranges));
-    return () => {
       g.CSS?.highlights?.delete('nv-search-match');
+      g.CSS?.highlights?.delete('nv-search-active');
+      if (!note || searchHighlightTerms.length === 0) {
+        setSearchMatchTotal(0);
+        setSearchMatchIdx(0);
+        return;
+      }
+      const matches = collectGlobalSearchMatches();
+      setSearchMatchTotal(matches.length);
+      if (matches.length === 0) {
+        setSearchMatchIdx(0);
+        return;
+      }
+      const safeIdx = ((targetIdx ?? searchMatchIdx) % matches.length + matches.length) % matches.length;
+      setSearchMatchIdx(safeIdx);
+      if (g.CSS?.highlights && g.Highlight) {
+        const ranges = matches.map((m) => {
+          const r = document.createRange();
+          r.setStart(m.node, m.start);
+          r.setEnd(m.node, m.end);
+          return r;
+        });
+        g.CSS.highlights.set('nv-search-match', new g.Highlight(...ranges));
+        g.CSS.highlights.set('nv-search-active', new g.Highlight(ranges[safeIdx]));
+      }
+      if (shouldScroll) {
+        matches[safeIdx].node.parentElement?.scrollIntoView({
+          block: 'center',
+          behavior: 'smooth',
+        });
+      }
+    },
+    [collectGlobalSearchMatches, note, searchHighlightTerms, searchMatchIdx]
+  );
+
+  useEffect(() => {
+    applyGlobalSearchHighlight(0, false);
+    return () => {
+      const g = globalThis as unknown as {
+        CSS?: { highlights?: { delete: (k: string) => void } };
+      };
+      g.CSS?.highlights?.delete('nv-search-match');
+      g.CSS?.highlights?.delete('nv-search-active');
     };
-  }, [searchQuery, note?.id, note?.contentHtml, collectFindMatches]);
+  }, [searchHighlightTerms, note?.id, note?.contentHtml]);
 
   useEffect(() => {
     if (!note) return;
@@ -592,6 +683,58 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       setIsRecordingAudio(false);
     };
   }, [note?.id]);
+
+  // Auto re-lock decrypted AES-256 notes when app locks, privacy curtain engages, or switching notes
+  useEffect(() => {
+    if (lockSignal <= 0) return;
+    sessionPasswordMapRef.current.clear();
+    setDecryptedSessionMap({});
+    onSetEditing(false);
+  }, [lockSignal, onSetEditing]);
+
+  useEffect(() => {
+    const activeId = note?.id;
+    setDecryptedSessionMap((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.length === 0) return prev;
+      if (keys.length === 1 && keys[0] === activeId) return prev;
+      if (activeId && prev[activeId]) {
+        return { [activeId]: prev[activeId] };
+      }
+      return {};
+    });
+    for (const key of Array.from(sessionPasswordMapRef.current.keys())) {
+      if (key !== activeId) {
+        sessionPasswordMapRef.current.delete(key);
+      }
+    }
+  }, [note?.id]);
+
+  useEffect(() => {
+    const activeId = note?.id;
+    if (!activeId || !decryptedSessionMap[activeId]) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const arm = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        sessionPasswordMapRef.current.delete(activeId);
+        setDecryptedSessionMap((prev) => {
+          if (!prev[activeId]) return prev;
+          const next = { ...prev };
+          delete next[activeId];
+          return next;
+        });
+        onSetEditing(false);
+      }, 3 * 60 * 1000);
+    };
+    arm();
+    const events: Array<keyof WindowEventMap> = ['keydown', 'mousedown', 'touchstart'];
+    for (const ev of events) window.addEventListener(ev, arm, { passive: true });
+    return () => {
+      if (timer) clearTimeout(timer);
+      for (const ev of events) window.removeEventListener(ev, arm);
+    };
+  }, [note?.id, decryptedSessionMap, onSetEditing]);
 
   // Track text selection stats, active block format & checklist context
   useEffect(() => {
@@ -719,6 +862,8 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       setShowTocMenu(false);
       setShowVersionsBar(false);
       setShowSlashMenu(false);
+      setInlineMention(null);
+      setShowIconCoverPicker(false);
       setShowBgColorBar(false);
       setUnlockPwInput('');
       setUnlockError(null);
@@ -778,15 +923,75 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     [allNotes, splitNoteId, simpleMode]
   );
 
-  const visibleSlashCommands = useMemo(
-    () =>
-      simpleMode
-        ? SLASH_COMMANDS.filter((c) =>
-            ['h1', 'h2', 'h3', 'todo', 'table', 'ocr', 'hr'].includes(c.id)
-          )
-        : SLASH_COMMANDS,
-    [simpleMode]
-  );
+  const visibleSlashCommands = useMemo(() => {
+    const base = simpleMode
+      ? SLASH_COMMANDS.filter((c) =>
+          ['h1', 'h2', 'h3', 'todo', 'ul', 'ol', 'quote', 'table', 'ocr', 'hr'].includes(c.id)
+        )
+      : SLASH_COMMANDS;
+    const q = slashQuery.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (c) =>
+        c.label.toLowerCase().includes(q) ||
+        c.hint.toLowerCase().includes(q) ||
+        c.keywords.toLowerCase().includes(q)
+    );
+  }, [simpleMode, slashQuery]);
+
+  useEffect(() => {
+    if (slashIndex >= visibleSlashCommands.length && visibleSlashCommands.length > 0) {
+      setSlashIndex(0);
+    }
+  }, [visibleSlashCommands.length, slashIndex]);
+
+  const inlineDateSuggestions = useMemo(() => {
+    const now = new Date();
+    const fmtDate = (d: Date) =>
+      d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const fmtTime = (d: Date) =>
+      d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const addDays = (days: number) => new Date(now.getTime() + days * 86_400_000);
+    const items = [
+      { id: 'hoje', label: '@hoje', hint: fmtDate(now), value: fmtDate(now), keywords: 'hoje today data' },
+      { id: 'amanha', label: '@amanhã', hint: fmtDate(addDays(1)), value: fmtDate(addDays(1)), keywords: 'amanha amanhã tomorrow' },
+      { id: 'ontem', label: '@ontem', hint: fmtDate(addDays(-1)), value: fmtDate(addDays(-1)), keywords: 'ontem yesterday' },
+      { id: 'semana', label: '@semana', hint: fmtDate(addDays(7)), value: fmtDate(addDays(7)), keywords: 'semana +7 dias' },
+      { id: 'agora', label: '@agora', hint: `${fmtDate(now)} ${fmtTime(now)}`, value: `${fmtDate(now)} ${fmtTime(now)}`, keywords: 'agora data hora timestamp' },
+      { id: 'hora', label: '@hora', hint: fmtTime(now), value: fmtTime(now), keywords: 'hora horario time' },
+    ];
+    if (!inlineMention || inlineMention.trigger !== '@') return [];
+    const q = inlineMention.query.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        item.keywords.toLowerCase().includes(q) ||
+        item.hint.toLowerCase().includes(q)
+    );
+  }, [inlineMention]);
+
+  const inlineNoteSuggestions = useMemo(() => {
+    if (!inlineMention || inlineMention.trigger !== '[[') return [];
+    const q = inlineMention.query.trim().toLowerCase();
+    const matches = q
+      ? linkableNotes.filter((n) => (n.title || '').toLowerCase().includes(q))
+      : linkableNotes;
+    return matches.slice(0, 8);
+  }, [inlineMention, linkableNotes]);
+
+  const activeMentionCount =
+    inlineMention?.trigger === '[['
+      ? inlineNoteSuggestions.length
+      : inlineMention?.trigger === '@'
+      ? inlineDateSuggestions.length
+      : 0;
+
+  useEffect(() => {
+    if (inlineMentionIndex >= activeMentionCount && activeMentionCount > 0) {
+      setInlineMentionIndex(0);
+    }
+  }, [activeMentionCount, inlineMentionIndex]);
 
   if (!note) {
     return (
@@ -859,12 +1064,90 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       setPendingRemoteConflict(null);
     }
 
-    recordNoteVersion({
+    const recordedSnapshot = recordNoteVersion({
       ...note,
       contentHtml: cleanHtml,
       contentText: plain,
       updatedAt: updatedIso,
     });
+
+    if (
+      recordedSnapshot &&
+      cloudVersionsEnabled &&
+      onSaveCloudVersionSnapshot &&
+      plain.trim().length > 0
+    ) {
+      const lastCloudAt = lastCloudVersionSyncRef.current[note.id] || 0;
+      if (Date.now() - lastCloudAt >= 120_000) {
+        lastCloudVersionSyncRef.current[note.id] = Date.now();
+        void onSaveCloudVersionSnapshot(
+          {
+            ...note,
+            contentHtml: cleanHtml,
+            contentText: plain,
+            updatedAt: updatedIso,
+          },
+          recordedSnapshot
+        ).catch(() => {});
+      }
+    }
+
+    // Update live filter for Slash Menu & Inline [[ / @ Mentions
+    const sel = window.getSelection();
+    const caretInText =
+      sel &&
+      sel.isCollapsed &&
+      sel.rangeCount > 0 &&
+      sel.getRangeAt(0).startContainer.nodeType === Node.TEXT_NODE
+        ? sel.getRangeAt(0)
+        : null;
+
+    if (showSlashMenu) {
+      if (caretInText) {
+        const val = (caretInText.startContainer.nodeValue || '').slice(0, caretInText.startOffset);
+        const slashPos = val.lastIndexOf('/');
+        if (slashPos === -1 || /\s/.test(val.slice(slashPos + 1)) || val.slice(slashPos + 1).length > 18) {
+          setShowSlashMenu(false);
+          setSlashQuery('');
+        } else {
+          setSlashQuery(val.slice(slashPos + 1));
+          setSlashIndex(0);
+        }
+      } else {
+        setShowSlashMenu(false);
+        setSlashQuery('');
+      }
+    }
+
+    if (caretInText && !caretInText.startContainer.parentElement?.closest('pre, code')) {
+      const valBefore = (caretInText.startContainer.nodeValue || '').slice(0, caretInText.startOffset);
+      const wikiMatch = valBefore.match(/\[\[([^\[\]\n]{0,30})$/);
+      const dateMatch = !wikiMatch ? valBefore.match(/(?:^|\s)@([^\s@\n]{0,20})$/) : null;
+      if (wikiMatch || dateMatch) {
+        const trigger: '[[' | '@' = wikiMatch ? '[[' : '@';
+        const query = (wikiMatch ? wikiMatch[1] : dateMatch?.[1]) || '';
+        const wrapRect = scrollContainerRef.current?.getBoundingClientRect();
+        const caretRect = caretInText.getBoundingClientRect();
+        const top =
+          wrapRect && (caretRect.top > 0 || caretRect.left > 0)
+            ? caretRect.bottom - wrapRect.top + (scrollContainerRef.current?.scrollTop || 0) + 6
+            : 48;
+        const left =
+          wrapRect && (caretRect.top > 0 || caretRect.left > 0)
+            ? Math.max(12, Math.min(caretRect.left - wrapRect.left, Math.max(12, wrapRect.width - 300)))
+            : 24;
+        setInlineMention({ trigger, query, top, left });
+        setInlineMentionIndex(0);
+        if (showSlashMenu) {
+          setShowSlashMenu(false);
+          setSlashQuery('');
+        }
+      } else if (inlineMention) {
+        setInlineMention(null);
+      }
+    } else if (inlineMention) {
+      setInlineMention(null);
+    }
 
     onUpdateNote(note.id, {
       contentHtml: cleanHtml,
@@ -874,6 +1157,65 @@ export const RichEditor: React.FC<RichEditorProps> = ({
 
     if (typewriterScroll) {
       keepCaretCentered();
+    }
+  }
+
+  async function openVersionsDrawer(toggle = true) {
+    if (!note) return;
+    if (toggle && showVersionsBar) {
+      setShowVersionsBar(false);
+      return;
+    }
+    setPreviewVersionId(null);
+    const localVers = loadNoteVersions(note.id);
+    setVersionsList(localVers);
+    setShowVersionsBar(true);
+    if (cloudVersionsEnabled && onLoadCloudVersions) {
+      setVersionsLoading(true);
+      try {
+        const cloudVers = await onLoadCloudVersions(note.id);
+        const byId = new Map<string, NoteVersionSnapshot>();
+        for (const cv of cloudVers) byId.set(cv.id, { ...cv, source: 'cloud' });
+        for (const lv of localVers) {
+          if (!byId.has(lv.id)) {
+            byId.set(lv.id, { ...lv, source: 'local' });
+          }
+        }
+        setVersionsList(
+          Array.from(byId.values())
+            .sort((a, b) => b.savedAt.localeCompare(a.savedAt))
+            .slice(0, 14)
+        );
+      } catch {
+        // Keep local versions if offline
+      } finally {
+        setVersionsLoading(false);
+      }
+    }
+  }
+
+  async function handleSaveVersionNow() {
+    if (!note || isSealedEncryptedView || savingVersionNow) return;
+    setSavingVersionNow(true);
+    try {
+      const currentHtml =
+        editorRef.current && canEdit ? sanitizeHtml(editorRef.current.innerHTML) : note.contentHtml;
+      const snapshotNote: Note = {
+        ...note,
+        contentHtml: currentHtml,
+        contentText: htmlToPlainText(currentHtml),
+        updatedAt: new Date().toISOString(),
+      };
+      const snap = recordNoteVersion(snapshotNote, true);
+      if (snap && cloudVersionsEnabled && onSaveCloudVersionSnapshot && !isNoteEncrypted) {
+        await onSaveCloudVersionSnapshot(snapshotNote, snap);
+        lastCloudVersionSyncRef.current[note.id] = Date.now();
+      }
+      await openVersionsDrawer(false);
+    } catch {
+      setEditorError('Não foi possível salvar a versão na nuvem agora.');
+    } finally {
+      setSavingVersionNow(false);
     }
   }
 
@@ -1450,15 +1792,65 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     const safeTitle = (target.title.trim() || 'Nota sem título')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
+    const prefix = target.icon || '📄';
     el.focus();
     document.execCommand(
       'insertHTML',
       false,
-      `<a href="#nv-note:${target.id}" data-note-id="${target.id}">📄 ${safeTitle}</a>&nbsp;`
+      `<a href="#nv-note:${target.id}" data-note-id="${target.id}">${prefix} ${safeTitle}</a>&nbsp;`
     );
     emitContentChange();
     setLinkNoteId('');
     setShowLinkPopover(false);
+  }
+
+  function applyInlineWikiMention(target: Note) {
+    if (!canEdit || !editorRef.current) return;
+    const sel = window.getSelection();
+    if (sel && sel.isCollapsed && sel.rangeCount) {
+      const range = sel.getRangeAt(0);
+      if (range.startContainer.nodeType === Node.TEXT_NODE) {
+        const textNode = range.startContainer as Text;
+        const val = textNode.nodeValue || '';
+        const triggerPos = val.lastIndexOf('[[', range.startOffset);
+        if (triggerPos !== -1) {
+          textNode.nodeValue = val.slice(0, triggerPos) + val.slice(range.startOffset);
+          const nextRange = document.createRange();
+          nextRange.setStart(textNode, triggerPos);
+          nextRange.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(nextRange);
+        }
+      }
+    }
+    setInlineMention(null);
+    handleInsertNoteLink(target.id);
+  }
+
+  function applyInlineDateMention(valueText: string) {
+    if (!canEdit || !editorRef.current) return;
+    const sel = window.getSelection();
+    if (sel && sel.isCollapsed && sel.rangeCount) {
+      const range = sel.getRangeAt(0);
+      if (range.startContainer.nodeType === Node.TEXT_NODE) {
+        const textNode = range.startContainer as Text;
+        const val = textNode.nodeValue || '';
+        const triggerPos = val.lastIndexOf('@', range.startOffset);
+        if (triggerPos !== -1) {
+          textNode.nodeValue = val.slice(0, triggerPos) + val.slice(range.startOffset);
+          const nextRange = document.createRange();
+          nextRange.setStart(textNode, triggerPos);
+          nextRange.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(nextRange);
+        }
+      }
+    }
+    setInlineMention(null);
+    editorRef.current.focus();
+    const safeVal = valueText.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    document.execCommand('insertHTML', false, `<strong>${safeVal}</strong>&nbsp;`);
+    emitContentChange();
   }
 
   function handleRestoreSnapshot(snapshot: NoteVersionSnapshot) {
@@ -1533,8 +1925,9 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     const el = editorRef.current;
     if (!el || !canEdit) return;
     setShowSlashMenu(false);
+    setSlashQuery('');
 
-    // Remove the trailing "/" character just typed
+    // Remove "/query" typed to invoke command
     const sel = window.getSelection();
     if (sel && sel.isCollapsed && sel.rangeCount) {
       const range = sel.getRangeAt(0);
@@ -1565,6 +1958,15 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         break;
       case 'todo':
         insertChecklistItem();
+        break;
+      case 'ul':
+        runCommand('insertUnorderedList');
+        break;
+      case 'ol':
+        runCommand('insertOrderedList');
+        break;
+      case 'quote':
+        runCommand('formatBlock', 'BLOCKQUOTE');
         break;
       case 'callout-info':
         insertCalloutBlock('info');
@@ -1598,6 +2000,18 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         break;
       case 'attach':
         attachmentInputRef.current?.click();
+        break;
+      case 'note-link':
+        setShowLinkPopover(true);
+        break;
+      case 'timestamp':
+        insertTimestamp();
+        break;
+      case 'dictate':
+        handleToggleDictation();
+        break;
+      case 'audio':
+        void handleToggleAudioRecording();
         break;
       case 'hr':
         runCommand('insertHorizontalRule');
@@ -1774,32 +2188,67 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       return;
     }
 
+    // Inline [[ / @ Mention navigation
+    if (inlineMention) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setInlineMention(null);
+        return;
+      }
+      if (e.key === 'ArrowDown' && activeMentionCount > 0) {
+        e.preventDefault();
+        setInlineMentionIndex((i) => (i + 1) % activeMentionCount);
+        return;
+      }
+      if (e.key === 'ArrowUp' && activeMentionCount > 0) {
+        e.preventDefault();
+        setInlineMentionIndex((i) => (i - 1 + activeMentionCount) % activeMentionCount);
+        return;
+      }
+      if ((e.key === 'Enter' || e.key === 'Tab') && activeMentionCount > 0) {
+        e.preventDefault();
+        if (inlineMention.trigger === '[[') {
+          const picked = inlineNoteSuggestions[inlineMentionIndex] ?? inlineNoteSuggestions[0];
+          if (picked) applyInlineWikiMention(picked);
+        } else {
+          const picked = inlineDateSuggestions[inlineMentionIndex] ?? inlineDateSuggestions[0];
+          if (picked) applyInlineDateMention(picked.value);
+        }
+        return;
+      }
+    }
+
     // Slash menu navigation
     if (showSlashMenu) {
       if (e.key === 'Escape') {
         e.preventDefault();
         setShowSlashMenu(false);
+        setSlashQuery('');
         return;
       }
-      if (e.key === 'ArrowDown') {
+      if (e.key === 'ArrowDown' && visibleSlashCommands.length > 0) {
         e.preventDefault();
         setSlashIndex((i) => (i + 1) % visibleSlashCommands.length);
         return;
       }
-      if (e.key === 'ArrowUp') {
+      if (e.key === 'ArrowUp' && visibleSlashCommands.length > 0) {
         e.preventDefault();
         setSlashIndex((i) => (i - 1 + visibleSlashCommands.length) % visibleSlashCommands.length);
         return;
       }
       if (e.key === 'Enter') {
-        e.preventDefault();
-        const chosen = visibleSlashCommands[slashIndex] ?? visibleSlashCommands[0];
-        if (chosen) executeSlashCommand(chosen.id);
-        return;
+        if (visibleSlashCommands.length > 0) {
+          e.preventDefault();
+          const chosen = visibleSlashCommands[slashIndex] ?? visibleSlashCommands[0];
+          if (chosen) executeSlashCommand(chosen.id);
+          return;
+        }
+        setShowSlashMenu(false);
+        setSlashQuery('');
       }
     }
 
-    // Open Slash Menu when typing "/" on empty block
+    // Open Slash Menu when typing "/" at block start or after whitespace
     if (e.key === '/' && canEdit && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const sel = window.getSelection();
       if (sel && sel.isCollapsed && sel.rangeCount) {
@@ -1809,7 +2258,17 @@ export const RichEditor: React.FC<RichEditorProps> = ({
           container.nodeType === Node.TEXT_NODE
             ? (container.nodeValue || '').slice(0, range.startOffset)
             : '';
-        if (txtBefore.trim() === '') {
+        if (txtBefore.trim() === '' || /\s$/.test(txtBefore)) {
+          const wrapRect = scrollContainerRef.current?.getBoundingClientRect();
+          const caretRect = range.getBoundingClientRect();
+          if (wrapRect && (caretRect.top > 0 || caretRect.left > 0)) {
+            const relTop = caretRect.bottom - wrapRect.top + (scrollContainerRef.current?.scrollTop || 0) + 6;
+            const relLeft = Math.max(12, Math.min(caretRect.left - wrapRect.left, Math.max(12, wrapRect.width - 300)));
+            setSlashCoords({ top: relTop, left: relLeft });
+          } else {
+            setSlashCoords(null);
+          }
+          setSlashQuery('');
           setSlashIndex(0);
           setShowSlashMenu(true);
         }
@@ -2023,10 +2482,8 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     }
   }
 
-  function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  function insertImageFile(file: File) {
+    if (!canEdit) return;
     if (!file.type.startsWith('image/')) {
       setEditorError('Selecione um arquivo de imagem válido.');
       return;
@@ -2065,10 +2522,8 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     reader.readAsDataURL(file);
   }
 
-  function handleFileAttachmentUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !canEdit) return;
+  function insertAttachmentFile(file: File) {
+    if (!canEdit) return;
     if (file.type === 'text/html' || file.type === 'image/svg+xml' || /\.(html?|svg)$/i.test(file.name)) {
       setEditorError('Por segurança, anexe arquivos PDF, documentos ou texto (.pdf, .txt, .csv, .md, .json, .docx).');
       return;
@@ -2102,6 +2557,49 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       setEditorError(null);
     };
     reader.readAsDataURL(file);
+  }
+
+  function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    insertImageFile(file);
+  }
+
+  function handleFileAttachmentUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    insertAttachmentFile(file);
+  }
+
+  function handleEditorFilesDrop(e: React.DragEvent<HTMLDivElement>) {
+    if (!canEdit || !e.dataTransfer?.files?.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setEditorFileDropActive(false);
+
+    // Try positioning caret at the drop point when supported
+    const docAny = document as Document & {
+      caretRangeFromPoint?: (x: number, y: number) => Range | null;
+    };
+    if (typeof docAny.caretRangeFromPoint === 'function') {
+      const dropRange = docAny.caretRangeFromPoint(e.clientX, e.clientY);
+      if (dropRange && editorRef.current?.contains(dropRange.startContainer)) {
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(dropRange);
+      }
+    }
+
+    const files = Array.from(e.dataTransfer.files);
+    for (const file of files) {
+      if (file.type.startsWith('image/')) {
+        insertImageFile(file);
+      } else {
+        insertAttachmentFile(file);
+      }
+    }
   }
 
   function handleInsertDrawing(pngDataUrl: string) {
@@ -2735,13 +3233,12 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                     type="button"
                     onClick={() => {
                       setShowExportMenu(false);
-                      setVersionsList(loadNoteVersions(note.id));
-                      setShowVersionsBar((v) => !v);
+                      void openVersionsDrawer(true);
                     }}
                     className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
                   >
                     <History className="w-3.5 h-3.5 opacity-70 shrink-0" />
-                    <span>Histórico de versões</span>
+                    <span>Histórico de versões {cloudVersionsEnabled ? '(Nuvem)' : ''}</span>
                   </button>
                 )}
                 {!note.isTrashed && !isSealedEncryptedView && (
@@ -2973,7 +3470,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
             <span>Esta nota foi alterada em outro aparelho enquanto você editava.</span>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -2984,6 +3481,25 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             >
               Manter a minha versão
             </button>
+            {onSaveConflictCopy && (
+              <button
+                type="button"
+                onClick={() => {
+                  const el = editorRef.current;
+                  const localHtml = el ? sanitizeHtml(el.innerHTML) : note.contentHtml;
+                  onSaveConflictCopy(note, localHtml);
+                  if (el) {
+                    el.innerHTML = pendingRemoteConflict.contentHtml;
+                    lastEmittedHtmlRef.current = pendingRemoteConflict.contentHtml;
+                    lastLoadedUpdatedAtRef.current = pendingRemoteConflict.updatedAt;
+                  }
+                  setPendingRemoteConflict(null);
+                }}
+                className="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+              >
+                Salvar minha versão como cópia
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -3260,6 +3776,36 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             onChange={handleFileAttachmentUpload}
             className="hidden"
           />
+        </div>
+      )}
+
+      {/* Global Search Match Jump Bar */}
+      {searchHighlightTerms.length > 0 && searchMatchTotal > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-1.5 bg-sky-50 dark:bg-sky-950/35 border-b border-sky-200 dark:border-sky-900 text-xs shrink-0 print:hidden">
+          <div className="flex items-center gap-2 text-sky-900 dark:text-sky-200 font-medium">
+            <Search className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+            <span>
+              {searchMatchTotal} ocorrência(s) da busca na nota ({searchMatchIdx + 1}/{searchMatchTotal})
+            </span>
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => applyGlobalSearchHighlight(searchMatchIdx - 1, true)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-sky-300 dark:border-sky-800 bg-white dark:bg-slate-900 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-sky-800 dark:text-sky-200 font-medium"
+            >
+              <ChevronUp className="w-3.5 h-3.5" />
+              <span>Anterior</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => applyGlobalSearchHighlight(searchMatchIdx + 1, true)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-700 text-white font-semibold"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+              <span>Próxima</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -3796,53 +4342,101 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         </div>
       )}
 
-      {/* Local Version History Drawer */}
+      {/* Cloud + Local Version History Drawer */}
       {showVersionsBar && (
-        <div className="px-4 sm:px-6 py-3 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-xs shrink-0 space-y-2 max-h-60 overflow-y-auto print:hidden">
-          <div className="flex items-center justify-between gap-2">
+        <div className="px-4 sm:px-6 py-3 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-xs shrink-0 space-y-2.5 max-h-72 overflow-y-auto print:hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
               <History className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Histórico recente desta nota neste dispositivo</span>
+              <span>
+                Histórico de versões{' '}
+                {cloudVersionsEnabled ? '(sincronizado na nuvem + aparelho)' : '(neste aparelho)'}
+              </span>
+              {versionsLoading && (
+                <span className="text-[11px] font-normal text-slate-400">Buscando nuvem...</span>
+              )}
             </span>
-            <button
-              type="button"
-              onClick={() => setShowVersionsBar(false)}
-              className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-1.5">
+              {!isSealedEncryptedView && !isNoteEncrypted && (
+                <button
+                  type="button"
+                  disabled={savingVersionNow}
+                  onClick={() => void handleSaveVersionNow()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold"
+                >
+                  <Cloud className="w-3 h-3" />
+                  <span>{savingVersionNow ? 'Salvando...' : 'Salvar versão agora'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowVersionsBar(false)}
+                className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
           {versionsList.length === 0 ? (
             <p className="text-slate-500 dark:text-slate-400">
-              Nenhuma versão anterior salva ainda. Conforme você edita a nota, cópias automáticas ficam guardadas aqui.
+              Nenhuma versão anterior salva ainda. Conforme você edita a nota ou clica em &quot;Salvar versão agora&quot;, cópias automáticas ficam guardadas aqui.
             </p>
           ) : (
             <div className="space-y-1.5">
-              {versionsList.map((ver) => (
-                <div
-                  key={ver.id}
-                  className="flex items-center justify-between gap-3 p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
-                >
-                  <div className="min-w-0">
-                    <div className="font-semibold text-slate-800 dark:text-slate-200 truncate">
-                      {ver.title.trim() || 'Nota sem título'}{' '}
-                      <span className="font-mono font-normal text-[11px] text-slate-400 ml-1">
-                        {formatFullDate(ver.savedAt)}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                      {ver.contentText || 'Sem texto'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleRestoreSnapshot(ver)}
-                    className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold whitespace-nowrap shrink-0"
+              {versionsList.map((ver) => {
+                const isPreviewOpen = previewVersionId === ver.id;
+                return (
+                  <div
+                    key={ver.id}
+                    className="p-2.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2"
                   >
-                    Restaurar
-                  </button>
-                </div>
-              ))}
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 flex-wrap">
+                          <span className="truncate">{ver.title.trim() || 'Nota sem título'}</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                              ver.source === 'cloud'
+                                ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300 border border-sky-200 dark:border-sky-800'
+                                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            {ver.source === 'cloud' ? 'Nuvem' : 'Local'}
+                          </span>
+                          <span className="font-mono font-normal text-[11px] text-slate-400">
+                            {formatFullDate(ver.savedAt)}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {ver.contentText || 'Sem texto'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewVersionId(isPreviewOpen ? null : ver.id)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium"
+                        >
+                          <Eye className="w-3 h-3" />
+                          <span>{isPreviewOpen ? 'Ocultar' : 'Prévia'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRestoreSnapshot(ver)}
+                          className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold whitespace-nowrap"
+                        >
+                          Restaurar
+                        </button>
+                      </div>
+                    </div>
+                    {isPreviewOpen && (
+                      <div className="p-2.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 max-h-36 overflow-y-auto text-xs text-slate-700 dark:text-slate-300 whitespace-pre-wrap">
+                        {ver.contentText || '(Conteúdo vazio)'}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -3866,8 +4460,31 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             const top = e.currentTarget.scrollTop;
             setShowBackToTop(top > 240);
           }}
+          onDragOver={(e) => {
+            if (canEdit && e.dataTransfer?.types?.includes('Files')) {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'copy';
+              if (!editorFileDropActive) setEditorFileDropActive(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (
+              editorFileDropActive &&
+              !e.currentTarget.contains(e.relatedTarget as Node | null)
+            ) {
+              setEditorFileDropActive(false);
+            }
+          }}
+          onDrop={handleEditorFilesDrop}
           className="relative flex-1 overflow-y-auto px-4 sm:px-6 py-5 print:overflow-visible print:p-0"
         >
+          {/* Editor Drag-and-Drop Overlay for Images & Attachments */}
+          {canEdit && editorFileDropActive && (
+            <div className="pointer-events-none sticky top-3 z-30 mx-auto max-w-md mb-3 rounded-xl border-2 border-dashed border-emerald-500 bg-emerald-50/95 dark:bg-emerald-950/95 px-4 py-3 text-center text-xs font-semibold text-emerald-800 dark:text-emerald-200 shadow-lg print:hidden">
+              Solte imagens ou arquivos aqui para inserir na nota
+            </div>
+          )}
+
           {/* Floating Copy Button on Code Blocks in Read Mode */}
           {!canEdit && preCopyPos && (
             <button
@@ -3890,50 +4507,276 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             </button>
           )}
 
-          {/* Floating Slash "/" Command Menu */}
-          {canEdit && showSlashMenu && (
-            <div className="sticky top-2 z-30 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1.5 mb-2 text-xs print:hidden">
+          {/* Floating Inline [[Note]] / @Date Autocomplete Menu */}
+          {canEdit && inlineMention && (
+            <div
+              style={{ top: `${inlineMention.top}px`, left: `${inlineMention.left}px` }}
+              className="absolute z-30 w-72 max-h-64 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1.5 text-xs print:hidden"
+            >
               <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                <span>Inserir bloco (/)</span>
+                <span>
+                  {inlineMention.trigger === '[['
+                    ? `Vincular nota (${inlineMention.query || 'todas'})`
+                    : `Inserir data (${inlineMention.query || '@'})`}
+                </span>
                 <button
                   type="button"
-                  onClick={() => setShowSlashMenu(false)}
+                  onClick={() => setInlineMention(null)}
                   className="text-slate-400 hover:text-slate-700"
                 >
                   Esc
                 </button>
               </div>
-              {visibleSlashCommands.map((cmd, idx) => (
+              {inlineMention.trigger === '[[' ? (
+                inlineNoteSuggestions.length === 0 ? (
+                  <div className="px-2.5 py-2 text-slate-400">
+                    Nenhuma nota encontrada para &quot;{inlineMention.query}&quot;
+                  </div>
+                ) : (
+                  inlineNoteSuggestions.map((targetNote, idx) => (
+                    <button
+                      key={targetNote.id}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        applyInlineWikiMention(targetNote);
+                      }}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 ${
+                        idx === inlineMentionIndex
+                          ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-semibold'
+                          : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <span className="truncate">
+                        {targetNote.icon ? `${targetNote.icon} ` : ''}
+                        {targetNote.title.trim() || 'Nota sem título'}
+                      </span>
+                      <span className="text-[11px] text-slate-400 shrink-0">
+                        {notebooks.find((nb) => nb.id === targetNote.notebookId)?.name || 'Nota'}
+                      </span>
+                    </button>
+                  ))
+                )
+              ) : inlineDateSuggestions.length === 0 ? (
+                <div className="px-2.5 py-2 text-slate-400">
+                  Digite hoje, amanha, ontem, semana, agora ou hora
+                </div>
+              ) : (
+                inlineDateSuggestions.map((dt, idx) => (
+                  <button
+                    key={dt.id}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      applyInlineDateMention(dt.value);
+                    }}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 ${
+                      idx === inlineMentionIndex
+                        ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-semibold'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>{dt.label}</span>
+                    <span className="font-mono tabular-nums text-[11px] text-slate-400">
+                      {dt.hint}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* Floating Filtered Slash "/" Command Menu anchored near caret */}
+          {canEdit && showSlashMenu && (
+            <div
+              style={
+                slashCoords
+                  ? { top: `${slashCoords.top}px`, left: `${slashCoords.left}px` }
+                  : undefined
+              }
+              className={`${
+                slashCoords ? 'absolute' : 'sticky top-2'
+              } z-30 w-72 max-h-72 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1.5 text-xs print:hidden`}
+            >
+              <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                <span>
+                  Inserir bloco {slashQuery ? `(/${slashQuery})` : '(/)'}
+                </span>
                 <button
-                  key={cmd.id}
                   type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    executeSlashCommand(cmd.id);
+                  onClick={() => {
+                    setShowSlashMenu(false);
+                    setSlashQuery('');
                   }}
-                  className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 ${
-                    idx === slashIndex
-                      ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-semibold'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
+                  className="text-slate-400 hover:text-slate-700"
                 >
-                  <span>{cmd.label}</span>
-                  <span className="text-[11px] text-slate-400">{cmd.hint}</span>
+                  Esc
                 </button>
-              ))}
+              </div>
+              {visibleSlashCommands.length === 0 ? (
+                <div className="px-2.5 py-2 text-slate-400">
+                  Nenhum bloco encontrado para &quot;/{slashQuery}&quot;
+                </div>
+              ) : (
+                visibleSlashCommands.map((cmd, idx) => (
+                  <button
+                    key={cmd.id}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      executeSlashCommand(cmd.id);
+                    }}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 ${
+                      idx === slashIndex
+                        ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-semibold'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>{cmd.label}</span>
+                    <span className="text-[11px] text-slate-400 truncate max-w-[115px]">{cmd.hint}</span>
+                  </button>
+                ))
+              )}
             </div>
           )}
 
           <div className={pageWidth === 'centered' ? 'max-w-3xl mx-auto print:max-w-none' : 'w-full'}>
-            <input
-              type="text"
-              value={note.title}
-              readOnly={!canEdit}
-              disabled={note.isTrashed}
-              onChange={(e) => onUpdateNote(note.id, { title: e.target.value })}
-              placeholder="Título da nota"
-              className="w-full font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white print:text-slate-900 bg-transparent border-none focus:outline-none placeholder:text-slate-300 dark:placeholder:text-slate-700 mb-3"
-            />
+            {/* Optional Visual Cover Banner */}
+            {(() => {
+              const coverTheme = getNoteCoverTheme(note.coverColor);
+              if (!coverTheme) return null;
+              return (
+                <div
+                  className={`relative h-14 sm:h-16 rounded-xl mb-3 border border-slate-200/70 dark:border-slate-800/70 overflow-hidden flex items-end justify-end px-3 py-2 ${coverTheme.bannerClass} print:h-8`}
+                >
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => setShowIconCoverPicker((v) => !v)}
+                      className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-white/80 dark:bg-slate-900/80 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 hover:bg-white dark:hover:bg-slate-900 print:hidden"
+                    >
+                      Alterar capa
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Optional Note Emoji Icon + Quick Icon/Cover Controls */}
+            <div className="group/title-header">
+              {(canEdit || note.icon) && (
+                <div className="flex flex-wrap items-center gap-2 mb-1.5 print:mb-1">
+                  {note.icon && (
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => canEdit && setShowIconCoverPicker((v) => !v)}
+                      title={canEdit ? 'Alterar ou remover ícone da nota' : undefined}
+                      className="text-2xl sm:text-3xl leading-none rounded-lg p-1 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors disabled:cursor-default"
+                    >
+                      {note.icon}
+                    </button>
+                  )}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => setShowIconCoverPicker((v) => !v)}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900 transition-opacity print:hidden ${
+                        note.icon || note.coverColor || showIconCoverPicker
+                          ? 'opacity-100'
+                          : 'opacity-80 sm:opacity-0 sm:group-hover/title-header:opacity-100'
+                      }`}
+                    >
+                      <Smile className="w-3 h-3" />
+                      <span>{note.icon ? 'Ícone / Capa' : '+ Ícone e Capa'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {canEdit && showIconCoverPicker && (
+                <div className="mb-3 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/95 dark:bg-slate-900/95 space-y-2.5 text-xs print:hidden">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      Ícone e Capa da Nota
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowIconCoverPicker(false)}
+                      aria-label="Fechar seletor de ícone e capa"
+                      className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateNote(note.id, { icon: null })}
+                      className={`px-2 py-1 rounded-md border text-[11px] ${
+                        !note.icon
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-semibold'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Sem ícone
+                    </button>
+                    {NOTE_ICON_PRESETS.map((ic) => (
+                      <button
+                        key={ic}
+                        type="button"
+                        onClick={() => onUpdateNote(note.id, { icon: ic })}
+                        className={`px-1.5 py-0.5 rounded-md border text-base transition-colors ${
+                          note.icon === ic
+                            ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-500'
+                        }`}
+                      >
+                        {ic}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/80 dark:border-slate-800">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 mr-1">
+                      Capa:
+                    </span>
+                    {NOTE_COVER_THEMES.map((cov) => {
+                      const active = (note.coverColor ?? null) === cov.id;
+                      return (
+                        <button
+                          key={cov.label}
+                          type="button"
+                          onClick={() => onUpdateNote(note.id, { coverColor: cov.id })}
+                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] transition-colors ${
+                            active
+                              ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200 font-semibold'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:border-emerald-500'
+                          }`}
+                        >
+                          {cov.id && (
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: cov.swatch }}
+                            />
+                          )}
+                          <span>{cov.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <input
+                type="text"
+                value={note.title}
+                readOnly={!canEdit}
+                disabled={note.isTrashed}
+                onChange={(e) => onUpdateNote(note.id, { title: e.target.value })}
+                placeholder="Título da nota"
+                className="w-full font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white print:text-slate-900 bg-transparent border-none focus:outline-none placeholder:text-slate-300 dark:placeholder:text-slate-700 mb-3"
+              />
+            </div>
 
             {/* Interactive Tags, Suggestions & Due Date Bar */}
             <div className="nv-note-meta-bar flex flex-wrap items-center gap-2 pb-4 mb-5 border-b border-slate-200 dark:border-slate-800 print:border-slate-300">

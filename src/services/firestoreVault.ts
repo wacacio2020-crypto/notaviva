@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -14,7 +15,8 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import type { Note, NoteBgColor, Notebook, NotePriority, NoteRecurrence, VaultData } from '../types';
+import type { Note, NoteBgColor, NoteCoverColor, Notebook, NotePriority, NoteRecurrence, VaultData } from '../types';
+import type { NoteVersionSnapshot } from '../utils/noteExtras';
 import { sanitizeHtml } from '../utils/noteHelpers';
 import {
   type AccentColorId,
@@ -26,6 +28,7 @@ import {
   type ListDensity,
   type ListViewLayout,
   type SyncedUserPreferences,
+  type TrashAutoEmptyDays,
 } from '../utils/userPrefs';
 
 function timestampToIso(value: unknown): string {
@@ -93,6 +96,23 @@ function sanitizeBgColor(val: unknown): NoteBgColor | null {
     : null;
 }
 
+function sanitizeNoteIcon(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  return trimmed ? trimmed.slice(0, 16) : null;
+}
+
+function sanitizeCoverColor(val: unknown): NoteCoverColor | null {
+  return val === 'emerald' ||
+    val === 'sky' ||
+    val === 'amber' ||
+    val === 'violet' ||
+    val === 'rose' ||
+    val === 'slate'
+    ? val
+    : null;
+}
+
 export function subscribeToUserVault(
   uid: string,
   onUpdate: (notebooks: Notebook[], notes: Note[]) => void,
@@ -134,6 +154,7 @@ export function subscribeToUserVault(
           color: sanitizeColor(String(data.color || '#16a34a')),
           icon: typeof data.icon === 'string' ? data.icon.slice(0, 16) : '',
           isPinned: Boolean(data.isPinned),
+          isPrivate: Boolean(data.isPrivate),
           parentId: typeof data.parentId === 'string' && data.parentId && data.parentId !== (data.id || d.id)
             ? data.parentId
             : null,
@@ -179,6 +200,8 @@ export function subscribeToUserVault(
           priority: sanitizePriority(data.priority),
           wordGoal: sanitizeWordGoal(data.wordGoal),
           bgColor: sanitizeBgColor(data.bgColor),
+          icon: sanitizeNoteIcon(data.icon),
+          coverColor: sanitizeCoverColor(data.coverColor),
           createdAt: timestampToIso(data.createdAt),
           updatedAt: timestampToIso(data.updatedAt),
         };
@@ -214,6 +237,7 @@ export async function createFirestoreNotebook(uid: string, nb: Notebook): Promis
       color: sanitizeColor(nb.color),
       icon: (nb.icon || '').slice(0, 16),
       isPinned: Boolean(nb.isPinned),
+      isPrivate: Boolean(nb.isPrivate),
       parentId: safeParent,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -230,7 +254,8 @@ export async function updateFirestoreNotebook(
   color: string,
   icon = '',
   isPinned = false,
-  parentId: string | null = null
+  parentId: string | null = null,
+  isPrivate = false
 ): Promise<void> {
   const safeId = sanitizeId(id);
   const path = `users/${uid}/notebooks/${safeId}`;
@@ -242,6 +267,7 @@ export async function updateFirestoreNotebook(
       color: sanitizeColor(color),
       icon: icon.slice(0, 16),
       isPinned: Boolean(isPinned),
+      isPrivate: Boolean(isPrivate),
       parentId: safeParent,
       updatedAt: serverTimestamp(),
     });
@@ -311,6 +337,8 @@ export async function createFirestoreNote(uid: string, note: Note): Promise<void
       priority: sanitizePriority(note.priority),
       wordGoal: sanitizeWordGoal(note.wordGoal),
       bgColor: sanitizeBgColor(note.bgColor),
+      icon: sanitizeNoteIcon(note.icon),
+      coverColor: sanitizeCoverColor(note.coverColor),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -342,6 +370,8 @@ export async function updateFirestoreNote(uid: string, note: Note): Promise<void
       priority: sanitizePriority(note.priority),
       wordGoal: sanitizeWordGoal(note.wordGoal),
       bgColor: sanitizeBgColor(note.bgColor),
+      icon: sanitizeNoteIcon(note.icon),
+      coverColor: sanitizeCoverColor(note.coverColor),
       updatedAt: serverTimestamp(),
     };
     if (typeof note.orderIndex === 'number') {
@@ -476,6 +506,7 @@ export async function migrateLocalVaultToFirestore(uid: string, localVault: Vaul
         color: sanitizeColor(nb.color),
         icon: (nb.icon || '').slice(0, 16),
         isPinned: Boolean(nb.isPinned),
+        isPrivate: Boolean(nb.isPrivate),
         parentId: safeParent,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -512,6 +543,8 @@ export async function migrateLocalVaultToFirestore(uid: string, localVault: Vaul
           priority: sanitizePriority(note.priority),
           wordGoal: sanitizeWordGoal(note.wordGoal),
           bgColor: sanitizeBgColor(note.bgColor),
+          icon: sanitizeNoteIcon(note.icon),
+          coverColor: sanitizeCoverColor(note.coverColor),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -592,6 +625,7 @@ const VALID_ACCENT_COLORS = new Set<AccentColorId>(['emerald', 'blue', 'violet',
 const VALID_DENSITIES = new Set<ListDensity>(['detailed', 'compact']);
 const VALID_LAYOUTS = new Set<ListViewLayout>(['list', 'grid', 'kanban']);
 const VALID_AUTO_LOCK = new Set<AutoLockMinutes>([0, 1, 2, 5, 10, 15, 30, 60]);
+const VALID_TRASH_DAYS = new Set<TrashAutoEmptyDays>([0, 7, 15, 30]);
 const VALID_FONTS = new Set<EditorFontFamily>(['sans', 'serif', 'mono']);
 const VALID_LEADINGS = new Set<EditorLineHeight>(['compact', 'normal', 'relaxed']);
 
@@ -617,6 +651,11 @@ function sanitizeSyncedSettings(raw: Record<string, unknown>): SyncedUserPrefere
     VALID_AUTO_LOCK.has(raw.autoLockMinutes as AutoLockMinutes)
       ? (raw.autoLockMinutes as AutoLockMinutes)
       : DEFAULT_PREFS.autoLockMinutes;
+  const trashAutoEmptyDays =
+    typeof raw.trashAutoEmptyDays === 'number' &&
+    VALID_TRASH_DAYS.has(raw.trashAutoEmptyDays as TrashAutoEmptyDays)
+      ? (raw.trashAutoEmptyDays as TrashAutoEmptyDays)
+      : DEFAULT_PREFS.trashAutoEmptyDays;
   const editorFontFamily =
     typeof raw.editorFontFamily === 'string' && VALID_FONTS.has(raw.editorFontFamily as EditorFontFamily)
       ? (raw.editorFontFamily as EditorFontFamily)
@@ -640,6 +679,11 @@ function sanitizeSyncedSettings(raw: Record<string, unknown>): SyncedUserPrefere
     compactToolbar:
       typeof raw.compactToolbar === 'boolean' ? raw.compactToolbar : DEFAULT_PREFS.compactToolbar,
     autoLockMinutes,
+    trashAutoEmptyDays,
+    protectTrashWithPin:
+      typeof raw.protectTrashWithPin === 'boolean'
+        ? raw.protectTrashWithPin
+        : DEFAULT_PREFS.protectTrashWithPin,
     editorFontFamily,
     editorLineHeight,
     spellcheck: typeof raw.spellcheck === 'boolean' ? raw.spellcheck : DEFAULT_PREFS.spellcheck,
@@ -713,5 +757,88 @@ export async function saveFirestoreUserSettings(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function listFirestoreNoteVersions(
+  uid: string,
+  noteId: string
+): Promise<NoteVersionSnapshot[]> {
+  const safeNoteId = sanitizeId(noteId);
+  const path = `users/${uid}/notes/${safeNoteId}/versions`;
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(15));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        const html = sanitizeHtml(String(data.contentHtml || '<p></p>'));
+        return {
+          id: String(data.id || d.id),
+          title: String(data.title ?? ''),
+          contentHtml: html,
+          contentText: String(data.contentText ?? ''),
+          savedAt: typeof data.savedAt === 'string' && data.savedAt
+            ? data.savedAt
+            : timestampToIso(data.createdAt),
+          source: 'cloud' as const,
+        };
+      })
+      .sort((a, b) => b.savedAt.localeCompare(a.savedAt))
+      .slice(0, 12);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export async function saveFirestoreNoteVersion(
+  uid: string,
+  note: Pick<Note, 'id' | 'title' | 'contentHtml' | 'contentText'>,
+  snapshot?: NoteVersionSnapshot
+): Promise<NoteVersionSnapshot> {
+  const safeNoteId = sanitizeId(note.id);
+  const savedAt = snapshot?.savedAt || new Date().toISOString();
+  const safeVersionId = sanitizeId(snapshot?.id || `ver-${Date.now()}`);
+  const path = `users/${uid}/notes/${safeNoteId}/versions/${safeVersionId}`;
+  const cleanHtml = sanitizeHtml(note.contentHtml || '<p></p>').slice(0, 250000);
+  const cleanTitle = (note.title || '').slice(0, 300);
+  const cleanText = (note.contentText || '').slice(0, 150000);
+  try {
+    await setDoc(doc(db, path), {
+      id: safeVersionId,
+      ownerId: uid,
+      noteId: safeNoteId,
+      title: cleanTitle,
+      contentHtml: cleanHtml,
+      contentText: cleanText,
+      savedAt: savedAt.slice(0, 40),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+  return {
+    id: safeVersionId,
+    title: cleanTitle,
+    contentHtml: cleanHtml,
+    contentText: cleanText,
+    savedAt,
+    source: 'cloud',
+  };
+}
+
+export async function deleteFirestoreNoteVersion(
+  uid: string,
+  noteId: string,
+  versionId: string
+): Promise<void> {
+  const safeNoteId = sanitizeId(noteId);
+  const safeVersionId = sanitizeId(versionId);
+  const path = `users/${uid}/notes/${safeNoteId}/versions/${safeVersionId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

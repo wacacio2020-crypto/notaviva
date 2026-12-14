@@ -31,7 +31,7 @@ service cloud.firestore {
 
     function isValidNotebook(data, userId, notebookId) {
       return data.keys().hasAll(['id', 'ownerId', 'name', 'color', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'name', 'color', 'icon', 'isPinned', 'parentId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'color', 'icon', 'isPinned', 'isPrivate', 'parentId', 'createdAt', 'updatedAt'])
         && data.id == notebookId
         && isValidId(data.id)
         && data.ownerId == userId
@@ -45,6 +45,7 @@ service cloud.firestore {
         && data.color.matches('^#[0-9a-fA-F]{6}$')
         && (!('icon' in data) || (data.icon is string && data.icon.size() <= 16))
         && (!('isPinned' in data) || data.isPinned is bool)
+        && (!('isPrivate' in data) || data.isPrivate is bool)
         && (!('parentId' in data) || data.parentId == null || (isValidId(data.parentId) && data.parentId != notebookId))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -65,7 +66,7 @@ service cloud.firestore {
           'id', 'ownerId', 'notebookId', 'title', 'contentHtml', 'contentText',
           'tags', 'isFavorite', 'isPinned', 'isArchived', 'isLocked', 'isTrashed',
           'hasChecklist', 'orderIndex', 'dueDate', 'reminderAt', 'recurrence', 'priority', 'wordGoal',
-          'bgColor', 'createdAt', 'updatedAt'
+          'bgColor', 'icon', 'coverColor', 'createdAt', 'updatedAt'
         ])
         && data.id == noteId
         && isValidId(data.id)
@@ -92,8 +93,35 @@ service cloud.firestore {
         && (!('priority' in data) || data.priority == null || (data.priority is string && data.priority in ['high', 'medium', 'low']))
         && (!('wordGoal' in data) || data.wordGoal == null || (data.wordGoal is number && data.wordGoal >= 0 && data.wordGoal <= 1000000))
         && (!('bgColor' in data) || data.bgColor == null || (data.bgColor is string && data.bgColor.size() <= 20 && data.bgColor.matches('^(cream|mint|sky|lavender|peach|rose)$')))
+        && (!('icon' in data) || data.icon == null || (data.icon is string && data.icon.size() <= 16))
+        && (!('coverColor' in data) || data.coverColor == null || (data.coverColor is string && data.coverColor.size() <= 20 && data.coverColor.matches('^(emerald|sky|amber|violet|rose|slate)$')))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidNoteVersion(data, userId, noteId, versionId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'noteId', 'title', 'contentHtml', 'contentText', 'savedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'noteId', 'title', 'contentHtml', 'contentText', 'savedAt', 'createdAt'
+        ])
+        && data.id == versionId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.noteId == noteId
+        && isValidId(data.noteId)
+        && data.title is string
+        && data.title.size() <= 300
+        && data.contentHtml is string
+        && data.contentHtml.size() <= 250000
+        && data.contentText is string
+        && data.contentText.size() <= 150000
+        && data.savedAt is string
+        && data.savedAt.size() >= 10
+        && data.savedAt.size() <= 40
+        && data.createdAt is timestamp;
     }
 
     function isValidSecurityPin(data, userId, securityId) {
@@ -121,7 +149,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'themeMode', 'accentColor', 'listDensity', 'privacyBlur',
           'autoPrivacyCurtain', 'viewLayout', 'simpleMode', 'compactToolbar',
-          'autoLockMinutes', 'editorFontFamily', 'editorLineHeight', 'spellcheck',
+          'autoLockMinutes', 'trashAutoEmptyDays', 'protectTrashWithPin',
+          'editorFontFamily', 'editorLineHeight', 'spellcheck',
           'typewriterScroll', 'printIncludeMeta', 'printHideDoneChecklist',
           'notificationsEnabled', 'createdAt', 'updatedAt'
         ])
@@ -138,6 +167,8 @@ service cloud.firestore {
         && data.simpleMode is bool
         && data.compactToolbar is bool
         && data.autoLockMinutes is number && data.autoLockMinutes in [0, 1, 2, 5, 10, 15, 30, 60]
+        && (!('trashAutoEmptyDays' in data) || (data.trashAutoEmptyDays is number && data.trashAutoEmptyDays in [0, 7, 15, 30]))
+        && (!('protectTrashWithPin' in data) || data.protectTrashWithPin is bool)
         && data.editorFontFamily is string && data.editorFontFamily.size() <= 16 && data.editorFontFamily.matches('^(sans|serif|mono)$')
         && data.editorLineHeight is string && data.editorLineHeight.size() <= 16 && data.editorLineHeight.matches('^(compact|normal|relaxed)$')
         && data.spellcheck is bool
@@ -168,7 +199,7 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'icon', 'isPinned', 'parentId', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'icon', 'isPinned', 'isPrivate', 'parentId', 'updatedAt']);
 
       allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(notebookId);
     }
@@ -199,7 +230,7 @@ service cloud.firestore {
             'notebookId', 'title', 'contentHtml', 'contentText', 'tags',
             'isFavorite', 'isPinned', 'isArchived', 'isLocked', 'isTrashed',
             'hasChecklist', 'orderIndex', 'dueDate', 'reminderAt', 'recurrence', 'priority',
-            'wordGoal', 'bgColor', 'updatedAt'
+            'wordGoal', 'bgColor', 'icon', 'coverColor', 'updatedAt'
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'updatedAt']) ||
@@ -211,6 +242,23 @@ service cloud.firestore {
         );
 
       allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(noteId);
+
+      match /versions/{versionId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(noteId) && isValidId(versionId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && isValidId(versionId)
+          && isValidNoteVersion(incoming(), userId, noteId, versionId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId)/notes/$(noteId));
+
+        allow update: if false;
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(noteId) && isValidId(versionId);
+      }
     }
 
     match /users/{userId}/security/{securityId} {
@@ -259,7 +307,8 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'themeMode', 'accentColor', 'listDensity', 'privacyBlur',
           'autoPrivacyCurtain', 'viewLayout', 'simpleMode', 'compactToolbar',
-          'autoLockMinutes', 'editorFontFamily', 'editorLineHeight', 'spellcheck',
+          'autoLockMinutes', 'trashAutoEmptyDays', 'protectTrashWithPin',
+          'editorFontFamily', 'editorLineHeight', 'spellcheck',
           'typewriterScroll', 'printIncludeMeta', 'printHideDoneChecklist',
           'notificationsEnabled', 'updatedAt'
         ]);

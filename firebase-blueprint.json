@@ -41,6 +41,10 @@
           "type": "boolean",
           "description": "Indica se o caderno está fixado no topo"
         },
+        "isPrivate": {
+          "type": "boolean",
+          "description": "Indica se o caderno é privado (oculto da lista geral e protegido por PIN)"
+        },
         "parentId": {
           "type": "string",
           "maxLength": 128,
@@ -166,6 +170,17 @@
           "pattern": "^(cream|mint|sky|lavender|peach|rose)$",
           "description": "Tema de cor suave de fundo opcional da nota"
         },
+        "icon": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Emoji opcional de identificação da nota"
+        },
+        "coverColor": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^(emerald|sky|amber|violet|rose|slate)$",
+          "description": "Capa visual opcional no topo da nota"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -275,6 +290,8 @@
         "simpleMode": { "type": "boolean" },
         "compactToolbar": { "type": "boolean" },
         "autoLockMinutes": { "type": "number" },
+        "trashAutoEmptyDays": { "type": "number" },
+        "protectTrashWithPin": { "type": "boolean" },
         "editorFontFamily": {
           "type": "string",
           "maxLength": 16,
@@ -323,6 +340,63 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "NoteVersion": {
+      "title": "NoteVersion",
+      "description": "Snapshot histórico imutável de uma nota sincronizado na nuvem.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identificador único da versão"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do usuário proprietário"
+        },
+        "noteId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID da nota pai"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300,
+          "description": "Título da nota no momento do snapshot"
+        },
+        "contentHtml": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 250000,
+          "description": "Conteúdo HTML sanitizado do snapshot"
+        },
+        "contentText": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 150000,
+          "description": "Resumo em texto simples do snapshot"
+        },
+        "savedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Carimbo ISO da gravação do snapshot"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data de criação no servidor"
+        }
+      },
+      "required": ["id", "ownerId", "noteId", "title", "contentHtml", "contentText", "savedAt", "createdAt"]
     }
   },
   "firestore": {
@@ -333,6 +407,10 @@
     "/users/{userId}/notes/{noteId}": {
       "schema": { "$ref": "#/entities/Note" },
       "description": "Notas privadas de cada usuário autenticado"
+    },
+    "/users/{userId}/notes/{noteId}/versions/{versionId}": {
+      "schema": { "$ref": "#/entities/NoteVersion" },
+      "description": "Histórico recente de versões de cada nota sincronizado na nuvem"
     },
     "/users/{userId}/security/{securityId}": {
       "schema": { "$ref": "#/entities/SecurityPin" },

@@ -8,6 +8,7 @@ export type EditorLineHeight = 'compact' | 'normal' | 'relaxed';
 export type ListDensity = 'detailed' | 'compact';
 export type ListViewLayout = 'list' | 'grid' | 'kanban';
 export type AutoLockMinutes = 0 | 1 | 2 | 5 | 10 | 15 | 30 | 60;
+export type TrashAutoEmptyDays = 0 | 7 | 15 | 30;
 
 export const AUTO_LOCK_OPTIONS: Array<{ value: AutoLockMinutes; label: string }> = [
   { value: 0, label: 'Desativado' },
@@ -20,6 +21,13 @@ export const AUTO_LOCK_OPTIONS: Array<{ value: AutoLockMinutes; label: string }>
   { value: 60, label: 'Após 1 hora' },
 ];
 
+export const TRASH_AUTO_EMPTY_OPTIONS: Array<{ value: TrashAutoEmptyDays; label: string }> = [
+  { value: 0, label: 'Desativada (manual)' },
+  { value: 7, label: 'Após 7 dias' },
+  { value: 15, label: 'Após 15 dias' },
+  { value: 30, label: 'Após 30 dias' },
+];
+
 export interface UserPreferences {
   themeMode: AppThemeMode;
   accentColor: AccentColorId;
@@ -30,6 +38,8 @@ export interface UserPreferences {
   simpleMode: boolean;
   compactToolbar: boolean;
   autoLockMinutes: AutoLockMinutes;
+  trashAutoEmptyDays: TrashAutoEmptyDays;
+  protectTrashWithPin: boolean;
   sidebarWidth: number;
   listWidth: number;
   editorFontFamily: EditorFontFamily;
@@ -54,6 +64,8 @@ export function extractSyncedPreferences(prefs: UserPreferences): SyncedUserPref
     simpleMode: prefs.simpleMode,
     compactToolbar: prefs.compactToolbar,
     autoLockMinutes: prefs.autoLockMinutes,
+    trashAutoEmptyDays: prefs.trashAutoEmptyDays,
+    protectTrashWithPin: prefs.protectTrashWithPin,
     editorFontFamily: prefs.editorFontFamily,
     editorLineHeight: prefs.editorLineHeight,
     spellcheck: prefs.spellcheck,
@@ -87,6 +99,8 @@ export const DEFAULT_PREFS: UserPreferences = {
   simpleMode: false,
   compactToolbar: false,
   autoLockMinutes: 5,
+  trashAutoEmptyDays: 0,
+  protectTrashWithPin: false,
   sidebarWidth: 256,
   listWidth: 336,
   editorFontFamily: 'sans',

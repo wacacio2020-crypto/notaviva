@@ -4,6 +4,7 @@ export interface Notebook {
   color: string;
   icon?: string;
   isPinned?: boolean;
+  isPrivate?: boolean;
   parentId?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -12,6 +13,7 @@ export interface Notebook {
 export type NotePriority = 'high' | 'medium' | 'low';
 export type NoteRecurrence = 'weekly' | 'monthly';
 export type NoteBgColor = 'cream' | 'mint' | 'sky' | 'lavender' | 'peach' | 'rose';
+export type NoteCoverColor = 'emerald' | 'sky' | 'amber' | 'violet' | 'rose' | 'slate';
 
 export interface Note {
   id: string;
@@ -33,6 +35,8 @@ export interface Note {
   priority?: NotePriority | null;
   wordGoal?: number | null;
   bgColor?: NoteBgColor | null;
+  icon?: string | null;
+  coverColor?: NoteCoverColor | null;
   createdAt: string;
   updatedAt: string;
 }

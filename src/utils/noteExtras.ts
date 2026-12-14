@@ -14,6 +14,7 @@ export interface NoteVersionSnapshot {
   title: string;
   contentHtml: string;
   contentText: string;
+  source?: 'cloud' | 'local';
 }
 
 const VERSIONS_STORAGE_KEY = 'notaviva_versions_v1';
@@ -51,21 +52,23 @@ function saveAllVersionsMap(map: Record<string, NoteVersionSnapshot[]>): void {
 
 export function loadNoteVersions(noteId: string): NoteVersionSnapshot[] {
   const map = loadAllVersionsMap();
-  return Array.isArray(map[noteId]) ? map[noteId] : [];
+  return Array.isArray(map[noteId])
+    ? map[noteId].map((v) => ({ ...v, source: v.source || 'local' }))
+    : [];
 }
 
-export function recordNoteVersion(note: Note): void {
-  if (!note.id || note.isTrashed) return;
+export function recordNoteVersion(note: Note, force = false): NoteVersionSnapshot | null {
+  if (!note.id || note.isTrashed) return null;
   const map = loadAllVersionsMap();
   const existing = Array.isArray(map[note.id]) ? map[note.id] : [];
   const latest = existing[0];
   const nowMs = Date.now();
 
-  if (latest) {
-    if (latest.contentHtml === note.contentHtml && latest.title === note.title) return;
+  if (latest && !force) {
+    if (latest.contentHtml === note.contentHtml && latest.title === note.title) return null;
     const elapsedMs = nowMs - new Date(latest.savedAt).getTime();
     const charDelta = Math.abs((note.contentText || '').length - (latest.contentText || '').length);
-    if (elapsedMs < 90_000 && charDelta < 30) return;
+    if (elapsedMs < 90_000 && charDelta < 30) return null;
   }
 
   const snapshot: NoteVersionSnapshot = {
@@ -74,10 +77,12 @@ export function recordNoteVersion(note: Note): void {
     title: note.title,
     contentHtml: note.contentHtml,
     contentText: note.contentText,
+    source: 'local',
   };
 
-  map[note.id] = [snapshot, ...existing].slice(0, 6);
+  map[note.id] = [snapshot, ...existing].slice(0, 8);
   saveAllVersionsMap(map);
+  return snapshot;
 }
 
 function triggerBlobDownload(blob: Blob, filename: string): void {

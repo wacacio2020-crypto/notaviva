@@ -20,6 +20,7 @@ import {
   Sparkles,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import type { Note, Notebook, VaultData } from '../types';
@@ -40,6 +41,8 @@ import {
   type EditorLineHeight,
   loadScratchpad,
   saveScratchpad,
+  TRASH_AUTO_EMPTY_OPTIONS,
+  type TrashAutoEmptyDays,
   type UserPreferences,
 } from '../utils/userPrefs';
 
@@ -56,7 +59,8 @@ export const EditNotebookModal: React.FC<{
     color: string,
     icon: string,
     isPinned: boolean,
-    parentId?: string | null
+    parentId?: string | null,
+    isPrivate?: boolean
   ) => void;
   onDuplicate: (id: string) => void;
 }> = ({ notebook, allNotebooks = [], onClose, onSave, onDuplicate }) => {
@@ -64,6 +68,7 @@ export const EditNotebookModal: React.FC<{
   const [color, setColor] = useState(notebook?.color || '#16a34a');
   const [icon, setIcon] = useState(notebook?.icon || '');
   const [isPinned, setIsPinned] = useState(Boolean(notebook?.isPinned));
+  const [isPrivate, setIsPrivate] = useState(Boolean(notebook?.isPrivate));
   const [parentId, setParentId] = useState<string>(notebook?.parentId || '');
 
   useEffect(() => {
@@ -72,6 +77,7 @@ export const EditNotebookModal: React.FC<{
       setColor(notebook.color);
       setIcon(notebook.icon || '');
       setIsPinned(Boolean(notebook.isPinned));
+      setIsPrivate(Boolean(notebook.isPrivate));
       setParentId(notebook.parentId || '');
     }
   }, [notebook]);
@@ -105,7 +111,8 @@ export const EditNotebookModal: React.FC<{
       color,
       icon,
       isPinned,
-      parentId.trim() || null
+      parentId.trim() || null,
+      isPrivate
     );
     onClose();
   }
@@ -222,6 +229,26 @@ export const EditNotebookModal: React.FC<{
               checked={isPinned}
               onChange={(e) => setIsPinned(e.target.checked)}
               className="w-4 h-4 accent-emerald-600"
+            />
+          </label>
+
+          <label className="flex items-start justify-between gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 cursor-pointer">
+            <span className="flex items-start gap-2">
+              <Lock className="w-3.5 h-3.5 text-amber-600 mt-0.5 shrink-0" />
+              <span>
+                <span className="block font-medium text-slate-800 dark:text-slate-200">
+                  Caderno privado (oculto e protegido)
+                </span>
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                  Oculta estas notas de “Todas as Notas” e exige PIN ao abrir o caderno.
+                </span>
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={isPrivate}
+              onChange={(e) => setIsPrivate(e.target.checked)}
+              className="w-4 h-4 mt-0.5 accent-emerald-600 shrink-0"
             />
           </label>
 
@@ -732,6 +759,249 @@ export const ScratchpadModal: React.FC<{
   );
 };
 
+export const QuickCaptureModal: React.FC<{
+  isOpen: boolean;
+  onClose: () => void;
+  notebooks: Notebook[];
+  defaultNotebookId: string;
+  activeNoteTitle?: string | null;
+  onSaveNewNote: (payload: {
+    title: string;
+    body: string;
+    tags: string[];
+    notebookId: string;
+    asChecklist: boolean;
+    openAfterSave: boolean;
+  }) => void;
+  onAppendToCurrentNote?: (payload: {
+    title: string;
+    body: string;
+    asChecklist: boolean;
+  }) => void;
+}> = ({
+  isOpen,
+  onClose,
+  notebooks,
+  defaultNotebookId,
+  activeNoteTitle,
+  onSaveNewNote,
+  onAppendToCurrentNote,
+}) => {
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [tagsRaw, setTagsRaw] = useState('');
+  const [targetNotebookId, setTargetNotebookId] = useState(defaultNotebookId);
+  const [targetMode, setTargetMode] = useState<'new' | 'append'>('new');
+  const [asChecklist, setAsChecklist] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setTargetNotebookId(defaultNotebookId || notebooks[0]?.id || '');
+      if (!activeNoteTitle) {
+        setTargetMode('new');
+      }
+    }
+  }, [isOpen, defaultNotebookId, notebooks, activeNoteTitle]);
+
+  if (!isOpen) return null;
+
+  const canSubmit = Boolean(title.trim() || body.trim());
+
+  function parsedTagsList(): string[] {
+    return Array.from(
+      new Set(
+        tagsRaw
+          .split(/[\s,]+/)
+          .map((t) => t.replace(/^#/, '').trim().toLowerCase())
+          .filter(Boolean)
+      )
+    ).slice(0, 10);
+  }
+
+  function resetAndClose() {
+    setTitle('');
+    setBody('');
+    setTagsRaw('');
+    setAsChecklist(false);
+    setTargetMode('new');
+    onClose();
+  }
+
+  function handleSave(openAfterSave: boolean) {
+    if (!canSubmit) return;
+    if (targetMode === 'append' && onAppendToCurrentNote) {
+      onAppendToCurrentNote({ title: title.trim(), body, asChecklist });
+      resetAndClose();
+      return;
+    }
+    onSaveNewNote({
+      title: title.trim(),
+      body,
+      tags: parsedTagsList(),
+      notebookId: targetNotebookId || defaultNotebookId || notebooks[0]?.id || '',
+      asChecklist,
+      openAfterSave,
+    });
+    resetAndClose();
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Captura Rápida"
+        className="w-full max-w-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden"
+      >
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+          <div className="flex items-center gap-2 font-display font-bold text-sm text-slate-900 dark:text-white">
+            <Zap className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>Captura Rápida</span>
+            <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono text-[10px] text-slate-500">
+              Alt+N
+            </kbd>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar"
+            className="p-1 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSave(false);
+          }}
+          className="p-5 space-y-3 text-xs"
+        >
+          {activeNoteTitle && onAppendToCurrentNote && (
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-slate-100 dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={() => setTargetMode('new')}
+                className={`py-1.5 px-2.5 rounded-md font-semibold transition-colors ${
+                  targetMode === 'new'
+                    ? 'bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Nova nota sem sair daqui
+              </button>
+              <button
+                type="button"
+                onClick={() => setTargetMode('append')}
+                className={`py-1.5 px-2.5 rounded-md font-semibold truncate transition-colors ${
+                  targetMode === 'append'
+                    ? 'bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Anexar em: {activeNoteTitle.trim() || 'Nota atual'}
+              </button>
+            </div>
+          )}
+
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Título curto (opcional)..."
+            autoFocus
+            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-sm font-medium focus:outline-none focus:border-emerald-600"
+          />
+
+          <textarea
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && canSubmit) {
+                e.preventDefault();
+                handleSave(false);
+              }
+            }}
+            rows={5}
+            placeholder="Escreva uma ideia, link, lembrete ou lista de tarefas (Ctrl+Enter para salvar rápido)..."
+            className="w-full p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:border-emerald-600 resize-y"
+          />
+
+          <div className="flex flex-wrap items-center gap-2">
+            {targetMode === 'new' && (
+              <select
+                value={targetNotebookId}
+                onChange={(e) => setTargetNotebookId(e.target.value)}
+                aria-label="Caderno de destino"
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
+              >
+                {notebooks.map((nb) => (
+                  <option key={nb.id} value={nb.id}>
+                    {nb.icon ? `${nb.icon} ` : ''}
+                    {nb.name}
+                    {nb.isPrivate ? ' (Privado)' : ''}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {targetMode === 'new' && (
+              <input
+                type="text"
+                value={tagsRaw}
+                onChange={(e) => setTagsRaw(e.target.value)}
+                placeholder="#tags (ex: ideia trabalho)"
+                className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
+              />
+            )}
+
+            <label className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={asChecklist}
+                onChange={(e) => setAsChecklist(e.target.checked)}
+                className="w-3.5 h-3.5 accent-emerald-600"
+              />
+              <span>Transformar linhas em checklist</span>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              onClick={resetAndClose}
+              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900"
+            >
+              Cancelar
+            </button>
+            <div className="flex items-center gap-2">
+              {targetMode === 'new' && (
+                <button
+                  type="button"
+                  disabled={!canSubmit}
+                  onClick={() => handleSave(true)}
+                  className="px-3 py-1.5 rounded-lg border border-emerald-600 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 disabled:opacity-45 font-semibold"
+                >
+                  Salvar e abrir
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={!canSubmit}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 text-white font-semibold"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>{targetMode === 'append' ? 'Anexar agora' : 'Salvar sem sair daqui'}</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
 export const AppearanceAndPrintModal: React.FC<{
   isOpen: boolean;
   onClose: () => void;
@@ -864,6 +1134,37 @@ export const AppearanceAndPrintModal: React.FC<{
                 type="checkbox"
                 checked={prefs.autoPrivacyCurtain}
                 onChange={(e) => onUpdatePrefs({ autoPrivacyCurtain: e.target.checked })}
+                className="w-4 h-4 accent-emerald-600 shrink-0"
+              />
+            </label>
+            <div className="flex items-center justify-between gap-3 pt-1 border-t border-slate-200/80 dark:border-slate-800">
+              <span className="text-slate-600 dark:text-slate-300">
+                Limpeza automática da Lixeira:
+              </span>
+              <select
+                value={prefs.trashAutoEmptyDays}
+                onChange={(e) =>
+                  onUpdatePrefs({
+                    trashAutoEmptyDays: Number(e.target.value) as TrashAutoEmptyDays,
+                  })
+                }
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100"
+              >
+                {TRASH_AUTO_EMPTY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <label className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/80 dark:border-slate-800 cursor-pointer">
+              <span className="text-slate-700 dark:text-slate-300">
+                Exigir PIN para abrir ou esvaziar a Lixeira
+              </span>
+              <input
+                type="checkbox"
+                checked={prefs.protectTrashWithPin}
+                onChange={(e) => onUpdatePrefs({ protectTrashWithPin: e.target.checked })}
                 className="w-4 h-4 accent-emerald-600 shrink-0"
               />
             </label>

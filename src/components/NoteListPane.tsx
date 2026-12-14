@@ -9,11 +9,16 @@ import {
   CalendarClock,
   Check,
   CheckSquare,
+  ChevronRight,
   Columns3,
+  Copy,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
+  FolderInput,
   GripVertical,
+  HelpCircle,
   LayoutGrid,
   List,
   ListChecks,
@@ -29,7 +34,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ActiveView, Note, Notebook, SortOption } from '../types';
 import { exportSelectedNotesZip, getDaysSince } from '../utils/noteExtras';
 import {
@@ -39,7 +44,7 @@ import {
   getDueDateStatus,
 } from '../utils/noteHelpers';
 import type { ListDensity, ListViewLayout } from '../utils/userPrefs';
-import { getNoteBgSwatch } from './EditorToolsModals';
+import { getNoteBgSwatch, getNoteCoverTheme } from './EditorToolsModals';
 
 export type QuickSearchFilter = 'none' | 'image' | 'link' | 'untagged' | 'today' | 'overdue' | 'priority';
 
@@ -84,6 +89,11 @@ interface NoteListPaneProps {
   isCurrentSearchSaved?: boolean;
   hasPin?: boolean;
   onQuickLock?: () => void;
+  onOpenInNewTab?: (id: string) => void;
+  onDuplicateNote?: (id: string) => void;
+  onMoveNoteToNotebook?: (id: string, notebookId: string) => void;
+  onArchiveNote?: (id: string, archive: boolean) => void;
+  onDeleteForever?: (id: string) => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
 }
 
@@ -128,6 +138,11 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   isCurrentSearchSaved = false,
   hasPin = false,
   onQuickLock,
+  onOpenInNewTab,
+  onDuplicateNote,
+  onMoveNoteToNotebook,
+  onArchiveNote,
+  onDeleteForever,
   searchInputRef,
 }) => {
   const [draggedNoteId, setDraggedNoteId] = useState<string | null>(null);
@@ -137,7 +152,47 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [fileDropActive, setFileDropActive] = useState(false);
+  const [showSearchTips, setShowSearchTips] = useState(false);
   const [swipeUi, setSwipeUi] = useState<{ noteId: string; offsetX: number } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    noteId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [showMoveMenu, setShowMoveMenu] = useState(false);
+
+  const contextMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const handlePointerDown = (ev: MouseEvent) => {
+      if (contextMenuRef.current && !contextMenuRef.current.contains(ev.target as Node)) {
+        setContextMenu(null);
+        setShowMoveMenu(false);
+      }
+    };
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setContextMenu(null);
+        setShowMoveMenu(false);
+      }
+    };
+    const handleScroll = (ev: Event) => {
+      if (contextMenuRef.current && contextMenuRef.current.contains(ev.target as Node)) {
+        return;
+      }
+      setContextMenu(null);
+      setShowMoveMenu(false);
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', handleScroll, true);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', handleScroll, true);
+    };
+  }, [contextMenu]);
 
   const swipeTouchRef = useRef<{
     noteId: string;
@@ -147,6 +202,10 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
     offsetX: number;
   } | null>(null);
   const suppressSwipeClickRef = useRef(false);
+
+  const contextTargetNote = contextMenu
+    ? notes.find((n) => n.id === contextMenu.noteId) ?? null
+    : null;
 
   const notebookMap = new Map(notebooks.map((nb) => [nb.id, nb]));
   const canReorder =
@@ -396,46 +455,100 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
       <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
         <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Buscar notas (Ctrl+K)..."
-            className="w-full pl-9 pr-14 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 transition-colors"
-          />
-          <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-            {(searchQuery.trim() || quickFilter !== 'none') && onSaveCurrentSearch && !simpleMode && (
-              <button
-                type="button"
-                onClick={onSaveCurrentSearch}
-                title={
-                  isCurrentSearchSaved
-                    ? 'Busca salva na barra lateral'
-                    : 'Salvar esta busca na barra lateral'
-                }
-                aria-label="Salvar busca na barra lateral"
-                className={`p-1 rounded transition-colors ${
-                  isCurrentSearchSaved
-                    ? 'text-amber-500'
-                    : 'text-slate-400 hover:text-amber-500'
-                }`}
-              >
-                <Bookmark className={`w-3.5 h-3.5 ${isCurrentSearchSaved ? 'fill-amber-500' : ''}`} />
-              </button>
-            )}
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => onSearchChange('')}
-                aria-label="Limpar busca"
-                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder='Buscar notas (ex: tag:trabalho "frase" -rascunho)...'
+              className="w-full pl-9 pr-20 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 transition-colors"
+            />
+            <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+              {(searchQuery.trim() || quickFilter !== 'none') && onSaveCurrentSearch && !simpleMode && (
+                <button
+                  type="button"
+                  onClick={onSaveCurrentSearch}
+                  title={
+                    isCurrentSearchSaved
+                      ? 'Busca salva na barra lateral'
+                      : 'Salvar esta busca na barra lateral'
+                  }
+                  aria-label="Salvar busca na barra lateral"
+                  className={`p-1 rounded transition-colors ${
+                    isCurrentSearchSaved
+                      ? 'text-amber-500'
+                      : 'text-slate-400 hover:text-amber-500'
+                  }`}
+                >
+                  <Bookmark className={`w-3.5 h-3.5 ${isCurrentSearchSaved ? 'fill-amber-500' : ''}`} />
+                </button>
+              )}
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => onSearchChange('')}
+                  aria-label="Limpar busca"
+                  className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {!simpleMode && (
+                <button
+                  type="button"
+                  onClick={() => setShowSearchTips((v) => !v)}
+                  title="Operadores de busca avançada"
+                  aria-label="Dicas de busca avançada"
+                  className={`p-1 rounded transition-colors ${
+                    showSearchTips
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <HelpCircle className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+
+          {showSearchTips && !simpleMode && (
+            <div className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 text-[11px] space-y-1.5">
+              <div className="flex items-center justify-between text-slate-600 dark:text-slate-300 font-semibold">
+                <span>Filtros rápidos na busca (clique para testar):</span>
+                <button
+                  type="button"
+                  onClick={() => setShowSearchTips(false)}
+                  className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {[
+                  { token: 'tag:', hint: 'Por etiqueta' },
+                  { token: 'caderno:', hint: 'Por caderno' },
+                  { token: '"frase exata"', hint: 'Frase exata' },
+                  { token: '-palavra', hint: 'Excluir palavra' },
+                  { token: 'sem:tag', hint: 'Sem etiquetas' },
+                  { token: 'has:checklist', hint: 'Com tarefas' },
+                ].map((op) => (
+                  <button
+                    key={op.token}
+                    type="button"
+                    title={op.hint}
+                    onClick={() => {
+                      const prefix = searchQuery.trim() ? `${searchQuery.trim()} ` : '';
+                      onSearchChange(`${prefix}${op.token}`);
+                      searchInputRef.current?.focus();
+                    }}
+                    className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-200 hover:border-emerald-500"
+                  >
+                    {op.token}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
         {/* Quick Search Filter Chips */}
         {activeView.type !== 'trash' && !simpleMode && (
@@ -795,12 +908,14 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
             const dueBadge = getDueDateStatus(note.dueDate);
             const trashDays = activeView.type === 'trash' ? getDaysSince(note.updatedAt) : null;
             const isCheckedBatch = visibleSelectedIds.includes(note.id);
+            const coverTheme = getNoteCoverTheme(note.coverColor);
+            const canDragCard = !selectMode && activeView.type !== 'trash';
             const draggedNote = draggedNoteId ? notes.find((n) => n.id === draggedNoteId) : null;
             const samePinGroup = draggedNote
               ? Boolean(draggedNote.isPinned) === Boolean(note.isPinned)
               : false;
             const isDragOver =
-              dragOverNoteId === note.id && draggedNoteId !== note.id && samePinGroup;
+              canReorder && dragOverNoteId === note.id && draggedNoteId !== note.id && samePinGroup;
             const hasPinnedNotes =
               !isGridMode && activeView.type !== 'trash' && notes.some((n) => n.isPinned);
             const hasUnpinnedNotes =
@@ -932,10 +1047,12 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                       swipeTouchRef.current = null;
                       setSwipeUi(null);
                     }}
-                    draggable={canReorder && !selectMode}
+                    draggable={canDragCard}
                     onDragStart={(e) => {
+                      if (!canDragCard) return;
                       setDraggedNoteId(note.id);
                       e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('application/x-notaviva-note', note.id);
                       e.dataTransfer.setData('text/plain', note.id);
                     }}
                     onDragOver={(e) => {
@@ -954,6 +1071,19 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                     onDragEnd={() => {
                       setDraggedNoteId(null);
                       setDragOverNoteId(null);
+                    }}
+                    onContextMenu={(e) => {
+                      if (selectMode) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const menuWidth = 228;
+                      const menuHeight = 330;
+                      setShowMoveMenu(false);
+                      setContextMenu({
+                        noteId: note.id,
+                        x: Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth)),
+                        y: Math.max(8, Math.min(e.clientY, window.innerHeight - menuHeight)),
+                      });
                     }}
                     onClick={() => {
                       if (suppressSwipeClickRef.current) return;
@@ -974,7 +1104,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                     }}
                     className={`group relative flex items-stretch gap-2 cursor-pointer transition-[background-color,transform] duration-150 ${
                       isGridMode
-                        ? 'rounded-xl border p-3'
+                        ? `rounded-xl border overflow-hidden p-3 ${coverTheme ? 'pt-3.5' : ''}`
                         : listDensity === 'compact'
                         ? 'px-2.5 py-2'
                         : 'px-2.5 py-3.5'
@@ -994,6 +1124,12 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                         : 'bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-900/60'
                     }`}
                   >
+                  {isGridMode && coverTheme && (
+                    <div
+                      aria-hidden="true"
+                      className={`absolute top-0 inset-x-0 h-1 ${coverTheme.barClass}`}
+                    />
+                  )}
                   {selectMode && (
                     <div
                       className="flex items-center justify-center shrink-0 pl-1"
@@ -1058,12 +1194,23 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                             : 'text-slate-900 dark:text-slate-100'
                         }`}
                       >
+                        {!isGridMode && coverTheme && (
+                          <span
+                            aria-hidden="true"
+                            className={`w-2 h-2 rounded-full shrink-0 ${coverTheme.barClass}`}
+                          />
+                        )}
                         {note.bgColor && (
                           <span
                             title="Cor personalizada da nota"
                             className="w-2.5 h-2.5 rounded-full border border-black/15 dark:border-white/25 shrink-0"
                             style={{ backgroundColor: getNoteBgSwatch(note.bgColor) || undefined }}
                           />
+                        )}
+                        {note.icon && (
+                          <span className="text-sm leading-none shrink-0" aria-hidden="true">
+                            {note.icon}
+                          </span>
                         )}
                         {note.isLocked && (
                           <Lock className="w-3 h-3 text-amber-500 shrink-0" />
@@ -1223,6 +1370,191 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
           })
         )}
       </div>
+
+      {contextMenu && contextTargetNote && (
+        <div
+          ref={contextMenuRef}
+          role="menu"
+          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+          className="fixed z-50 w-56 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl py-1.5 text-xs text-slate-700 dark:text-slate-200"
+        >
+          {!contextTargetNote.isTrashed ? (
+            <>
+              {onOpenInNewTab && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onOpenInNewTab(contextTargetNote.id);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>Abrir em nova aba</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onTogglePin(contextTargetNote.id);
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+              >
+                <Pin className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span>{contextTargetNote.isPinned ? 'Desafixar nota' : 'Fixar no topo'}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onToggleFavorite(contextTargetNote.id);
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+              >
+                <Star
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    contextTargetNote.isFavorite ? 'text-amber-500 fill-amber-500' : 'text-slate-500'
+                  }`}
+                />
+                <span>
+                  {contextTargetNote.isFavorite ? 'Remover dos favoritos' : 'Favoritar nota'}
+                </span>
+              </button>
+              {onDuplicateNote && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onDuplicateNote(contextTargetNote.id);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                >
+                  <Copy className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>Duplicar nota</span>
+                </button>
+              )}
+              {onMoveNoteToNotebook && notebooks.length > 0 && (
+                <div className="border-y border-slate-100 dark:border-slate-800 my-1 py-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowMoveMenu((v) => !v)}
+                    className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2"
+                  >
+                    <span className="flex items-center gap-2">
+                      <FolderInput className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span>Mover para caderno</span>
+                    </span>
+                    <ChevronRight
+                      className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                        showMoveMenu ? 'rotate-90' : ''
+                      }`}
+                    />
+                  </button>
+                  {showMoveMenu && (
+                    <div className="max-h-40 overflow-y-auto pl-4 pr-1 py-0.5 space-y-0.5 bg-slate-50/70 dark:bg-slate-950/50">
+                      {notebooks.map((nb) => {
+                        const isCurrent = nb.id === contextTargetNote.notebookId;
+                        return (
+                          <button
+                            key={nb.id}
+                            type="button"
+                            disabled={isCurrent}
+                            onClick={() => {
+                              onMoveNoteToNotebook(contextTargetNote.id, nb.id);
+                              setContextMenu(null);
+                              setShowMoveMenu(false);
+                            }}
+                            className={`w-full px-2.5 py-1 text-left rounded flex items-center justify-between gap-2 ${
+                              isCurrent
+                                ? 'text-emerald-700 dark:text-emerald-400 font-semibold opacity-80'
+                                : 'hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <span className="truncate">
+                              {nb.icon ? `${nb.icon} ` : ''}
+                              {nb.name}
+                            </span>
+                            {isCurrent && <Check className="w-3 h-3 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+              {onArchiveNote && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onArchiveNote(contextTargetNote.id, !contextTargetNote.isArchived);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                >
+                  {contextTargetNote.isArchived ? (
+                    <>
+                      <ArchiveRestore className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span>Desarquivar</span>
+                    </>
+                  ) : (
+                    <>
+                      <Archive className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span>Arquivar nota</span>
+                    </>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onSwipeTrash(contextTargetNote.id);
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 flex items-center gap-2 font-medium"
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Mover para Lixeira</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onSwipeRestore(contextTargetNote.id);
+                  setContextMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 font-medium"
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <span>Restaurar nota</span>
+              </button>
+              {onDeleteForever && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onDeleteForever(contextTargetNote.id);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 flex items-center gap-2 font-medium"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Excluir definitivamente</span>
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </section>
   );
 };

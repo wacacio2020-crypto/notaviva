@@ -39,6 +39,7 @@ import {
   Sun,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import React, { useMemo, useRef, useState } from 'react';
@@ -77,6 +78,7 @@ interface SidebarProps {
   onOpenAppearanceModal: () => void;
   onOpenWhatsNewModal: () => void;
   onOpenDailyNote: () => void;
+  onOpenQuickCapture?: () => void;
   onOpenCommandPalette: () => void;
   onOpenKnowledgeGraph: () => void;
   onOpenFlashcards: () => void;
@@ -91,6 +93,10 @@ interface SidebarProps {
   onToggleTheme: () => void;
   isOpenMobile: boolean;
   onCloseMobile: () => void;
+  onDropMoveNoteToNotebook?: (noteId: string, notebookId: string) => void;
+  onDropFavoriteNote?: (noteId: string) => void;
+  onDropArchiveNote?: (noteId: string) => void;
+  onDropTrashNote?: (noteId: string) => void;
 }
 
 const NOTEBOOK_COLORS = ['#16a34a', '#0284c7', '#d97706', '#dc2626', '#7c3aed', '#475569'];
@@ -123,6 +129,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenAppearanceModal,
   onOpenWhatsNewModal,
   onOpenDailyNote,
+  onOpenQuickCapture,
   onOpenCommandPalette,
   onOpenKnowledgeGraph,
   onOpenFlashcards,
@@ -137,6 +144,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleTheme,
   isOpenMobile,
   onCloseMobile,
+  onDropMoveNoteToNotebook,
+  onDropFavoriteNote,
+  onDropArchiveNote,
+  onDropTrashNote,
 }) => {
   const [creatingNb, setCreatingNb] = useState(false);
   const [newNbName, setNewNbName] = useState('');
@@ -145,9 +156,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [confirmDeleteNbId, setConfirmDeleteNbId] = useState<string | null>(null);
   const [avatarLoadError, setAvatarLoadError] = useState(false);
   const [showTemplatesMenu, setShowTemplatesMenu] = useState(false);
+  const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
   const textImportInputRef = useRef<HTMLInputElement>(null);
 
-  const activeNotes = notes.filter((n) => !n.isTrashed && !n.isArchived);
+  function hasNoteDrag(e: React.DragEvent): boolean {
+    const types = Array.from(e.dataTransfer.types || []);
+    return (
+      types.includes('application/x-notaviva-note') ||
+      (types.includes('text/plain') && !types.includes('Files'))
+    );
+  }
+
+  function extractDraggedNoteId(e: React.DragEvent): string {
+    return (
+      e.dataTransfer.getData('application/x-notaviva-note') ||
+      e.dataTransfer.getData('text/plain') ||
+      ''
+    ).trim();
+  }
+
+  const privateNotebookIds = useMemo(
+    () => new Set(notebooks.filter((nb) => nb.isPrivate).map((nb) => nb.id)),
+    [notebooks]
+  );
+
+  const rawActiveNotes = notes.filter((n) => !n.isTrashed && !n.isArchived);
+  const activeNotes = rawActiveNotes.filter((n) => !privateNotebookIds.has(n.notebookId));
   const allCount = activeNotes.length;
   const favCount = activeNotes.filter((n) => n.isFavorite).length;
   const tasksCount = activeNotes.filter((n) => n.hasChecklist).length;
@@ -338,8 +372,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        {!simpleMode && (
-          <div className="grid grid-cols-2 gap-1.5 mt-2">
+        <div className="grid grid-cols-2 gap-1.5 mt-2">
+          {onOpenQuickCapture && (
+            <button
+              type="button"
+              onClick={() => {
+                onCloseMobile();
+                onOpenQuickCapture();
+              }}
+              title="Captura Rápida sem sair da nota atual (Alt+N)"
+              className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
+            >
+              <Zap className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span className="truncate">Captura</span>
+            </button>
+          )}
+          {!simpleMode ? (
             <button
               type="button"
               onClick={() => {
@@ -352,6 +400,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <CalendarPlus className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
               <span className="truncate">Nota de Hoje</span>
             </button>
+          ) : (
             <button
               type="button"
               onClick={() => {
@@ -364,7 +413,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <Command className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               <span className="truncate">Comandos</span>
             </button>
-          </div>
+          )}
+        </div>
+        {!simpleMode && (
+          <button
+            type="button"
+            onClick={() => {
+              onCloseMobile();
+              onOpenCommandPalette();
+            }}
+            title="Paleta de comandos (Ctrl+Shift+P)"
+            className="mt-1.5 w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
+          >
+            <Command className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <span className="truncate">Paleta de Comandos</span>
+          </button>
         )}
 
         {showTemplatesMenu && (
@@ -528,8 +591,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={() => selectAndClose({ type: 'favorites' })}
+            onDragOver={(e) => {
+              if (!onDropFavoriteNote || !hasNoteDrag(e)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              if (dragOverTarget !== 'favorites') setDragOverTarget('favorites');
+            }}
+            onDragLeave={() => {
+              if (dragOverTarget === 'favorites') setDragOverTarget(null);
+            }}
+            onDrop={(e) => {
+              if (!onDropFavoriteNote) return;
+              const noteId = extractDraggedNoteId(e);
+              setDragOverTarget(null);
+              if (!noteId) return;
+              e.preventDefault();
+              onDropFavoriteNote(noteId);
+            }}
             className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap ${
-              activeView.type === 'favorites'
+              dragOverTarget === 'favorites'
+                ? 'ring-2 ring-emerald-500 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200'
+                : activeView.type === 'favorites'
                 ? 'bg-emerald-50 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:text-emerald-300'
                 : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
             }`}
@@ -612,8 +694,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 type="button"
                 onClick={() => selectAndClose({ type: 'archived' })}
+                onDragOver={(e) => {
+                  if (!onDropArchiveNote || !hasNoteDrag(e)) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverTarget !== 'archived') setDragOverTarget('archived');
+                }}
+                onDragLeave={() => {
+                  if (dragOverTarget === 'archived') setDragOverTarget(null);
+                }}
+                onDrop={(e) => {
+                  if (!onDropArchiveNote) return;
+                  const noteId = extractDraggedNoteId(e);
+                  setDragOverTarget(null);
+                  if (!noteId) return;
+                  e.preventDefault();
+                  onDropArchiveNote(noteId);
+                }}
                 className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap ${
-                  activeView.type === 'archived'
+                  dragOverTarget === 'archived'
+                    ? 'ring-2 ring-emerald-500 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200'
+                    : activeView.type === 'archived'
                     ? 'bg-emerald-50 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:text-emerald-300'
                     : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
                 }`}
@@ -630,8 +731,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={() => selectAndClose({ type: 'trash' })}
+            onDragOver={(e) => {
+              if (!onDropTrashNote || !hasNoteDrag(e)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              if (dragOverTarget !== 'trash') setDragOverTarget('trash');
+            }}
+            onDragLeave={() => {
+              if (dragOverTarget === 'trash') setDragOverTarget(null);
+            }}
+            onDrop={(e) => {
+              if (!onDropTrashNote) return;
+              const noteId = extractDraggedNoteId(e);
+              setDragOverTarget(null);
+              if (!noteId) return;
+              e.preventDefault();
+              onDropTrashNote(noteId);
+            }}
             className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap ${
-              activeView.type === 'trash'
+              dragOverTarget === 'trash'
+                ? 'ring-2 ring-red-500 bg-red-50 text-red-800 dark:bg-red-950/60 dark:text-red-200'
+                : activeView.type === 'trash'
                 ? 'bg-emerald-50 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:text-emerald-300'
                 : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
             }`}
@@ -769,7 +889,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <div className="space-y-0.5">
             {hierarchicalNotebooks.map(({ nb, depth }) => {
-              const count = activeNotes.filter((n) => n.notebookId === nb.id).length;
+              const count = rawActiveNotes.filter((n) => n.notebookId === nb.id).length;
               const isSelected = activeView.type === 'notebook' && activeView.notebookId === nb.id;
 
               if (confirmDeleteNbId === nb.id) {
@@ -804,14 +924,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 );
               }
 
+              const dropKey = `nb:${nb.id}`;
+              const isDropActive = dragOverTarget === dropKey;
               return (
                 <div
                   key={nb.id}
                   style={depth > 0 ? { marginLeft: `${depth * 14}px` } : undefined}
+                  onDragOver={(e) => {
+                    if (!onDropMoveNoteToNotebook || !hasNoteDrag(e)) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverTarget !== dropKey) setDragOverTarget(dropKey);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverTarget === dropKey) setDragOverTarget(null);
+                  }}
+                  onDrop={(e) => {
+                    if (!onDropMoveNoteToNotebook) return;
+                    const noteId = extractDraggedNoteId(e);
+                    setDragOverTarget(null);
+                    if (!noteId) return;
+                    e.preventDefault();
+                    onDropMoveNoteToNotebook(noteId, nb.id);
+                  }}
                   className={`group flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-colors ${
                     depth > 0 ? 'border-l border-slate-200 dark:border-slate-800 rounded-l-none' : ''
                   } ${
-                    isSelected
+                    isDropActive
+                      ? 'ring-2 ring-emerald-500 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/70 dark:text-emerald-200'
+                      : isSelected
                       ? 'bg-emerald-50 text-emerald-800 font-semibold dark:bg-emerald-950/60 dark:text-emerald-300'
                       : 'text-slate-700 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
                   }`}
@@ -829,6 +970,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <BookOpen className="w-4 h-4 shrink-0" style={{ color: nb.color }} />
                     )}
                     <span className="truncate">{nb.name}</span>
+                    {nb.isPrivate && (
+                      <span title="Caderno privado" className="inline-flex shrink-0">
+                        <Lock className="w-3 h-3 opacity-75 text-amber-600 dark:text-amber-400" />
+                      </span>
+                    )}
                     {nb.isPinned && (
                       <Pin className="w-3 h-3 shrink-0 opacity-60 text-emerald-600 dark:text-emerald-400" />
                     )}

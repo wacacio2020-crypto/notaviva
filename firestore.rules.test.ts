@@ -16,4 +16,7 @@ export const DIRTY_DOZEN_CASES = [
   { id: 12, description: 'Invalid hex color or oversized notebook name', expected: 'PERMISSION_DENIED' },
   { id: 13, description: 'Plaintext or cross-user read/write on /users/u1/security/pin', expected: 'PERMISSION_DENIED' },
   { id: 14, description: 'Invalid enum/bounds or cross-user read/write on /users/u1/preferences/settings', expected: 'PERMISSION_DENIED' },
+  { id: 15, description: 'Invalid trashAutoEmptyDays or non-boolean isPrivate/protectTrashWithPin', expected: 'PERMISSION_DENIED' },
+  { id: 16, description: 'Orphan or mutated note version on /users/u1/notes/n1/versions/v1', expected: 'PERMISSION_DENIED' },
+  { id: 17, description: 'Oversized icon or invalid coverColor enum on /users/u1/notes/n1', expected: 'PERMISSION_DENIED' },
 ] as const;

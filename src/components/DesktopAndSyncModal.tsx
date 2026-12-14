@@ -5,6 +5,7 @@ import {
   Download,
   FolderArchive,
   HardDrive,
+  Lock,
   Mail,
   RefreshCw,
   Server,
@@ -19,7 +20,13 @@ import type { VaultData } from '../types';
 import {
   buildBackupZipBlob,
   type EmailBackupSchedule,
+  getLocalDateKey,
 } from '../utils/emailExport';
+import {
+  decryptBackupVault,
+  encryptBackupVault,
+  isEncryptedBackupPayload,
+} from '../utils/noteCrypto';
 import {
   parseEvernoteEnexFile,
   parseGoogleKeepFiles,
@@ -83,6 +90,12 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
   const [emailBackupFeedback, setEmailBackupFeedback] = useState<string | null>(null);
   const [isSendingEmailBackup, setIsSendingEmailBackup] = useState(false);
   const [isBuildingDesktopZip, setIsBuildingDesktopZip] = useState(false);
+  const [backupPassword, setBackupPassword] = useState('');
+  const [encryptedExportFeedback, setEncryptedExportFeedback] = useState<string | null>(null);
+  const [isBuildingEncryptedBackup, setIsBuildingEncryptedBackup] = useState(false);
+  const [pendingEncryptedText, setPendingEncryptedText] = useState<string | null>(null);
+  const [restorePassword, setRestorePassword] = useState('');
+  const [isDecryptingBackup, setIsDecryptingBackup] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textFilesInputRef = useRef<HTMLInputElement>(null);
   const enexInputRef = useRef<HTMLInputElement>(null);
@@ -97,6 +110,9 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
     if (isOpen) {
       setActiveTab(initialTab);
       setEmailBackupFeedback(null);
+      setEncryptedExportFeedback(null);
+      setPendingEncryptedText(null);
+      setRestorePassword('');
     }
   }, [isOpen, initialTab]);
 
@@ -184,25 +200,70 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
     }
   }
 
+  async function handleExportEncryptedBackup() {
+    setEncryptedExportFeedback(null);
+    if (backupPassword.trim().length < 4) {
+      setEncryptedExportFeedback('Digite uma senha com pelo menos 4 caracteres para criptografar.');
+      return;
+    }
+    setIsBuildingEncryptedBackup(true);
+    try {
+      const payload = await encryptBackupVault(vault, backupPassword);
+      const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `NotaViva-Backup-Seguro-${getLocalDateKey()}.nvbackup`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setBackupPassword('');
+      setEncryptedExportFeedback(
+        'Backup criptografado (.nvbackup) baixado com sucesso! Guarde a senha em segurança.'
+      );
+    } catch (err) {
+      setEncryptedExportFeedback(
+        err instanceof Error ? err.message : 'Não foi possível criptografar o backup.'
+      );
+    } finally {
+      setIsBuildingEncryptedBackup(false);
+    }
+  }
+
   async function handleImportBackupFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setPendingEncryptedText(null);
+    setRestorePassword('');
+    setImportFeedback(null);
 
     try {
       let jsonText = '';
       if (file.name.toLowerCase().endsWith('.zip') || file.type.includes('zip')) {
         const buffer = await file.arrayBuffer();
         const zip = await JSZip.loadAsync(buffer);
-        const vaultEntry =
-          zip.file('vault.json') || zip.file(/(?:^|\/)vault\.json$/i)[0] || null;
-        if (!vaultEntry) {
-          setImportFeedback('Arquivo .zip inválido: vault.json não encontrado dentro do pacote.');
-          return;
+        const encEntry = zip.file('vault.nvbackup') || zip.file(/(?:^|\/)vault\.nvbackup$/i)[0] || null;
+        if (encEntry) {
+          jsonText = await encEntry.async('string');
+        } else {
+          const vaultEntry =
+            zip.file('vault.json') || zip.file(/(?:^|\/)vault\.json$/i)[0] || null;
+          if (!vaultEntry) {
+            setImportFeedback('Arquivo .zip inválido: vault.json não encontrado dentro do pacote.');
+            return;
+          }
+          jsonText = await vaultEntry.async('string');
         }
-        jsonText = await vaultEntry.async('string');
       } else {
         jsonText = await file.text();
+      }
+
+      if (isEncryptedBackupPayload(jsonText)) {
+        setPendingEncryptedText(jsonText);
+        setImportFeedback('Este backup está protegido com AES-256. Digite a senha abaixo para restaurar.');
+        return;
       }
 
       const parsed = JSON.parse(jsonText) as VaultData;
@@ -215,7 +276,33 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
         `Cofre importado com sucesso (${parsed.notes.length} notas e ${parsed.notebooks.length} cadernos).`
       );
     } catch {
-      setImportFeedback('Não foi possível ler o arquivo de backup (.zip ou .json).');
+      setImportFeedback('Não foi possível ler o arquivo de backup (.nvbackup, .zip ou .json).');
+    }
+  }
+
+  async function handleDecryptAndRestoreBackup(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pendingEncryptedText || !restorePassword.trim()) return;
+    setIsDecryptingBackup(true);
+    setImportFeedback(null);
+    try {
+      const parsed = await decryptBackupVault<VaultData>(pendingEncryptedText, restorePassword);
+      if (!Array.isArray(parsed.notebooks) || !Array.isArray(parsed.notes)) {
+        setImportFeedback('Backup descriptografado inválido.');
+        return;
+      }
+      onImportVault(parsed);
+      setPendingEncryptedText(null);
+      setRestorePassword('');
+      setImportFeedback(
+        `Backup seguro restaurado com sucesso (${parsed.notes.length} notas e ${parsed.notebooks.length} cadernos).`
+      );
+    } catch (err) {
+      setImportFeedback(
+        err instanceof Error ? err.message : 'Senha incorreta ou backup corrompido.'
+      );
+    } finally {
+      setIsDecryptingBackup(false);
     }
   }
 
@@ -564,6 +651,37 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
 
               <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 space-y-3">
                 <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                  <Lock className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Backup Criptografado com Senha (AES-256)</span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Gere um arquivo <code className="font-mono">.nvbackup</code> totalmente criptografado para salvar com segurança no Google Drive, pendrive ou e-mail.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="password"
+                    value={backupPassword}
+                    onChange={(e) => setBackupPassword(e.target.value)}
+                    placeholder="Defina uma senha forte para o backup"
+                    className="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
+                  />
+                  <button
+                    type="button"
+                    disabled={isBuildingEncryptedBackup}
+                    onClick={() => void handleExportEncryptedBackup()}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold transition-colors shrink-0"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>{isBuildingEncryptedBackup ? 'Criptografando...' : 'Baixar Backup Seguro (.nvbackup)'}</span>
+                  </button>
+                </div>
+                {encryptedExportFeedback && (
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400">{encryptedExportFeedback}</p>
+                )}
+              </div>
+
+              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
                   <FolderArchive className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span>Backup Completo Portátil (JSON + Markdown)</span>
                 </div>
@@ -583,10 +701,10 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
               <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 space-y-3">
                 <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
                   <HardDrive className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Restaurar / Mesclar de um Backup (.zip ou .json)</span>
+                  <span>Restaurar / Mesclar de um Backup (.nvbackup, .zip ou .json)</span>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Importe diretamente o arquivo <code className="font-mono">.zip</code> de backup ou um <code className="font-mono">vault.json</code> para restaurar ou mesclar suas notas.
+                  Importe um backup criptografado <code className="font-mono">.nvbackup</code>, um pacote <code className="font-mono">.zip</code> ou <code className="font-mono">vault.json</code> para restaurar ou mesclar suas notas.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -595,7 +713,7 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-900 text-xs font-semibold transition-colors"
                   >
                     <Upload className="w-4 h-4" />
-                    <span>Selecionar backup (.zip ou .json)</span>
+                    <span>Selecionar backup (.nvbackup / .zip / .json)</span>
                   </button>
                   {onImportTextFiles && (
                     <button
@@ -611,10 +729,37 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".zip,.json,application/zip,application/json"
+                  accept=".nvbackup,.zip,.json,application/zip,application/json"
                   onChange={handleImportBackupFile}
                   className="hidden"
                 />
+                {pendingEncryptedText && (
+                  <form
+                    onSubmit={handleDecryptAndRestoreBackup}
+                    className="p-3 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/30 space-y-2"
+                  >
+                    <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      Senha do backup criptografado
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="password"
+                        autoFocus
+                        value={restorePassword}
+                        onChange={(e) => setRestorePassword(e.target.value)}
+                        placeholder="Digite a senha usada na exportação"
+                        className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
+                      />
+                      <button
+                        type="submit"
+                        disabled={isDecryptingBackup || !restorePassword.trim()}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
+                      >
+                        {isDecryptingBackup ? 'Desbloqueando...' : 'Desbloquear e Restaurar'}
+                      </button>
+                    </div>
+                  </form>
+                )}
                 {onImportTextFiles && (
                   <input
                     ref={textFilesInputRef}

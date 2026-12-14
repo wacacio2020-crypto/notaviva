@@ -20,10 +20,11 @@ import { AUTO_LOCK_OPTIONS, type AutoLockMinutes } from '../utils/userPrefs';
 export const PinLockScreen: React.FC<{
   onUnlock: () => void;
   userEmail?: string | null;
+  cloudSynced?: boolean;
   onSignOut?: () => Promise<void> | void;
   canResetPin?: boolean;
   onResetPin?: (pin: string) => Promise<void>;
-}> = ({ onUnlock, userEmail, onSignOut, canResetPin = false, onResetPin }) => {
+}> = ({ onUnlock, userEmail, cloudSynced = false, onSignOut, canResetPin = false, onResetPin }) => {
   const [pinInput, setPinInput] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -149,6 +150,11 @@ export const PinLockScreen: React.FC<{
               ? 'Use sua biometria ou digite seu PIN para entrar no caderno.'
               : 'Digite seu PIN para entrar e visualizar seu caderno.'}
           </p>
+          {cloudSynced && (
+            <p className="text-[11px] text-emerald-400 mt-1.5 font-medium">
+              PIN sincronizado na sua conta (Web e Android)
+            </p>
+          )}
         </div>
         <div className="relative">
           <input
@@ -435,7 +441,7 @@ export const PinConfigModal: React.FC<{
         <div className="p-5 space-y-4 text-xs text-slate-600 dark:text-slate-300 overflow-y-auto">
           <p className="leading-relaxed">
             {cloudSynced
-              ? 'Seu PIN fica protegido e sincronizado na sua conta Google: qualquer navegador ou app Android vai exigir este PIN antes de abrir suas notas, antes de abrir suas notas.'
+              ? 'Seu PIN fica protegido e sincronizado na sua conta Google: qualquer navegador ou app Android vai exigir este mesmo PIN antes de abrir suas notas.'
               : 'Proteja a abertura do caderno na web e no app Android com PIN e ative a biometria (digital ou rosto) para destravar a tela e notas criptografadas rapidamente neste aparelho.'}
           </p>
 
@@ -658,9 +664,10 @@ export const ShortcutsModal: React.FC<{
   if (!isOpen) return null;
 
   const keyboardList = [
+    { keys: 'Alt + N', desc: 'Abrir Captura Rápida flutuante sem sair da nota' },
     { keys: 'Ctrl + Shift + L', desc: 'Trancar o NotaViva imediatamente (exige PIN)' },
     { keys: 'Ctrl + Shift + P', desc: 'Abrir Paleta de Comandos global' },
-    { keys: 'Ctrl + K', desc: 'Buscar em todas as notas' },
+    { keys: 'Ctrl + K', desc: 'Buscar notas (aceita tag:, -excluir, "frase exata")' },
     { keys: 'Ctrl + F', desc: 'Buscar e substituir dentro da nota aberta' },
     { keys: 'Ctrl + ;', desc: 'Inserir data e hora atual no cursor' },
     { keys: 'Ctrl + B / I / U', desc: 'Negrito, itálico e sublinhado' },
@@ -669,7 +676,9 @@ export const ShortcutsModal: React.FC<{
   ];
 
   const typingList = [
-    { keys: '/ (linha vazia)', desc: 'Abre menu rápido de blocos (Slash Commands)' },
+    { keys: '/ ou /palavra', desc: 'Abre e filtra o menu rápido de blocos perto do cursor' },
+    { keys: '[[ + nome', desc: 'Cria vínculo direto para outra nota com autocompletar' },
+    { keys: '@hoje / @amanhã', desc: 'Insere datas rápidas (@hoje, @amanhã, @agora...)' },
     { keys: '# + Espaço', desc: 'Título grande (H1) · use ## ou ### para subtítulos' },
     { keys: '- + Espaço', desc: 'Lista com marcadores · use 1. + Espaço para numerada' },
     { keys: '[] + Espaço', desc: 'Cria caixa de tarefa (Checklist) interativa' },
@@ -735,3 +744,162 @@ export const ShortcutsModal: React.FC<{
     </div>
   );
 };
+
+export const PinChallengeModal: React.FC<{
+  isOpen: boolean;
+  title: string;
+  description: string;
+  onSuccess: () => void;
+  onClose: () => void;
+}> = ({ isOpen, title, description, onSuccess, onClose }) => {
+  const [pinInput, setPinInput] = useState('');
+  const [showPin, setShowPin] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [bioReady, setBioReady] = useState(false);
+  const [lockoutSeconds, setLockoutSeconds] = useState(() => getPinLockoutState().remainingSeconds);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setPinInput('');
+    setErrorMsg(null);
+    setLockoutSeconds(getPinLockoutState().remainingSeconds);
+    let mounted = true;
+    if (hasBiometricEnrollment()) {
+      isBiometricsSupported().then((supported) => {
+        if (mounted) setBioReady(supported);
+      });
+    } else {
+      setBioReady(false);
+    }
+    return () => {
+      mounted = false;
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || lockoutSeconds <= 0) return;
+    const id = setInterval(() => {
+      const next = getPinLockoutState().remainingSeconds;
+      setLockoutSeconds(next);
+      if (next <= 0) {
+        setErrorMsg((prev) => (prev && prev.includes('Aguarde') ? null : prev));
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [isOpen, lockoutSeconds]);
+
+  if (!isOpen) return null;
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pinInput.trim()) return;
+    const lock = getPinLockoutState();
+    if (lock.remainingSeconds > 0) {
+      setLockoutSeconds(lock.remainingSeconds);
+      setErrorMsg(`Muitas tentativas incorretas. Aguarde ${lock.remainingSeconds}s.`);
+      return;
+    }
+    setChecking(true);
+    setErrorMsg(null);
+    const res = await verifyPrivacyPinWithGuard(pinInput);
+    setChecking(false);
+    if (res.ok) {
+      setPinInput('');
+      onSuccess();
+    } else if (res.remainingSeconds > 0) {
+      setLockoutSeconds(res.remainingSeconds);
+      setErrorMsg(`Muitas tentativas incorretas. Aguarde ${res.remainingSeconds}s.`);
+      setPinInput('');
+    } else {
+      setErrorMsg(`PIN incorreto. Restam ${res.remainingAttempts} tentativa(s).`);
+      setPinInput('');
+    }
+  }
+
+  async function handleBio() {
+    setChecking(true);
+    setErrorMsg(null);
+    try {
+      const ok = await verifyBiometrics();
+      if (ok) {
+        resetPinLockout();
+        onSuccess();
+      } else {
+        setErrorMsg('Biometria não reconhecida. Digite seu PIN.');
+      }
+    } catch {
+      setErrorMsg('Falha na biometria. Digite seu PIN.');
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65">
+      <form
+        onSubmit={handleSubmit}
+        role="dialog"
+        aria-modal="true"
+        className="w-full max-w-xs p-5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-3.5"
+      >
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 font-display font-bold text-sm text-slate-900 dark:text-white">
+            <Lock className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{title}</span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar"
+            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <p className="text-xs text-slate-600 dark:text-slate-400">{description}</p>
+        <div className="relative">
+          <input
+            type={showPin ? 'text' : 'password'}
+            inputMode="numeric"
+            autoFocus={!bioReady}
+            maxLength={8}
+            disabled={lockoutSeconds > 0}
+            value={pinInput}
+            onChange={(e) => setPinInput(e.target.value)}
+            placeholder={lockoutSeconds > 0 ? `Aguarde ${lockoutSeconds}s` : 'Digite o PIN'}
+            className="w-full pl-9 pr-9 py-2 text-center text-base font-mono tracking-[0.35em] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder:tracking-normal placeholder:font-sans focus:outline-none focus:border-emerald-600"
+          />
+          <button
+            type="button"
+            onClick={() => setShowPin((v) => !v)}
+            aria-label={showPin ? 'Ocultar PIN' : 'Mostrar PIN'}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+          >
+            {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+          </button>
+        </div>
+        {errorMsg && <p className="text-xs text-red-600 dark:text-red-400">{errorMsg}</p>}
+        <button
+          type="submit"
+          disabled={checking || lockoutSeconds > 0 || !pinInput.trim()}
+          className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+        >
+          {lockoutSeconds > 0 ? `Bloqueado (${lockoutSeconds}s)` : checking ? 'Verificando...' : 'Confirmar PIN'}
+        </button>
+        {bioReady && (
+          <button
+            type="button"
+            disabled={checking}
+            onClick={handleBio}
+            className="w-full py-2 rounded-lg border border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+          >
+            <Fingerprint className="w-3.5 h-3.5" />
+            <span>Desbloquear com biometria</span>
+          </button>
+        )}
+      </form>
+    </div>
+  );
+};
+

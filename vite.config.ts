@@ -47,6 +47,45 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          shortcuts: [
+            {
+              name: 'Nova Nota',
+              short_name: 'Nova Nota',
+              description: 'Criar uma nova nota em branco',
+              url: `${basePath}?action=new-note`,
+              icons: [{ src: `${basePath}pwa-192x192.png`, sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Captura Rápida',
+              short_name: 'Captura',
+              description: 'Anotar ideia rápida na Caixa de Entrada',
+              url: `${basePath}?action=quick-capture`,
+              icons: [{ src: `${basePath}pwa-192x192.png`, sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Nota Diária',
+              short_name: 'Hoje',
+              description: 'Abrir ou criar a nota diária de hoje',
+              url: `${basePath}?action=daily-note`,
+              icons: [{ src: `${basePath}pwa-192x192.png`, sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Minhas Tarefas',
+              short_name: 'Tarefas',
+              description: 'Ver todas as listas de tarefas pendentes',
+              url: `${basePath}?action=tasks`,
+              icons: [{ src: `${basePath}pwa-192x192.png`, sizes: '192x192', type: 'image/png' }],
+            },
+          ],
+          share_target: {
+            action: basePath,
+            method: 'GET',
+            params: {
+              title: 'share_title',
+              text: 'share_text',
+              url: 'share_url',
+            },
+          },
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,

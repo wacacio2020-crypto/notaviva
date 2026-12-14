@@ -9,7 +9,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { Bell, EyeOff } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bell, EyeOff, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CommandPaletteModal,
@@ -19,7 +19,7 @@ import {
   type QuickCommandItem,
 } from './components/AdvancedWorkspaceModals';
 import { DesktopAndSyncModal } from './components/DesktopAndSyncModal';
-import { FloatingNoteWindow } from './components/EditorToolsModals';
+import { FloatingNoteWindow, getNoteCoverTheme } from './components/EditorToolsModals';
 import {
   EmailVerificationScreen,
   EntryGateScreen,
@@ -29,6 +29,7 @@ import { KanbanBoard, type KanbanStatusKey } from './components/KanbanBoard';
 import { NoteListPane, type QuickSearchFilter } from './components/NoteListPane';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import {
+  PinChallengeModal,
   PinConfigModal,
   PinLockScreen,
   ShortcutsModal,
@@ -44,6 +45,7 @@ import {
   AppearanceAndPrintModal,
   EditNotebookModal,
   InsightsAndCalendarModal,
+  QuickCaptureModal,
   ScratchpadModal,
   TagManagerModal,
   WhatsNewModal,
@@ -58,8 +60,10 @@ import {
   deleteFirestoreNotebook,
   deleteFirestoreSecurityPin,
   emptyTrashFirestoreNotes,
+  listFirestoreNoteVersions,
   migrateLocalVaultToFirestore,
   reorderFirestoreNotes,
+  saveFirestoreNoteVersion,
   saveFirestoreSecurityPin,
   saveFirestoreUserSettings,
   subscribeToFirestoreSecurityPin,
@@ -90,6 +94,7 @@ import {
 import {
   decryptNoteHtml,
   encryptNoteHtml,
+  isNoteEncryptedHtml,
 } from './utils/noteCrypto';
 import {
   parseUniversalImportFiles,
@@ -128,6 +133,7 @@ import {
   markReminderKeyNotified,
   requestReminderNotificationPermission,
 } from './utils/notifications';
+import { noteMatchesParsedSearch, parseSearchQuery } from './utils/searchParser';
 import {
   ACCENT_PALETTES,
   type CustomUserTemplate,
@@ -159,6 +165,44 @@ function getInboxNotebookId(notebooks: Notebook[]): string | null {
     roots[0] ||
     notebooks[0];
   return preferred?.id || null;
+}
+
+function formatCaptureBodyToHtml(
+  body: string,
+  asChecklist: boolean
+): { html: string; hasChecklist: boolean } {
+  const esc = (s: string) =>
+    s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  const formatLineWithLinks = (line: string) =>
+    esc(line).replace(
+      /(https?:\/\/[^\s<]+)/gi,
+      '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
+    );
+  const lines = body.replace(/\r\n/g, '\n').split('\n');
+  const blocks: string[] = [];
+  let hasChecklist = false;
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (asChecklist) {
+      hasChecklist = true;
+      blocks.push(
+        `<div class="nv-todo" data-checked="false"><label><input type="checkbox" /> <span>${formatLineWithLinks(
+          trimmed
+        )}</span></label></div>`
+      );
+    } else {
+      blocks.push(`<p>${formatLineWithLinks(trimmed)}</p>`);
+    }
+  }
+  return {
+    html: sanitizeHtml(blocks.join('') || '<p></p>'),
+    hasChecklist,
+  };
 }
 
 export default function App() {
@@ -195,6 +239,15 @@ export default function App() {
   );
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(
     () => initialSession?.selectedNoteId ?? null
+  );
+  const [openTabIds, setOpenTabIds] = useState<string[]>(() =>
+    initialSession?.selectedNoteId ? [initialSession.selectedNoteId] : []
+  );
+  const [navHistory, setNavHistory] = useState<string[]>(() =>
+    initialSession?.selectedNoteId ? [initialSession.selectedNoteId] : []
+  );
+  const [navIndex, setNavIndex] = useState<number>(() =>
+    initialSession?.selectedNoteId ? 0 : -1
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [quickFilter, setQuickFilter] = useState<QuickSearchFilter>('none');
@@ -256,10 +309,53 @@ export default function App() {
   const [pinRecoveryVerified, setPinRecoveryVerified] = useState(false);
   const [isPrivacyCurtainVisible, setIsPrivacyCurtainVisible] = useState(false);
   const [notifPermission, setNotifPermission] = useState(() => getReminderNotificationPermission());
+  const [unlockedPrivateNotebooks, setUnlockedPrivateNotebooks] = useState<string[]>([]);
+  const [isTrashUnlocked, setIsTrashUnlocked] = useState(false);
+  const [pinChallenge, setPinChallenge] = useState<{
+    title: string;
+    description: string;
+    onVerified: () => void;
+  } | null>(null);
+  const [e2eeLockSignal, setE2eeLockSignal] = useState(0);
+  const [isQuickCaptureOpen, setIsQuickCaptureOpen] = useState(false);
+  const [pendingUrlIntent, setPendingUrlIntent] = useState<{
+    action?: string | null;
+    shareTitle?: string;
+    shareText?: string;
+    shareUrl?: string;
+  } | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const action = params.get('action');
+      const shareTitle = params.get('share_title')?.trim() || '';
+      const shareText = params.get('share_text')?.trim() || '';
+      const shareUrl = params.get('share_url')?.trim() || '';
+      if (action || shareTitle || shareText || shareUrl) {
+        return { action, shareTitle, shareText, shareUrl };
+      }
+    } catch {
+      // ignore URL parse error
+    }
+    return null;
+  });
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const pendingSaveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const lastSavedHashRef = useRef<Map<string, string>>(new Map());
+  const dirtyNotesRef = useRef<Map<string, { note: Note; baseUpdatedAt: string }>>(
+    (() => {
+      try {
+        const raw = localStorage.getItem('notaviva_dirty_notes_v1');
+        if (!raw) return new Map();
+        const entries = JSON.parse(raw) as Array<[string, { note: Note; baseUpdatedAt: string }]>;
+        return Array.isArray(entries) ? new Map(entries) : new Map();
+      } catch {
+        return new Map();
+      }
+    })()
+  );
+  const conflictHandledKeysRef = useRef<Set<string>>(new Set());
+  const autoTrashRanKeyRef = useRef<string | null>(null);
   const unlockedViaBiometricsRef = useRef(false);
   const lastSyncedCloudHashRef = useRef<string | null>(null);
   const lastSyncedPrefsHashRef = useRef<string | null>(null);
@@ -295,14 +391,40 @@ export default function App() {
     });
   }, []);
 
+  const persistDirtyQueue = useCallback(() => {
+    try {
+      const entries = Array.from(dirtyNotesRef.current.entries()).slice(-30);
+      if (entries.length === 0) {
+        localStorage.removeItem('notaviva_dirty_notes_v1');
+      } else {
+        localStorage.setItem('notaviva_dirty_notes_v1', JSON.stringify(entries));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
   const handleQuickLock = useCallback(() => {
     if (hasPrivacyPin()) {
       setIsPinLocked(true);
+      setIsTrashUnlocked(false);
+      setUnlockedPrivateNotebooks([]);
+      setE2eeLockSignal((s) => s + 1);
     } else {
       setIsPinConfigOpen(true);
       setActionToast('Crie um PIN para ativar o bloqueio instantâneo.');
     }
   }, []);
+
+  useEffect(() => {
+    if (isPinLocked || isPrivacyCurtainVisible) {
+      setE2eeLockSignal((s) => s + 1);
+    }
+    if (isPinLocked) {
+      setIsTrashUnlocked(false);
+      setUnlockedPrivateNotebooks([]);
+    }
+  }, [isPinLocked, isPrivacyCurtainVisible]);
 
   // Apply themeMode & custom accent palette to <html>
   useEffect(() => {
@@ -327,12 +449,36 @@ export default function App() {
     saveLastSession({ activeView, selectedNoteId, sortBy });
   }, [activeView, selectedNoteId, sortBy]);
 
-  // Track recently opened notes
+  // Track recently opened notes & keep open tabs synchronized
   useEffect(() => {
     if (!selectedNoteId) return;
-    if (!vault.notes.some((n) => n.id === selectedNoteId && !n.isTrashed)) return;
-    setRecentIds(pushRecentNoteId(selectedNoteId));
+    const exists = vault.notes.some((n) => n.id === selectedNoteId);
+    if (!exists) return;
+    if (vault.notes.some((n) => n.id === selectedNoteId && !n.isTrashed)) {
+      setRecentIds(pushRecentNoteId(selectedNoteId));
+    }
+    setOpenTabIds((prev) => {
+      if (prev.includes(selectedNoteId)) return prev;
+      const next = [...prev, selectedNoteId];
+      if (next.length > 8) {
+        return next.slice(next.length - 8);
+      }
+      return next;
+    });
+    setNavHistory((prev) => {
+      if (prev.length > 0) return prev;
+      setNavIndex(0);
+      return [selectedNoteId];
+    });
   }, [selectedNoteId, vault.notes]);
+
+  useEffect(() => {
+    const activeIds = new Set(vault.notes.filter((n) => !n.isTrashed).map((n) => n.id));
+    setOpenTabIds((prev) => {
+      const filtered = prev.filter((id) => activeIds.has(id) || id === selectedNoteId);
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [vault.notes, selectedNoteId]);
 
   // Auto-dismiss transient action toast
   useEffect(() => {
@@ -511,9 +657,55 @@ export default function App() {
       user.uid,
       (cloudNotebooks, cloudNotes) => {
         const now = new Date().toISOString();
+        let mergedNotes = cloudNotes;
+
+        if (dirtyNotesRef.current.size > 0) {
+          const noteMap = new Map(cloudNotes.map((n) => [n.id, n]));
+          for (const [noteId, dirty] of Array.from(dirtyNotesRef.current.entries())) {
+            const remoteNote = noteMap.get(noteId);
+            if (!remoteNote) continue;
+            const localDiffers =
+              remoteNote.contentHtml !== dirty.note.contentHtml ||
+              remoteNote.title !== dirty.note.title;
+            if (remoteNote.updatedAt !== dirty.baseUpdatedAt && localDiffers) {
+              const conflictKey = `${noteId}:${remoteNote.updatedAt}:${dirty.note.updatedAt}`;
+              if (!conflictHandledKeysRef.current.has(conflictKey)) {
+                conflictHandledKeysRef.current.add(conflictKey);
+                const conflictNote: Note = {
+                  ...dirty.note,
+                  id: `note-${crypto.randomUUID()}`,
+                  title: `${dirty.note.title.trim() || 'Nota sem título'} (Conflito)`,
+                  tags: Array.from(new Set([...dirty.note.tags, 'conflito'])).slice(0, 20),
+                  isPinned: false,
+                  createdAt: now,
+                  updatedAt: now,
+                };
+                dirtyNotesRef.current.delete(noteId);
+                persistDirtyQueue();
+                void createFirestoreNote(user.uid, conflictNote).catch(() => {});
+                setActionToast(
+                  `Conflito em "${dirty.note.title || 'Nota'}": cópia de segurança salva!`
+                );
+              }
+            } else if (remoteNote.updatedAt === dirty.baseUpdatedAt && localDiffers) {
+              noteMap.set(noteId, dirty.note);
+              void updateFirestoreNote(user.uid, dirty.note)
+                .then(() => {
+                  dirtyNotesRef.current.delete(noteId);
+                  persistDirtyQueue();
+                })
+                .catch(() => {});
+            } else {
+              dirtyNotesRef.current.delete(noteId);
+              persistDirtyQueue();
+            }
+          }
+          mergedNotes = Array.from(noteMap.values());
+        }
+
         const nextVault: VaultData = {
           notebooks: cloudNotebooks,
-          notes: cloudNotes,
+          notes: mergedNotes,
           lastSyncedAt: now,
         };
         setVault(nextVault);
@@ -523,7 +715,7 @@ export default function App() {
         const localCached = loadLocalVault();
         if (
           cloudNotebooks.length === 0 &&
-          cloudNotes.length === 0 &&
+          mergedNotes.length === 0 &&
           localCached &&
           localCached.notes.length > 0
         ) {
@@ -532,9 +724,14 @@ export default function App() {
           setOfferLocalMigration(false);
         }
 
+        const privSet = new Set(cloudNotebooks.filter((nb) => nb.isPrivate).map((nb) => nb.id));
         setSelectedNoteId((prev) => {
-          if (prev && cloudNotes.some((n) => n.id === prev)) return prev;
-          return cloudNotes.find((n) => !n.isTrashed && !n.isArchived)?.id ?? null;
+          if (prev && mergedNotes.some((n) => n.id === prev)) return prev;
+          return (
+            mergedNotes.find(
+              (n) => !n.isTrashed && !n.isArchived && !privSet.has(n.notebookId)
+            )?.id ?? null
+          );
         });
       },
       (err) => {
@@ -544,7 +741,7 @@ export default function App() {
     );
 
     return unsubscribe;
-  }, [authReady, user, syncWithLocalOrSelfHostedServer]);
+  }, [authReady, user, syncWithLocalOrSelfHostedServer, persistDirtyQueue]);
 
   // Mode 1 Security: Sync account PIN hash from Firestore & enforce lock across all devices
   const currentUid = user?.uid ?? null;
@@ -707,7 +904,19 @@ export default function App() {
     };
   }, [user, localSessionAllowed, prefs.autoPrivacyCurtain, isPinLocked]);
 
-  // Global Ctrl+Shift+L (Quick Lock), Ctrl+Shift+P (Command Palette) & Ctrl+K / Cmd+K (Search)
+  // Clear PWA shortcut / share_target query parameters from address bar once captured
+  useEffect(() => {
+    if (!pendingUrlIntent) return;
+    try {
+      if (window.location.search) {
+        window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
+      }
+    } catch {
+      // ignore
+    }
+  }, [pendingUrlIntent]);
+
+  // Global Ctrl+Shift+L (Quick Lock), Ctrl+Shift+P (Command Palette), Alt+N (Quick Capture) & Ctrl+K / Cmd+K (Search)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
@@ -716,6 +925,11 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
         e.preventDefault();
         setIsCommandPaletteOpen((v) => !v);
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'n') {
+        if (!isPinLocked && (user || localSessionAllowed)) {
+          e.preventDefault();
+          setIsQuickCaptureOpen((v) => !v);
+        }
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsFocusMode(false);
@@ -729,7 +943,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleQuickLock]);
+  }, [handleQuickLock, isPinLocked, user, localSessionAllowed]);
 
   // Auto-dismiss Undo Trash toast after 7 seconds
   useEffect(() => {
@@ -743,18 +957,44 @@ export default function App() {
     [vault.notebooks]
   );
 
+  const privateNotebookIds = useMemo(
+    () => new Set(vault.notebooks.filter((nb) => nb.isPrivate).map((nb) => nb.id)),
+    [vault.notebooks]
+  );
+
+  const safeVisibleVaultNotes = useMemo(() => {
+    const pinActive = hasPrivacyPin();
+    return vault.notes.filter((note) => {
+      if (!privateNotebookIds.has(note.notebookId)) return true;
+      return !pinActive || unlockedPrivateNotebooks.includes(note.notebookId);
+    });
+  }, [vault.notes, privateNotebookIds, unlockedPrivateNotebooks]);
+
   const filteredNotes = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
+    const parsedSearch = parseSearchQuery(searchQuery);
+    const notebookNameMap = new Map(vault.notebooks.map((nb) => [nb.id, nb.name]));
     const todayIso = getLocalDateKey();
     const recentOrder = new Map(recentIds.map((id, idx) => [id, idx]));
+    const pinActive = hasPrivacyPin();
 
     const list = vault.notes.filter((note) => {
+      const inPrivateNb = privateNotebookIds.has(note.notebookId);
       if (activeView.type === 'trash') {
+        if (prefs.protectTrashWithPin && pinActive && !isTrashUnlocked) return false;
         if (!note.isTrashed) return false;
       } else if (activeView.type === 'archived') {
         if (note.isTrashed || !note.isArchived) return false;
-      } else {
+        if (inPrivateNb && pinActive && !unlockedPrivateNotebooks.includes(note.notebookId)) {
+          return false;
+        }
+      } else if (activeView.type === 'notebook') {
         if (note.isTrashed || note.isArchived) return false;
+        if (note.notebookId !== activeView.notebookId) return false;
+        if (inPrivateNb && pinActive && !unlockedPrivateNotebooks.includes(note.notebookId)) {
+          return false;
+        }
+      } else {
+        if (note.isTrashed || note.isArchived || inPrivateNb) return false;
         if (
           activeView.type === 'inbox' &&
           !((inboxNotebookId && note.notebookId === inboxNotebookId) || note.tags.includes('inbox'))
@@ -767,7 +1007,6 @@ export default function App() {
         if (activeView.type === 'due' && !note.dueDate) return false;
         if (activeView.type === 'reminders' && !note.reminderAt) return false;
         if (activeView.type === 'recent' && !recentOrder.has(note.id)) return false;
-        if (activeView.type === 'notebook' && note.notebookId !== activeView.notebookId) return false;
         if (activeView.type === 'tag' && !note.tags.includes(activeView.tag)) return false;
       }
 
@@ -778,13 +1017,12 @@ export default function App() {
       if (quickFilter === 'today' && note.updatedAt.slice(0, 10) !== todayIso) return false;
       if (quickFilter === 'overdue' && getDueDateStatus(note.dueDate)?.tone !== 'overdue') return false;
 
-      if (!query) return true;
-      const inTitle = note.title.toLowerCase().includes(query);
-      const inText = note.contentText.toLowerCase().includes(query);
-      const inTags = note.tags.some(
-        (t) => `#${t.toLowerCase()}`.includes(query) || t.toLowerCase().includes(query)
+      if (!parsedSearch.raw) return true;
+      return noteMatchesParsedSearch(
+        note,
+        notebookNameMap.get(note.notebookId) || '',
+        parsedSearch
       );
-      return inTitle || inText || inTags;
     });
 
     return [...list].sort((a, b) => {
@@ -816,7 +1054,20 @@ export default function App() {
       if (sortBy === 'length_desc') return b.contentText.length - a.contentText.length;
       return a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' });
     });
-  }, [vault.notes, activeView, inboxNotebookId, searchQuery, quickFilter, sortBy, recentIds]);
+  }, [
+    vault.notes,
+    vault.notebooks,
+    activeView,
+    inboxNotebookId,
+    privateNotebookIds,
+    unlockedPrivateNotebooks,
+    isTrashUnlocked,
+    prefs.protectTrashWithPin,
+    searchQuery,
+    quickFilter,
+    sortBy,
+    recentIds,
+  ]);
 
   useEffect(() => {
     if (filteredNotes.length === 0) return;
@@ -1156,6 +1407,8 @@ export default function App() {
         priority: noteToSave.priority ?? null,
         wordGoal: noteToSave.wordGoal ?? null,
         bgColor: noteToSave.bgColor ?? null,
+        icon: noteToSave.icon ?? null,
+        coverColor: noteToSave.coverColor ?? null,
       });
       if (lastSavedHashRef.current.get(noteToSave.id) === hash) {
         setSaveState('saved');
@@ -1166,6 +1419,8 @@ export default function App() {
         try {
           await updateFirestoreNote(user.uid, noteToSave);
           lastSavedHashRef.current.set(noteToSave.id, hash);
+          dirtyNotesRef.current.delete(noteToSave.id);
+          persistDirtyQueue();
           setSaveState('saved');
         } catch (err) {
           setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
@@ -1186,16 +1441,18 @@ export default function App() {
         setSaveState('offline');
       }
     },
-    [getApiBase, user]
+    [getApiBase, user, persistDirtyQueue]
   );
 
   function handleUpdateNote(id: string, patch: Partial<Note>) {
     const now = new Date().toISOString();
     let updatedNoteRef: Note | null = null;
+    let baseUpdatedAt = now;
 
     setVault((prev) => {
       const nextNotes = prev.notes.map((n) => {
         if (n.id !== id) return n;
+        baseUpdatedAt = dirtyNotesRef.current.get(id)?.baseUpdatedAt ?? n.updatedAt;
         const merged: Note = {
           ...n,
           ...patch,
@@ -1209,6 +1466,9 @@ export default function App() {
       const nextVault: VaultData = { ...prev, notes: nextNotes, lastSyncedAt: now };
       if (!user) {
         saveLocalVault(nextVault);
+      } else if (updatedNoteRef) {
+        dirtyNotesRef.current.set(id, { note: updatedNoteRef, baseUpdatedAt });
+        persistDirtyQueue();
       }
       return nextVault;
     });
@@ -1339,6 +1599,110 @@ export default function App() {
     };
 
     await createAndPersistNote(newNote, true);
+  }
+
+  async function handleQuickCaptureNewNote(payload: {
+    title: string;
+    body: string;
+    tags: string[];
+    notebookId: string;
+    asChecklist: boolean;
+    openAfterSave: boolean;
+  }) {
+    const now = new Date().toISOString();
+    const targetNotebookId = payload.notebookId || (await ensureTargetNotebookId(now));
+    if (!targetNotebookId) return;
+
+    const { html: cleanHtml, hasChecklist } = formatCaptureBodyToHtml(
+      payload.body,
+      payload.asChecklist
+    );
+    const firstLine = payload.body.trim().split(/\r?\n/)[0]?.trim() || '';
+    const finalTitle =
+      payload.title.trim() ||
+      (firstLine ? firstLine.slice(0, 64) : 'Captura rápida');
+
+    const newNote: Note = {
+      id: `note-${crypto.randomUUID()}`,
+      notebookId: targetNotebookId,
+      title: finalTitle,
+      contentHtml: cleanHtml,
+      contentText: htmlToPlainText(cleanHtml),
+      tags: payload.tags,
+      isFavorite: false,
+      isTrashed: false,
+      hasChecklist,
+      orderIndex: getMinOrderIndex() - 10,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    if (payload.openAfterSave) {
+      await createAndPersistNote(newNote, true);
+      setActionToast('Nota salva e aberta!');
+      return;
+    }
+
+    setSaveState('saving');
+    if (user) {
+      try {
+        await createFirestoreNote(user.uid, newNote);
+        setSaveState('saved');
+        setActionToast('Captura salva sem sair da nota atual!');
+      } catch (err) {
+        setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
+      }
+      return;
+    }
+
+    setVault((prev) => {
+      const nextVault: VaultData = {
+        ...prev,
+        notes: [newNote, ...prev.notes],
+        lastSyncedAt: now,
+      };
+      saveLocalVault(nextVault);
+      return nextVault;
+    });
+
+    try {
+      const res = await fetch(`${getApiBase()}/api/notes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newNote),
+      });
+      if (!res.ok) throw new Error('Create note failed');
+      setSaveState('saved');
+    } catch {
+      setSaveState('offline');
+    }
+    setActionToast('Captura salva sem sair da nota atual!');
+  }
+
+  function handleQuickCaptureAppendToCurrent(payload: {
+    title: string;
+    body: string;
+    asChecklist: boolean;
+  }) {
+    if (!selectedNote || isNoteEncryptedHtml(selectedNote.contentHtml)) return;
+    const { html: capturedHtml, hasChecklist } = formatCaptureBodyToHtml(
+      payload.body,
+      payload.asChecklist
+    );
+    const safeEscTitle = payload.title
+      .trim()
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    const headingHtml = safeEscTitle ? `<h3>${safeEscTitle}</h3>` : '';
+    const baseHtml = selectedNote.contentHtml?.trim() || '<p></p>';
+    const appendedHtml = sanitizeHtml(`${baseHtml}<hr />${headingHtml}${capturedHtml}`);
+    handleUpdateNote(selectedNote.id, {
+      contentHtml: appendedHtml,
+      contentText: htmlToPlainText(appendedHtml),
+      hasChecklist: Boolean(selectedNote.hasChecklist || hasChecklist),
+    });
+    setActionToast('Captura anexada à nota atual!');
   }
 
   function handleDismissWelcomeModal() {
@@ -1636,14 +2000,33 @@ export default function App() {
     color: string,
     icon: string,
     isPinned: boolean,
-    parentId: string | null = null
+    parentId: string | null = null,
+    isPrivate = false
   ) {
     const now = new Date().toISOString();
     const cleanParentId = parentId && parentId !== id ? parentId : null;
 
+    if (isPrivate) {
+      setUnlockedPrivateNotebooks((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      if (!hasPrivacyPin()) {
+        setActionToast('Caderno marcado como privado! Defina um PIN para protegê-lo.');
+      }
+    } else {
+      setUnlockedPrivateNotebooks((prev) => prev.filter((x) => x !== id));
+    }
+
     if (user) {
       try {
-        await updateFirestoreNotebook(user.uid, id, name, color, icon, isPinned, cleanParentId);
+        await updateFirestoreNotebook(
+          user.uid,
+          id,
+          name,
+          color,
+          icon,
+          isPinned,
+          cleanParentId,
+          isPrivate
+        );
       } catch (err) {
         setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
       }
@@ -1655,7 +2038,16 @@ export default function App() {
         ...prev,
         notebooks: prev.notebooks.map((nb) =>
           nb.id === id
-            ? { ...nb, name, color, icon, isPinned, parentId: cleanParentId, updatedAt: now }
+            ? {
+                ...nb,
+                name,
+                color,
+                icon,
+                isPinned,
+                isPrivate,
+                parentId: cleanParentId,
+                updatedAt: now,
+              }
             : nb
         ),
         lastSyncedAt: now,
@@ -1668,7 +2060,7 @@ export default function App() {
       await fetch(`${getApiBase()}/api/notebooks/${encodeURIComponent(id)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, color, icon, isPinned, parentId: cleanParentId }),
+        body: JSON.stringify({ name, color, icon, isPinned, isPrivate, parentId: cleanParentId }),
       });
     } catch {
       setSaveState('offline');
@@ -2069,7 +2461,7 @@ export default function App() {
     await applyBatchPatch(ids, { isTrashed: false });
   }
 
-  async function handleDeleteForever(id: string) {
+  async function executeDeleteForever(id: string) {
     const now = new Date().toISOString();
     setSelectedNoteId(null);
     setIsEditing(false);
@@ -2101,6 +2493,21 @@ export default function App() {
     } catch {
       setSaveState('offline');
     }
+  }
+
+  async function handleDeleteForever(id: string) {
+    if (prefs.protectTrashWithPin && hasPrivacyPin() && !isTrashUnlocked) {
+      setPinChallenge({
+        title: 'Excluir Permanentemente',
+        description: 'Digite seu PIN para confirmar a exclusão permanente desta nota.',
+        onVerified: () => {
+          setIsTrashUnlocked(true);
+          void executeDeleteForever(id);
+        },
+      });
+      return;
+    }
+    await executeDeleteForever(id);
   }
 
   async function deleteTrashIds(trashedIds: string[]) {
@@ -2146,6 +2553,18 @@ export default function App() {
 
   async function handleEmptyTrash() {
     const trashedIds = vault.notes.filter((n) => n.isTrashed).map((n) => n.id);
+    if (trashedIds.length === 0) return;
+    if (prefs.protectTrashWithPin && hasPrivacyPin() && !isTrashUnlocked) {
+      setPinChallenge({
+        title: 'Esvaziar Lixeira',
+        description: 'Digite seu PIN para esvaziar a Lixeira permanentemente.',
+        onVerified: () => {
+          setIsTrashUnlocked(true);
+          void deleteTrashIds(trashedIds);
+        },
+      });
+      return;
+    }
     await deleteTrashIds(trashedIds);
   }
 
@@ -2157,8 +2576,80 @@ export default function App() {
       setActionToast('Nenhuma nota com mais de 30 dias na lixeira.');
       return;
     }
+    if (prefs.protectTrashWithPin && hasPrivacyPin() && !isTrashUnlocked) {
+      setPinChallenge({
+        title: 'Limpar Lixeira Antiga',
+        description: 'Digite seu PIN para excluir notas antigas permanentemente.',
+        onVerified: async () => {
+          setIsTrashUnlocked(true);
+          await deleteTrashIds(oldIds);
+          setActionToast(`${oldIds.length} notas antigas removidas permanentemente.`);
+        },
+      });
+      return;
+    }
     await deleteTrashIds(oldIds);
     setActionToast(`${oldIds.length} notas antigas removidas permanentemente.`);
+  }
+
+  async function handleSaveConflictCopy(sourceNote: Note, localPlainHtml: string) {
+    const now = new Date().toISOString();
+    const cleanHtml = sanitizeHtml(localPlainHtml || '<p></p>');
+    const copyNote: Note = {
+      ...sourceNote,
+      id: `note-${crypto.randomUUID()}`,
+      title: `${sourceNote.title.trim() || 'Nota sem título'} (Minha cópia)`,
+      contentHtml: cleanHtml,
+      contentText: htmlToPlainText(cleanHtml),
+      tags: Array.from(new Set([...sourceNote.tags, 'conflito'])).slice(0, 20),
+      isPinned: false,
+      isFavorite: false,
+      isTrashed: false,
+      orderIndex: getMinOrderIndex() - 10,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await createAndPersistNote(copyNote, false);
+    setActionToast('Sua versão foi salva em uma nota separada!');
+  }
+
+  function requestSelectView(view: ActiveView) {
+    const pinActive = hasPrivacyPin();
+    if (view.type === 'trash' && prefs.protectTrashWithPin && pinActive && !isTrashUnlocked) {
+      setPinChallenge({
+        title: 'Lixeira Protegida',
+        description: 'Digite seu PIN para abrir a Lixeira.',
+        onVerified: () => {
+          setIsTrashUnlocked(true);
+          setActiveView(view);
+          setIsEditing(false);
+          setMobileShowEditor(false);
+          setKanbanShowEditor(false);
+        },
+      });
+      return;
+    }
+    if (view.type === 'notebook' && privateNotebookIds.has(view.notebookId) && pinActive && !unlockedPrivateNotebooks.includes(view.notebookId)) {
+      const nb = vault.notebooks.find((b) => b.id === view.notebookId);
+      setPinChallenge({
+        title: nb ? `Caderno Privado: ${nb.name}` : 'Caderno Privado',
+        description: 'Digite seu PIN para visualizar as notas deste caderno privado.',
+        onVerified: () => {
+          setUnlockedPrivateNotebooks((prev) =>
+            prev.includes(view.notebookId) ? prev : [...prev, view.notebookId]
+          );
+          setActiveView(view);
+          setIsEditing(false);
+          setMobileShowEditor(false);
+          setKanbanShowEditor(false);
+        },
+      });
+      return;
+    }
+    setActiveView(view);
+    setIsEditing(false);
+    setMobileShowEditor(false);
+    setKanbanShowEditor(false);
   }
 
   async function handleDuplicateNote(sourceId: string) {
@@ -2172,6 +2663,9 @@ export default function App() {
       contentHtml: source.contentHtml,
       contentText: source.contentText,
       tags: [...source.tags],
+      bgColor: source.bgColor ?? null,
+      icon: source.icon ?? null,
+      coverColor: source.coverColor ?? null,
       isFavorite: false,
       isPinned: false,
       isArchived: Boolean(source.isArchived),
@@ -2184,6 +2678,7 @@ export default function App() {
     };
 
     await createAndPersistNote(duplicated, true);
+    pushNavHistory(duplicated.id);
   }
 
   function handleToggleFavorite(id: string) {
@@ -2196,6 +2691,38 @@ export default function App() {
     const note = vault.notes.find((n) => n.id === id);
     if (!note || note.isTrashed) return;
     handleUpdateNote(id, { isPinned: !note.isPinned });
+  }
+
+  function handleMoveNoteToNotebook(noteId: string, notebookId: string) {
+    const note = vault.notes.find((n) => n.id === noteId);
+    const nb = vault.notebooks.find((b) => b.id === notebookId);
+    if (!note || !nb) return;
+    if (note.notebookId === notebookId && !note.isTrashed && !note.isArchived) return;
+    handleUpdateNote(noteId, { notebookId, isTrashed: false, isArchived: false });
+    setActionToast(`Nota movida para "${nb.name}".`);
+  }
+
+  function handleArchiveNote(noteId: string, archive: boolean) {
+    const note = vault.notes.find((n) => n.id === noteId);
+    if (!note) return;
+    handleUpdateNote(noteId, {
+      isArchived: archive,
+      isTrashed: false,
+      ...(archive ? { isPinned: false } : {}),
+    });
+    setActionToast(archive ? 'Nota arquivada.' : 'Nota restaurada do arquivo.');
+  }
+
+  function handleDropFavoriteNote(noteId: string) {
+    const note = vault.notes.find((n) => n.id === noteId);
+    if (!note) return;
+    if (note.isFavorite && !note.isTrashed) return;
+    handleUpdateNote(noteId, { isFavorite: true, isTrashed: false });
+    setActionToast('Nota adicionada às Favoritas!');
+  }
+
+  function handleDropArchiveNote(noteId: string) {
+    handleArchiveNote(noteId, true);
   }
 
   async function handleReorderNotes(orderedIds: string[]) {
@@ -2386,35 +2913,155 @@ export default function App() {
     setActionToast(`${imported.notes.length} nota(s) importada(s)!`);
   }
 
-  function handleSelectInternalNote(targetId: string) {
-    const target = vault.notes.find((n) => n.id === targetId);
-    if (!target) return;
-    if (target.isTrashed) {
-      setActiveView({ type: 'trash' });
-    } else if (target.isArchived) {
-      setActiveView({ type: 'archived' });
-    } else if (activeView.type !== 'all') {
-      const hiddenInCurrentView =
-        activeView.type === 'trash' ||
-        activeView.type === 'archived' ||
-        activeView.type === 'alltasks' ||
-        (activeView.type === 'inbox' &&
-          !((inboxNotebookId && target.notebookId === inboxNotebookId) || target.tags.includes('inbox'))) ||
-        (activeView.type === 'notebook' && target.notebookId !== activeView.notebookId) ||
-        (activeView.type === 'favorites' && !target.isFavorite) ||
-        (activeView.type === 'tasks' && !target.hasChecklist) ||
-        (activeView.type === 'due' && !target.dueDate) ||
-        (activeView.type === 'reminders' && !target.reminderAt) ||
-        (activeView.type === 'tag' && !target.tags.includes(activeView.tag));
-      if (hiddenInCurrentView) {
-        setActiveView({ type: 'all' });
+  function pushNavHistory(noteId: string) {
+    setNavHistory((prev) => {
+      const currentAtIdx = navIndex >= 0 && navIndex < prev.length ? prev[navIndex] : null;
+      if (currentAtIdx === noteId) return prev;
+      const base = navIndex >= 0 ? prev.slice(0, navIndex + 1) : prev;
+      const appended = [...base, noteId];
+      const trimmed = appended.length > 40 ? appended.slice(appended.length - 40) : appended;
+      setNavIndex(trimmed.length - 1);
+      return trimmed;
+    });
+  }
+
+  function handleOpenInNewTab(noteId: string) {
+    setOpenTabIds((prev) => {
+      if (prev.includes(noteId)) return prev;
+      const next = [...prev, noteId];
+      return next.length > 8 ? next.slice(next.length - 8) : next;
+    });
+    handleSelectInternalNote(noteId);
+  }
+
+  function handleCloseTab(tabId: string) {
+    const remaining = openTabIds.filter((id) => id !== tabId);
+    setOpenTabIds(remaining);
+    if (selectedNoteId !== tabId) return;
+    const closedIdx = openTabIds.indexOf(tabId);
+    const fallbackTabId =
+      remaining[Math.min(closedIdx, remaining.length - 1)] ||
+      filteredNotes.find((n) => n.id !== tabId)?.id ||
+      null;
+    if (fallbackTabId) {
+      handleSelectInternalNote(fallbackTabId);
+    } else {
+      setSelectedNoteId(null);
+      setIsEditing(false);
+    }
+  }
+
+  const canGoBack = useMemo(() => {
+    for (let i = navIndex - 1; i >= 0; i--) {
+      if (vault.notes.some((n) => n.id === navHistory[i])) return true;
+    }
+    return false;
+  }, [navHistory, navIndex, vault.notes]);
+
+  const canGoForward = useMemo(() => {
+    for (let i = navIndex + 1; i < navHistory.length; i++) {
+      if (vault.notes.some((n) => n.id === navHistory[i])) return true;
+    }
+    return false;
+  }, [navHistory, navIndex, vault.notes]);
+
+  function handleGoBack() {
+    for (let i = navIndex - 1; i >= 0; i--) {
+      const candidate = navHistory[i];
+      if (vault.notes.some((n) => n.id === candidate)) {
+        setNavIndex(i);
+        handleSelectInternalNote(candidate, { skipHistory: true });
+        return;
       }
     }
-    if (searchQuery) setSearchQuery('');
-    setQuickFilter('none');
-    setSelectedNoteId(targetId);
-    setIsEditing(false);
-    setMobileShowEditor(true);
+  }
+
+  function handleGoForward() {
+    for (let i = navIndex + 1; i < navHistory.length; i++) {
+      const candidate = navHistory[i];
+      if (vault.notes.some((n) => n.id === candidate)) {
+        setNavIndex(i);
+        handleSelectInternalNote(candidate, { skipHistory: true });
+        return;
+      }
+    }
+  }
+
+  function handleSelectInternalNote(targetId: string, opts?: { skipHistory?: boolean }) {
+    const target = vault.notes.find((n) => n.id === targetId);
+    if (!target) return;
+
+    const openTarget = () => {
+      if (target.isTrashed) {
+        setActiveView({ type: 'trash' });
+      } else if (target.isArchived) {
+        setActiveView({ type: 'archived' });
+      } else if (target.notebookId && privateNotebookIds.has(target.notebookId)) {
+        setActiveView({ type: 'notebook', notebookId: target.notebookId });
+      } else if (activeView.type !== 'all') {
+        const hiddenInCurrentView =
+          activeView.type === 'trash' ||
+          activeView.type === 'archived' ||
+          activeView.type === 'alltasks' ||
+          (activeView.type === 'inbox' &&
+            !((inboxNotebookId && target.notebookId === inboxNotebookId) || target.tags.includes('inbox'))) ||
+          (activeView.type === 'notebook' && target.notebookId !== activeView.notebookId) ||
+          (activeView.type === 'favorites' && !target.isFavorite) ||
+          (activeView.type === 'tasks' && !target.hasChecklist) ||
+          (activeView.type === 'due' && !target.dueDate) ||
+          (activeView.type === 'reminders' && !target.reminderAt) ||
+          (activeView.type === 'tag' && !target.tags.includes(activeView.tag));
+        if (hiddenInCurrentView) {
+          setActiveView({ type: 'all' });
+        }
+      }
+      if (searchQuery) setSearchQuery('');
+      setQuickFilter('none');
+      if (targetId !== selectedNoteId) {
+        setIsEditing(false);
+      }
+      setSelectedNoteId(targetId);
+      if (!opts?.skipHistory) {
+        pushNavHistory(targetId);
+      }
+      setMobileShowEditor(true);
+    };
+
+    const pinActive = hasPrivacyPin();
+    if (target.isTrashed && prefs.protectTrashWithPin && pinActive && !isTrashUnlocked) {
+      setPinChallenge({
+        title: 'Lixeira Protegida',
+        description: 'Digite seu PIN para abrir esta nota na Lixeira.',
+        onVerified: () => {
+          setIsTrashUnlocked(true);
+          openTarget();
+        },
+      });
+      return;
+    }
+
+    if (
+      !target.isTrashed &&
+      target.notebookId &&
+      privateNotebookIds.has(target.notebookId) &&
+      pinActive &&
+      !unlockedPrivateNotebooks.includes(target.notebookId)
+    ) {
+      const nb = vault.notebooks.find((b) => b.id === target.notebookId);
+      setPinChallenge({
+        title: nb ? `Caderno Privado: ${nb.name}` : 'Caderno Privado',
+        description: 'Digite seu PIN para abrir esta nota privada.',
+        onVerified: () => {
+          setUnlockedPrivateNotebooks((prev) =>
+            prev.includes(target.notebookId!) ? prev : [...prev, target.notebookId!]
+          );
+          openTarget();
+        },
+      });
+      return;
+    }
+
+    openTarget();
   }
 
   function handleToggleTaskInNote(noteId: string, checkboxIndex: number, nextChecked: boolean) {
@@ -2481,7 +3128,7 @@ export default function App() {
   }
 
   const dueReminders = useMemo(() => {
-    return vault.notes
+    return safeVisibleVaultNotes
       .filter((n) => {
         if (n.isTrashed || n.isArchived || !n.reminderAt) return false;
         const ts = new Date(n.reminderAt).getTime();
@@ -2490,7 +3137,25 @@ export default function App() {
         return !dismissedReminderKeys.includes(key);
       })
       .sort((a, b) => (a.reminderAt || '').localeCompare(b.reminderAt || ''));
-  }, [vault.notes, nowTick, dismissedReminderKeys]);
+  }, [safeVisibleVaultNotes, nowTick, dismissedReminderKeys]);
+
+  // Auto-clean expired Trash notes according to prefs.trashAutoEmptyDays
+  useEffect(() => {
+    const inWorkspace = Boolean(user) || localSessionAllowed;
+    if (!inWorkspace || isLoading || isPinLocked || prefs.trashAutoEmptyDays <= 0) return;
+    const expiredIds = vault.notes
+      .filter((n) => n.isTrashed && getDaysSince(n.updatedAt) >= prefs.trashAutoEmptyDays)
+      .map((n) => n.id);
+    if (expiredIds.length === 0) return;
+    const runKey = `${prefs.trashAutoEmptyDays}:${expiredIds.join(',')}`;
+    if (autoTrashRanKeyRef.current === runKey) return;
+    autoTrashRanKeyRef.current = runKey;
+    void deleteTrashIds(expiredIds).then(() => {
+      setActionToast(
+        `${expiredIds.length} nota(s) com mais de ${prefs.trashAutoEmptyDays} dias removida(s) da lixeira.`
+      );
+    });
+  }, [user, localSessionAllowed, isLoading, isPinLocked, prefs.trashAutoEmptyDays, vault.notes]);
 
   // Dispatch Web & Android PWA system notifications when scheduled reminders come due
   useEffect(() => {
@@ -2511,6 +3176,56 @@ export default function App() {
       });
     }
   }, [dueReminders, prefs.notificationsEnabled, isPinLocked, user, localSessionAllowed]);
+
+  // Execute queued PWA shortcut (?action=...) or Android Share Target payload (?share_title/text/url)
+  useEffect(() => {
+    if (!pendingUrlIntent) return;
+    const inWorkspace = Boolean(user) || localSessionAllowed;
+    if (!inWorkspace || isLoading || isPinLocked) return;
+
+    const intent = pendingUrlIntent;
+    setPendingUrlIntent(null);
+
+    if (intent.shareTitle || intent.shareText || intent.shareUrl) {
+      const now = new Date().toISOString();
+      void (async () => {
+        const targetNotebookId = inboxNotebookId || (await ensureTargetNotebookId(now));
+        if (!targetNotebookId) return;
+        const combinedBody = [intent.shareText, intent.shareUrl].filter(Boolean).join('\n\n');
+        const { html: cleanHtml, hasChecklist } = formatCaptureBodyToHtml(combinedBody, false);
+        const sharedNote: Note = {
+          id: `note-${crypto.randomUUID()}`,
+          notebookId: targetNotebookId,
+          title:
+            intent.shareTitle ||
+            (intent.shareUrl ? 'Link compartilhado' : 'Conteúdo compartilhado'),
+          contentHtml: cleanHtml,
+          contentText: htmlToPlainText(cleanHtml),
+          tags: ['compartilhado'],
+          isFavorite: false,
+          isTrashed: false,
+          hasChecklist,
+          orderIndex: getMinOrderIndex() - 10,
+          createdAt: now,
+          updatedAt: now,
+        };
+        await createAndPersistNote(sharedNote, true);
+        setActionToast('Conteúdo compartilhado salvo na Caixa de Entrada!');
+      })();
+      return;
+    }
+
+    if (intent.action === 'new-note') {
+      void handleCreateNote('blank');
+    } else if (intent.action === 'quick-capture') {
+      setIsQuickCaptureOpen(true);
+    } else if (intent.action === 'daily-note') {
+      void handleOpenDailyNote();
+    } else if (intent.action === 'tasks') {
+      setActiveView({ type: 'alltasks' });
+      setMobileShowEditor(false);
+    }
+  }, [pendingUrlIntent, user, localSessionAllowed, isLoading, isPinLocked, inboxNotebookId]);
 
   function handleSnoozeReminder(note: Note) {
     const next = new Date(Date.now() + 60 * 60 * 1000);
@@ -2557,6 +3272,12 @@ export default function App() {
 
   const quickCommands = useMemo<QuickCommandItem[]>(
     () => [
+      {
+        id: 'quick-capture',
+        label: 'Captura Rápida sem sair da nota (Alt+N)',
+        hint: 'Alt+N',
+        run: () => setIsQuickCaptureOpen(true),
+      },
       {
         id: 'new-note',
         label: 'Nova nota em branco',
@@ -2715,6 +3436,7 @@ export default function App() {
           setIsPinLocked(false);
         }}
         userEmail={rawUser?.email}
+        cloudSynced={hasCloudPin || Boolean(rawUser)}
         onSignOut={rawUser ? handleSignOut : undefined}
         canResetPin={pinRecoveryVerified}
         onResetPin={handleResetPinAfterRecovery}
@@ -2933,12 +3655,7 @@ export default function App() {
               authReady={authReady}
               onSignInGoogle={handleSignInGoogle}
               onSignOut={handleSignOut}
-              onSelectView={(view) => {
-                setActiveView(view);
-                setIsEditing(false);
-                setMobileShowEditor(false);
-                setKanbanShowEditor(false);
-              }}
+              onSelectView={requestSelectView}
               onCreateNote={handleCreateNote}
               onDeleteCustomTemplate={(id) => setCustomTemplates(deleteCustomTemplate(id))}
               onCreateFromClipboard={handleCreateFromClipboard}
@@ -2961,6 +3678,7 @@ export default function App() {
               onOpenAppearanceModal={() => setIsAppearanceOpen(true)}
               onOpenWhatsNewModal={() => setIsWhatsNewOpen(true)}
               onOpenDailyNote={handleOpenDailyNote}
+              onOpenQuickCapture={() => setIsQuickCaptureOpen(true)}
               onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
               onOpenKnowledgeGraph={() => setIsKnowledgeGraphOpen(true)}
               onOpenFlashcards={() => setIsFlashcardsOpen(true)}
@@ -2986,6 +3704,10 @@ export default function App() {
               }
               isOpenMobile={isMobileSidebarOpen}
               onCloseMobile={() => setIsMobileSidebarOpen(false)}
+              onDropMoveNoteToNotebook={handleMoveNoteToNotebook}
+              onDropFavoriteNote={handleDropFavoriteNote}
+              onDropArchiveNote={handleDropArchiveNote}
+              onDropTrashNote={handleMoveToTrash}
             />
             <div
               role="separator"
@@ -2998,12 +3720,13 @@ export default function App() {
 
         {activeView.type === 'alltasks' && !isFocusMode ? (
           <AllTasksPane
-            notes={vault.notes}
+            notes={safeVisibleVaultNotes}
             notebooks={vault.notebooks}
             onToggleTask={handleToggleTaskInNote}
             onOpenNote={(id) => {
               setActiveView({ type: 'tasks' });
               setSelectedNoteId(id);
+              pushNavHistory(id);
               setIsEditing(false);
               setMobileShowEditor(true);
             }}
@@ -3017,6 +3740,7 @@ export default function App() {
             onSelectNote={(id) => {
               if (id !== selectedNoteId) setIsEditing(false);
               setSelectedNoteId(id);
+              pushNavHistory(id);
               setMobileShowEditor(true);
               setKanbanShowEditor(true);
             }}
@@ -3068,6 +3792,7 @@ export default function App() {
                         setIsEditing(false);
                       }
                       setSelectedNoteId(id);
+                      pushNavHistory(id);
                       setMobileShowEditor(true);
                     }}
                     onToggleFavorite={handleToggleFavorite}
@@ -3091,6 +3816,11 @@ export default function App() {
                     isCurrentSearchSaved={isCurrentSearchSaved}
                     hasPin={hasPrivacyPin()}
                     onQuickLock={handleQuickLock}
+                    onOpenInNewTab={handleOpenInNewTab}
+                    onDuplicateNote={handleDuplicateNote}
+                    onMoveNoteToNotebook={handleMoveNoteToNotebook}
+                    onArchiveNote={handleArchiveNote}
+                    onDeleteForever={handleDeleteForever}
                     searchInputRef={searchInputRef}
                   />
                 </div>
@@ -3137,6 +3867,97 @@ export default function App() {
                 </div>
               )}
 
+              {!isFocusMode && (openTabIds.length > 0 || canGoBack || canGoForward) && (
+                <div className="hidden sm:flex items-center gap-1.5 px-2.5 h-9 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/75 shrink-0 print:hidden">
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={!canGoBack}
+                      onClick={handleGoBack}
+                      title="Nota anterior no histórico"
+                      aria-label="Voltar nota anterior"
+                      className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canGoForward}
+                      onClick={handleGoForward}
+                      title="Próxima nota no histórico"
+                      aria-label="Avançar nota"
+                      className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                    >
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <span
+                    aria-hidden="true"
+                    className="h-4 w-px bg-slate-200 dark:bg-slate-800 shrink-0"
+                  />
+
+                  <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto">
+                    {openTabIds.map((tabId) => {
+                      const tabNote = vault.notes.find((n) => n.id === tabId);
+                      if (!tabNote) return null;
+                      const isActiveTab = tabId === selectedNoteId;
+                      const tabCover = getNoteCoverTheme(tabNote.coverColor);
+                      return (
+                        <div
+                          key={tabId}
+                          onAuxClick={(e) => {
+                            if (e.button === 1) {
+                              e.preventDefault();
+                              handleCloseTab(tabId);
+                            }
+                          }}
+                          className={`group flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-md border text-xs max-w-[185px] min-w-[84px] shrink-0 whitespace-nowrap transition-colors ${
+                            isActiveTab
+                              ? 'bg-white dark:bg-slate-950 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-semibold shadow-2xs'
+                              : 'bg-transparent border-transparent text-slate-600 dark:text-slate-400 hover:bg-white/70 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleSelectInternalNote(tabId)}
+                            className="flex items-center gap-1.5 flex-1 min-w-0 text-left"
+                          >
+                            {tabNote.icon ? (
+                              <span className="text-xs leading-none shrink-0" aria-hidden="true">
+                                {tabNote.icon}
+                              </span>
+                            ) : tabCover ? (
+                              <span
+                                aria-hidden="true"
+                                className={`w-2 h-2 rounded-full shrink-0 ${tabCover.barClass}`}
+                              />
+                            ) : null}
+                            <span className="truncate">
+                              {tabNote.title.trim() || 'Nota sem título'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCloseTab(tabId);
+                            }}
+                            title="Fechar aba"
+                            aria-label={`Fechar aba ${tabNote.title.trim() || 'Nota'}`}
+                            className={`p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-800 dark:hover:text-white shrink-0 transition-opacity ${
+                              isActiveTab ? 'opacity-80' : 'opacity-0 group-hover:opacity-90'
+                            }`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <RichEditor
                 note={selectedNote}
                 allNotes={vault.notes}
@@ -3176,6 +3997,17 @@ export default function App() {
                 }}
                 hasPin={hasPrivacyPin()}
                 onQuickLock={handleQuickLock}
+                lockSignal={e2eeLockSignal}
+                onSaveConflictCopy={handleSaveConflictCopy}
+                cloudVersionsEnabled={Boolean(user)}
+                onLoadCloudVersions={(noteId) =>
+                  user ? listFirestoreNoteVersions(user.uid, noteId) : Promise.resolve([])
+                }
+                onSaveCloudVersionSnapshot={async (targetNote, snap) => {
+                  if (user) {
+                    await saveFirestoreNoteVersion(user.uid, targetNote, snap);
+                  }
+                }}
               />
             </div>
           </>
@@ -3261,7 +4093,7 @@ export default function App() {
       <TagManagerModal
         isOpen={isTagManagerOpen}
         onClose={() => setIsTagManagerOpen(false)}
-        notes={vault.notes}
+        notes={safeVisibleVaultNotes}
         onRenameTagGlobal={handleRenameTagGlobal}
         onDeleteTagGlobal={handleDeleteTagGlobal}
       />
@@ -3270,7 +4102,7 @@ export default function App() {
         isOpen={isInsightsOpen}
         initialTab={insightsTab}
         onClose={() => setIsInsightsOpen(false)}
-        vault={vault}
+        vault={{ ...vault, notes: safeVisibleVaultNotes }}
         onSelectNote={handleSelectInternalNote}
       />
 
@@ -3294,10 +4126,26 @@ export default function App() {
         onClose={() => setIsWhatsNewOpen(false)}
       />
 
+      <QuickCaptureModal
+        isOpen={isQuickCaptureOpen}
+        onClose={() => setIsQuickCaptureOpen(false)}
+        notebooks={vault.notebooks}
+        defaultNotebookId={inboxNotebookId || vault.notebooks[0]?.id || ''}
+        activeNoteTitle={
+          selectedNote &&
+          !selectedNote.isTrashed &&
+          !isNoteEncryptedHtml(selectedNote.contentHtml)
+            ? selectedNote.title
+            : null
+        }
+        onSaveNewNote={handleQuickCaptureNewNote}
+        onAppendToCurrentNote={handleQuickCaptureAppendToCurrent}
+      />
+
       <CommandPaletteModal
         isOpen={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
-        notes={vault.notes}
+        notes={safeVisibleVaultNotes}
         notebooks={vault.notebooks}
         commands={quickCommands}
         onSelectNote={(id) => {
@@ -3306,12 +4154,7 @@ export default function App() {
             setKanbanShowEditor(true);
           }
         }}
-        onSelectView={(view) => {
-          setActiveView(view);
-          setIsEditing(false);
-          setMobileShowEditor(false);
-          setKanbanShowEditor(false);
-        }}
+        onSelectView={requestSelectView}
       />
 
       <PresentationModal
@@ -3322,7 +4165,7 @@ export default function App() {
       <KnowledgeGraphModal
         isOpen={isKnowledgeGraphOpen}
         onClose={() => setIsKnowledgeGraphOpen(false)}
-        notes={vault.notes}
+        notes={safeVisibleVaultNotes}
         notebooks={vault.notebooks}
         selectedNoteId={selectedNoteId}
         onSelectNote={(id) => {
@@ -3336,7 +4179,7 @@ export default function App() {
       <FlashcardsModal
         isOpen={isFlashcardsOpen}
         onClose={() => setIsFlashcardsOpen(false)}
-        notes={vault.notes}
+        notes={safeVisibleVaultNotes}
         notebooks={vault.notebooks}
         selectedNote={selectedNote}
         onOpenNote={(id) => {
@@ -3427,6 +4270,18 @@ export default function App() {
         </div>
       )}
 
+      <PinChallengeModal
+        isOpen={Boolean(pinChallenge)}
+        title={pinChallenge?.title || 'Protegido por PIN'}
+        description={pinChallenge?.description || 'Digite seu PIN para continuar.'}
+        onSuccess={() => {
+          const cb = pinChallenge?.onVerified;
+          setPinChallenge(null);
+          cb?.();
+        }}
+        onClose={() => setPinChallenge(null)}
+      />
+
       {isPinLocked && (
         <PinLockScreen
           onUnlock={() => {
@@ -3434,6 +4289,7 @@ export default function App() {
             setIsPinLocked(false);
           }}
           userEmail={user?.email}
+          cloudSynced={hasCloudPin || Boolean(user)}
           onSignOut={user ? handleSignOut : undefined}
           canResetPin={pinRecoveryVerified}
           onResetPin={handleResetPinAfterRecovery}

@@ -200,6 +200,24 @@ function normalizeNoteInput(raw: Record<string, unknown>, existing?: Note): Note
       ? null
       : existing?.bgColor ?? null;
 
+  const coverRaw =
+    raw.coverColor === 'emerald' ||
+    raw.coverColor === 'sky' ||
+    raw.coverColor === 'amber' ||
+    raw.coverColor === 'violet' ||
+    raw.coverColor === 'rose' ||
+    raw.coverColor === 'slate'
+      ? raw.coverColor
+      : raw.coverColor === null
+      ? null
+      : existing?.coverColor ?? null;
+  const iconRaw =
+    typeof raw.icon === 'string'
+      ? raw.icon.trim().slice(0, 16) || null
+      : raw.icon === null
+      ? null
+      : existing?.icon ?? null;
+
   return {
     id: sanitizeString(raw.id, 100, existing?.id ?? crypto.randomUUID()),
     notebookId: sanitizeString(raw.notebookId, 100, existing?.notebookId ?? 'nb-pessoal'),
@@ -220,6 +238,8 @@ function normalizeNoteInput(raw: Record<string, unknown>, existing?: Note): Note
     priority: prioRaw,
     wordGoal: wordGoalRaw,
     bgColor: bgRaw,
+    icon: iconRaw,
+    coverColor: coverRaw,
     createdAt: sanitizeString(raw.createdAt, 60, existing?.createdAt ?? now),
     updatedAt: sanitizeString(raw.updatedAt, 60, now),
   };

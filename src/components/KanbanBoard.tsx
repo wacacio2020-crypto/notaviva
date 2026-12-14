@@ -3,6 +3,7 @@ import React, { useMemo, useState } from 'react';
 import type { Note, Notebook, NotePriority } from '../types';
 import { formatShortDate } from '../utils/noteHelpers';
 import type { ListViewLayout } from '../utils/userPrefs';
+import { getNoteCoverTheme } from './EditorToolsModals';
 
 export type KanbanGroupMode = 'priority' | 'status';
 
@@ -263,6 +264,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                     col.items.map((note) => {
                       const nb = notebookMap.get(note.notebookId);
                       const isSel = note.id === selectedNoteId;
+                      const coverTheme = getNoteCoverTheme(note.coverColor);
                       return (
                         <div
                           key={note.id}
@@ -270,6 +272,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                           onDragStart={(e) => {
                             setDraggedId(note.id);
                             e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('application/x-notaviva-note', note.id);
                             e.dataTransfer.setData('text/plain', note.id);
                           }}
                           onDragEnd={() => {
@@ -277,21 +280,34 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                             setDropColKey(null);
                           }}
                           onClick={() => onSelectNote(note.id)}
-                          className={`group rounded-lg border p-3 cursor-pointer transition-all shadow-xs ${
+                          className={`group relative overflow-hidden rounded-lg border p-3 cursor-pointer transition-all shadow-xs ${
+                            coverTheme ? 'pt-3.5' : ''
+                          } ${
                             isSel
                               ? 'bg-emerald-100 dark:bg-emerald-900/75 border-emerald-500 dark:border-emerald-400 ring-1 ring-emerald-500/65 dark:ring-emerald-400/75'
                               : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-emerald-700'
                           } ${draggedId === note.id ? 'opacity-50' : ''}`}
                         >
+                          {coverTheme && (
+                            <div
+                              aria-hidden="true"
+                              className={`absolute top-0 inset-x-0 h-1 ${coverTheme.barClass}`}
+                            />
+                          )}
                           <div className="flex items-start justify-between gap-2 mb-1">
                             <h3
-                              className={`text-sm font-semibold line-clamp-2 ${
+                              className={`text-sm font-semibold line-clamp-2 flex items-start gap-1.5 ${
                                 isSel
                                   ? 'text-emerald-950 dark:text-white'
                                   : 'text-slate-900 dark:text-slate-100'
                               }`}
                             >
-                              {note.title.trim() || 'Nota sem título'}
+                              {note.icon && (
+                                <span className="shrink-0 leading-snug" aria-hidden="true">
+                                  {note.icon}
+                                </span>
+                              )}
+                              <span>{note.title.trim() || 'Nota sem título'}</span>
                             </h3>
                             <div className="flex items-center gap-1 shrink-0">
                               {note.isPinned && (
