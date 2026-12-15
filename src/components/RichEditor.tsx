@@ -101,6 +101,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Note, Notebook, NotePriority, NoteRecurrence } from '../types';
+import type { MediaReaderTarget } from '../utils/documentReader';
 import { sendNoteByEmail } from '../utils/emailExport';
 import {
   hasBiometricEnrollment,
@@ -236,6 +237,7 @@ interface RichEditorProps {
   onOpenPresentation: () => void;
   onOpenEncryptModal: (mode: 'encrypt' | 'remove', note: Note, currentPlainHtml: string) => void;
   onOpenFloatingNote?: (noteId: string) => void;
+  onOpenMediaReader?: (target: MediaReaderTarget) => void;
   onMobileBack: () => void;
   hasPin?: boolean;
   onQuickLock?: () => void;
@@ -346,6 +348,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   onOpenPresentation,
   onOpenEncryptModal,
   onOpenFloatingNote,
+  onOpenMediaReader,
   onMobileBack,
   hasPin = false,
   onQuickLock,
@@ -2410,6 +2413,15 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         const dlUrl = anchorEl.getAttribute('href') || '';
         const dlName = anchorEl.getAttribute('download') || 'anexo';
         if (dlUrl) {
+          if (onOpenMediaReader && note) {
+            onOpenMediaReader({
+              label: dlName,
+              src: dlUrl,
+              noteId: note.id,
+              noteTitle: note.title.trim() || 'Nota sem título',
+            });
+            return;
+          }
           const link = document.createElement('a');
           link.href = dlUrl;
           link.download = dlName;
@@ -2808,10 +2820,22 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   function insertAttachmentFile(file: File) {
     if (!canEdit) return;
     if (file.type === 'text/html' || file.type === 'image/svg+xml' || /\.(html?|svg)$/i.test(file.name)) {
-      setEditorError('Por segurança, anexe arquivos PDF, documentos ou texto (.pdf, .txt, .csv, .md, .json, .docx).');
+      setEditorError('Por segurança, anexe arquivos ODF (.odt, .ods, .odp), PDF, documentos (.docx, .xlsx, .txt, .md, .csv) ou áudio/vídeo.');
       return;
     }
     if (file.size > 160 * 1024) {
+      if (onOpenMediaReader) {
+        const objectUrl = URL.createObjectURL(file);
+        onOpenMediaReader({
+          label: file.name,
+          src: objectUrl,
+          mimeType: file.type || undefined,
+          sizeBytes: file.size,
+          file,
+        });
+        setEditorError('Arquivo acima de 160 KB aberto diretamente no Leitor Embutido (arquivos grandes não são anexados ao cofre na nuvem).');
+        return;
+      }
       setEditorError('Arquivo muito grande para anexo direto na nota (limite seguro de 160 KB).');
       return;
     }
@@ -3893,7 +3917,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
           <ToolbarBtn onClick={() => setShowDrawingModal(true)} title="Desenhar à mão livre">
             <PenTool className="w-4 h-4" />
           </ToolbarBtn>
-          <ToolbarBtn onClick={() => attachmentInputRef.current?.click()} title="Anexar arquivo (PDF, doc, txt)">
+          <ToolbarBtn onClick={() => attachmentInputRef.current?.click()} title="Anexar ou abrir no leitor (ODF, PDF, DOC, mídia)">
             <Paperclip className="w-4 h-4" />
           </ToolbarBtn>
 
@@ -4056,7 +4080,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
           <input
             ref={attachmentInputRef}
             type="file"
-            accept=".pdf,.txt,.md,.csv,.json,.doc,.docx,.xls,.xlsx,.zip,application/pdf,text/plain,text/csv"
+            accept=".odt,.ods,.odp,.pdf,.txt,.md,.csv,.json,.doc,.docx,.xls,.xlsx,.zip,.mp3,.wav,.ogg,.mp4,.webm,application/pdf,text/plain,text/csv"
             onChange={handleFileAttachmentUpload}
             className="hidden"
           />

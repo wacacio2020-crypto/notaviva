@@ -2,23 +2,27 @@ import {
   AudioLines,
   Download,
   ExternalLink,
+  Eye,
   FileText,
+  Film,
   FolderOpen,
   Image as ImageIcon,
   Paperclip,
   Search,
+  Upload,
   X,
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import type { Note } from '../types';
+import type { MediaReaderTarget } from '../utils/documentReader';
 import { isNoteEncryptedHtml } from '../utils/noteCrypto';
 import { formatShortDate } from '../utils/noteHelpers';
 
-type MediaCategory = 'all' | 'image' | 'audio' | 'file';
+type MediaCategory = 'all' | 'image' | 'audio' | 'video' | 'file';
 
 interface MediaItem {
   id: string;
-  kind: 'image' | 'audio' | 'file';
+  kind: 'image' | 'audio' | 'video' | 'file';
   src: string;
   label: string;
   noteId: string;
@@ -32,6 +36,8 @@ interface MediaGalleryModalProps {
   onClose: () => void;
   notes: Note[];
   onSelectNote: (noteId: string) => void;
+  onOpenReader?: (target: MediaReaderTarget) => void;
+  onOpenStandaloneReader?: () => void;
 }
 
 export const MediaGalleryModal: React.FC<MediaGalleryModalProps> = ({
@@ -39,6 +45,8 @@ export const MediaGalleryModal: React.FC<MediaGalleryModalProps> = ({
   onClose,
   notes,
   onSelectNote,
+  onOpenReader,
+  onOpenStandaloneReader,
 }) => {
   const [category, setCategory] = useState<MediaCategory>('all');
   const [search, setSearch] = useState('');
@@ -57,6 +65,7 @@ export const MediaGalleryModal: React.FC<MediaGalleryModalProps> = ({
       if (
         !html.includes('<img') &&
         !html.includes('<audio') &&
+        !html.includes('<video') &&
         !html.includes('nv-attachment')
       ) {
         continue;
@@ -101,6 +110,23 @@ export const MediaGalleryModal: React.FC<MediaGalleryModalProps> = ({
         });
       });
 
+      doc.querySelectorAll('video').forEach((video, idx) => {
+        const src =
+          (video.getAttribute('src') || '').trim() ||
+          (video.querySelector('source')?.getAttribute('src') || '').trim();
+        if (!src || (!src.startsWith('data:video/') && !/^https?:\/\//i.test(src))) return;
+        collected.push({
+          id: `${note.id}-vid-${idx}`,
+          kind: 'video',
+          src,
+          label: `Vídeo ${idx + 1}`,
+          noteId: note.id,
+          noteTitle,
+          noteIcon: note.icon,
+          updatedAt: note.updatedAt,
+        });
+      });
+
       doc.querySelectorAll('a.nv-attachment').forEach((anchor, idx) => {
         const href = (anchor.getAttribute('href') || '').trim();
         if (!href) return;
@@ -127,13 +153,15 @@ export const MediaGalleryModal: React.FC<MediaGalleryModalProps> = ({
   const counts = useMemo(() => {
     let image = 0;
     let audio = 0;
+    let video = 0;
     let file = 0;
     for (const item of allItems) {
       if (item.kind === 'image') image += 1;
       else if (item.kind === 'audio') audio += 1;
+      else if (item.kind === 'video') video += 1;
       else file += 1;
     }
-    return { all: allItems.length, image, audio, file };
+    return { all: allItems.length, image, audio, video, file };
   }, [allItems]);
 
   const filteredItems = useMemo(() => {
@@ -164,6 +192,19 @@ export const MediaGalleryModal: React.FC<MediaGalleryModalProps> = ({
     a.remove();
   }
 
+  function handleOpenInReader(item: MediaItem) {
+    if (onOpenReader) {
+      onOpenReader({
+        label: item.label,
+        src: item.src,
+        noteId: item.noteId,
+        noteTitle: item.noteTitle,
+      });
+    } else if (item.kind === 'image') {
+      setLightboxItem(item);
+    }
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/65 backdrop-blur-[2px]"
@@ -187,18 +228,30 @@ export const MediaGalleryModal: React.FC<MediaGalleryModalProps> = ({
                 Galeria Central de Mídias & Anexos
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Todas as imagens, gravações de áudio e documentos anexados nas suas notas
+                Imagens, áudios, vídeos e documentos (ODF, PDF, DOCX, XLSX) nas suas notas
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar galeria de mídias"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenStandaloneReader && (
+              <button
+                type="button"
+                onClick={onOpenStandaloneReader}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap transition-colors"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Abrir arquivo / ODF</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar galeria de mídias"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Controls */}
@@ -209,7 +262,8 @@ export const MediaGalleryModal: React.FC<MediaGalleryModalProps> = ({
                 { id: 'all', label: `Tudo (${counts.all})`, icon: null },
                 { id: 'image', label: `Imagens (${counts.image})`, icon: ImageIcon },
                 { id: 'audio', label: `Áudios (${counts.audio})`, icon: AudioLines },
-                { id: 'file', label: `Arquivos (${counts.file})`, icon: Paperclip },
+                { id: 'video', label: `Vídeos (${counts.video})`, icon: Film },
+                { id: 'file', label: `Documentos (${counts.file})`, icon: Paperclip },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -257,14 +311,24 @@ export const MediaGalleryModal: React.FC<MediaGalleryModalProps> = ({
         {/* Grid Body */}
         <div className="flex-1 overflow-y-auto p-5">
           {filteredItems.length === 0 ? (
-            <div className="py-14 text-center space-y-2 text-xs text-slate-500 dark:text-slate-400">
+            <div className="py-14 text-center space-y-3 text-xs text-slate-500 dark:text-slate-400">
               <ImageIcon className="w-9 h-9 mx-auto opacity-40" />
               <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-                Nenhuma mídia ou anexo encontrado.
+                Nenhuma mídia ou anexo encontrado nas notas.
               </p>
-              <p>
-                Adicione fotos, áudios gravados ou arquivos nas suas notas e eles aparecerão organizados aqui.
+              <p className="max-w-md mx-auto">
+                Adicione fotos, áudios, vídeos ou anexos (.odt, .ods, .odp, .pdf, .docx) nas notas ou abra qualquer arquivo diretamente pelo leitor embutido.
               </p>
+              {onOpenStandaloneReader && (
+                <button
+                  type="button"
+                  onClick={onOpenStandaloneReader}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Abrir arquivo no leitor ODF & mídias</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
@@ -276,9 +340,9 @@ export const MediaGalleryModal: React.FC<MediaGalleryModalProps> = ({
                   {item.kind === 'image' ? (
                     <button
                       type="button"
-                      onClick={() => setLightboxItem(item)}
+                      onClick={() => handleOpenInReader(item)}
                       className="h-40 w-full bg-slate-100 dark:bg-slate-900 overflow-hidden flex items-center justify-center group"
-                      title="Ampliar imagem"
+                      title="Abrir imagem no leitor"
                     >
                       <img
                         src={item.src}
@@ -295,25 +359,40 @@ export const MediaGalleryModal: React.FC<MediaGalleryModalProps> = ({
                       </div>
                       <audio controls preload="metadata" src={item.src} className="w-full h-9" />
                     </div>
+                  ) : item.kind === 'video' ? (
+                    <div className="bg-black border-b border-slate-100 dark:border-slate-800">
+                      <video
+                        controls
+                        playsInline
+                        preload="metadata"
+                        src={item.src}
+                        className="w-full h-40 object-contain"
+                      />
+                    </div>
                   ) : (
-                    <div className="p-3.5 bg-slate-50 dark:bg-slate-900/80 flex items-center gap-2.5 border-b border-slate-100 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenInReader(item)}
+                      className="p-3.5 text-left bg-slate-50 dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800/80 flex items-center gap-2.5 border-b border-slate-100 dark:border-slate-800 transition-colors"
+                      title="Abrir documento no leitor embutido"
+                    >
                       <div className="w-9 h-9 rounded-lg bg-emerald-600/12 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
                         <FileText className="w-4 h-4" />
                       </div>
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
                           {item.label}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Arquivo anexado
+                        <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                          Clique para ler no leitor embutido
                         </div>
                       </div>
-                    </div>
+                    </button>
                   )}
 
                   <div className="p-3 space-y-2">
                     <div className="min-w-0">
-                      {item.kind === 'image' && (
+                      {(item.kind === 'image' || item.kind === 'video') && (
                         <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate mb-0.5">
                           {item.label}
                         </div>
@@ -335,21 +414,32 @@ export const MediaGalleryModal: React.FC<MediaGalleryModalProps> = ({
                           onClose();
                           onSelectNote(item.noteId);
                         }}
-                        className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                        className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
                       >
-                        <span>Abrir nota</span>
+                        <span>Nota</span>
                         <ExternalLink className="w-3 h-3" />
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => triggerDownload(item)}
-                        title="Baixar mídia ou arquivo"
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium"
-                      >
-                        <Download className="w-3 h-3" />
-                        <span>Baixar</span>
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenInReader(item)}
+                          title="Abrir no leitor embutido"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300 text-[11px] font-medium whitespace-nowrap"
+                        >
+                          <Eye className="w-3 h-3" />
+                          <span>Ler</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => triggerDownload(item)}
+                          title="Baixar mídia ou arquivo"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium whitespace-nowrap"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>Baixar</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>

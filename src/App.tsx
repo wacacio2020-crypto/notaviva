@@ -27,6 +27,7 @@ import {
 } from './components/EntryAndWelcomeScreens';
 import { KanbanBoard, type KanbanStatusKey } from './components/KanbanBoard';
 import { MediaGalleryModal } from './components/MediaGalleryModal';
+import { MediaReaderModal } from './components/MediaReaderModal';
 import { NoteListPane, type QuickSearchFilter } from './components/NoteListPane';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import {
@@ -85,6 +86,7 @@ import {
   unlockBiometricLoginCredentials,
   verifyBiometrics,
 } from './utils/biometrics';
+import type { MediaReaderTarget } from './utils/documentReader';
 import {
   type EmailBackupSchedule,
   getLocalDateKey,
@@ -285,6 +287,10 @@ export default function App() {
   const [isAppearanceOpen, setIsAppearanceOpen] = useState(false);
   const [isThemePickerOpen, setIsThemePickerOpen] = useState(false);
   const [isMediaGalleryOpen, setIsMediaGalleryOpen] = useState(false);
+  const [mediaReaderState, setMediaReaderState] = useState<{
+    isOpen: boolean;
+    target: MediaReaderTarget | null;
+  }>({ isOpen: false, target: null });
   const [isWhatsNewOpen, setIsWhatsNewOpen] = useState(false);
   const [isFlashcardsOpen, setIsFlashcardsOpen] = useState(false);
   const [floatingNoteId, setFloatingNoteId] = useState<string | null>(null);
@@ -2750,6 +2756,54 @@ export default function App() {
     setActionToast(`Tema "${theme.name}" aplicado.`);
   }
 
+  function handleOpenMediaReader(target: MediaReaderTarget | null) {
+    setMediaReaderState({ isOpen: true, target });
+  }
+
+  function handleCloseMediaReader() {
+    setMediaReaderState((prev) => {
+      if (prev.target?.src.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(prev.target.src);
+        } catch {
+          // ignore
+        }
+      }
+      return { isOpen: false, target: null };
+    });
+  }
+
+  async function handleCreateNoteFromDocument(payload: {
+    title: string;
+    contentHtml: string;
+    contentText: string;
+  }) {
+    const now = new Date().toISOString();
+    const targetNotebookId = await ensureTargetNotebookId(now);
+    if (!targetNotebookId) return;
+    const cleanHtml = sanitizeHtml(payload.contentHtml).slice(0, 235000);
+    const cleanText = (payload.contentText || htmlToPlainText(cleanHtml)).slice(0, 140000);
+
+    await createAndPersistNote(
+      {
+        id: `note-${crypto.randomUUID()}`,
+        notebookId: targetNotebookId,
+        title: payload.title.slice(0, 240) || 'Documento importado',
+        contentHtml: cleanHtml || '<p></p>',
+        contentText: cleanText,
+        tags: ['documento'],
+        isFavorite: false,
+        isTrashed: false,
+        hasChecklist: false,
+        orderIndex: getMinOrderIndex() - 10,
+        createdAt: now,
+        updatedAt: now,
+      },
+      true
+    );
+    setActionToast('Nota criada a partir do documento no leitor!');
+  }
+
   async function handleDuplicateNote(sourceId: string) {
     const source = vault.notes.find((n) => n.id === sourceId);
     if (!source) return;
@@ -3469,8 +3523,14 @@ export default function App() {
       {
         id: 'media-gallery',
         label: 'Abrir Galeria Central de Mídias & Anexos',
-        hint: 'Imagens, áudios e anexos',
+        hint: 'Imagens, áudios, vídeos e anexos',
         run: () => setIsMediaGalleryOpen(true),
+      },
+      {
+        id: 'media-reader',
+        label: 'Abrir Leitor Embutido (ODF, PDF, DOCX, Áudio, Vídeo)',
+        hint: '.odt / .ods / .odp / .pdf',
+        run: () => handleOpenMediaReader(null),
       },
       {
         id: 'toggle-theme',
@@ -4155,6 +4215,7 @@ export default function App() {
                   setEncryptModalTarget({ mode, note: targetNote, currentPlainHtml })
                 }
                 onOpenFloatingNote={(id) => setFloatingNoteId(id)}
+                onOpenMediaReader={(target) => handleOpenMediaReader(target)}
                 onMobileBack={() => {
                   setIsFocusMode(false);
                   setMobileShowEditor(false);
@@ -4305,6 +4366,25 @@ export default function App() {
             setKanbanShowEditor(true);
           }
         }}
+        onOpenReader={(target) => handleOpenMediaReader(target)}
+        onOpenStandaloneReader={() => handleOpenMediaReader(null)}
+      />
+
+      <MediaReaderModal
+        isOpen={mediaReaderState.isOpen}
+        target={mediaReaderState.target}
+        onClose={handleCloseMediaReader}
+        onChangeTarget={(nextTarget) =>
+          setMediaReaderState({ isOpen: true, target: nextTarget })
+        }
+        onSelectNote={(id) => {
+          setIsMediaGalleryOpen(false);
+          handleSelectInternalNote(id);
+          if (prefs.viewLayout === 'kanban') {
+            setKanbanShowEditor(true);
+          }
+        }}
+        onCreateNoteFromDocument={handleCreateNoteFromDocument}
       />
 
       <WhatsNewModal

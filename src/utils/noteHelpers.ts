@@ -54,15 +54,15 @@ export function sanitizeHtml(dirty: string): string {
     ALLOWED_TAGS: [
       'h1', 'h2', 'h3', 'h4', 'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's',
       'strike', 'del', 'mark', 'sub', 'sup', 'ul', 'ol', 'li', 'blockquote',
-      'pre', 'code', 'hr', 'a', 'img', 'audio', 'source', 'div', 'span', 'input',
+      'pre', 'code', 'hr', 'a', 'img', 'audio', 'video', 'source', 'div', 'span', 'input',
       'details', 'summary', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
     ],
     ALLOWED_ATTR: [
       'href', 'target', 'rel', 'download', 'src', 'alt', 'class', 'type', 'checked', 'controls',
-      'data-checked', 'open', 'style', 'align', 'colspan', 'rowspan',
+      'playsinline', 'poster', 'data-checked', 'open', 'style', 'align', 'colspan', 'rowspan',
     ],
     ALLOWED_URI_REGEXP:
-      /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|#nv-note:|data:(?:image\/(?:png|jpeg|jpg|gif|webp)|audio\/(?:webm|ogg|mp4|mpeg|wav)|application\/(?:pdf|json|zip|msword|vnd\.[^\s;,]+|octet-stream)|text\/(?:plain|csv|markdown))|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
+      /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|#nv-note:|data:(?:image\/(?:png|jpeg|jpg|gif|webp)|audio\/(?:webm|ogg|mp4|mpeg|wav)|video\/(?:mp4|webm|ogg)|application\/(?:pdf|json|zip|msword|vnd\.oasis\.opendocument\.[a-z-]+|vnd\.[^\s;,]+|octet-stream)|text\/(?:plain|csv|markdown))|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
     ALLOW_DATA_ATTR: true,
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
     FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],

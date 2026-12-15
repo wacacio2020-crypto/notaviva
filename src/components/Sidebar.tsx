@@ -1221,8 +1221,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onOpenMediaGallery();
                   onCloseMobile();
                 }}
-                title="Galeria Central de Mídias & Anexos"
-                aria-label="Galeria de Mídias e Anexos"
+                title="Galeria & Leitor de Mídias (ODF, PDF, Áudio, Vídeo)"
+                aria-label="Galeria e Leitor de Mídias"
                 className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
