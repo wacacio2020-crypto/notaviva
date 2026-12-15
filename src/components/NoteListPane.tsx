@@ -94,6 +94,9 @@ interface NoteListPaneProps {
   onMoveNoteToNotebook?: (id: string, notebookId: string) => void;
   onArchiveNote?: (id: string, archive: boolean) => void;
   onDeleteForever?: (id: string) => void;
+  selectedTags?: string[];
+  onToggleMultiTag?: (tag: string) => void;
+  onClearSelectedTags?: () => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
 }
 
@@ -143,6 +146,9 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   onMoveNoteToNotebook,
   onArchiveNote,
   onDeleteForever,
+  selectedTags = [],
+  onToggleMultiTag,
+  onClearSelectedTags,
   searchInputRef,
 }) => {
   const [draggedNoteId, setDraggedNoteId] = useState<string | null>(null);
@@ -249,6 +255,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   else if (activeView.type === 'recent') viewTitle = 'Recentes';
   else if (activeView.type === 'archived') viewTitle = 'Arquivo';
   else if (activeView.type === 'trash') viewTitle = 'Lixeira';
+  else if (selectedTags.length > 0) viewTitle = selectedTags.map((t) => `#${t}`).join(' + ');
   else if (activeView.type === 'tag') viewTitle = `#${activeView.tag}`;
   else if (activeView.type === 'notebook') {
     viewTitle = notebookMap.get(activeView.notebookId)?.name || 'Caderno';
@@ -357,7 +364,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
           setFileDropActive(false);
         }
       }}
-      className={`relative flex flex-col h-full shrink-0 bg-white dark:bg-slate-950 border-r-0 md:border-r border-slate-200 dark:border-slate-800 ${
+      className={`nv-pane-list relative flex flex-col h-full shrink-0 bg-white dark:bg-slate-950 border-r-0 md:border-r border-slate-200 dark:border-slate-800 ${
         isGridMode ? 'w-full md:w-[460px] lg:w-[540px]' : 'nv-responsive-list'
       }`}
     >
@@ -549,6 +556,34 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
               </div>
             </div>
           )}
+
+        {/* Multi-Tag Combined AND Filter Bar */}
+        {selectedTags.length > 0 && activeView.type !== 'trash' && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="text-slate-500 dark:text-slate-400 font-semibold">Tags (E):</span>
+            {selectedTags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => onToggleMultiTag?.(tag)}
+                title={`Remover #${tag}`}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-400 text-emerald-800 dark:bg-emerald-950/60 dark:border-emerald-700 dark:text-emerald-300 font-semibold"
+              >
+                <span>#{tag}</span>
+                <X className="w-3 h-3" />
+              </button>
+            ))}
+            {onClearSelectedTags && (
+              <button
+                type="button"
+                onClick={onClearSelectedTags}
+                className="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 underline ml-1"
+              >
+                Limpar
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Quick Search Filter Chips */}
         {activeView.type !== 'trash' && !simpleMode && (

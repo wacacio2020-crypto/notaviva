@@ -147,7 +147,7 @@ service cloud.firestore {
           'notificationsEnabled', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerId', 'themeMode', 'accentColor', 'listDensity', 'privacyBlur',
+          'id', 'ownerId', 'themeMode', 'accentColor', 'colorTheme', 'listDensity', 'privacyBlur',
           'autoPrivacyCurtain', 'viewLayout', 'simpleMode', 'compactToolbar',
           'autoLockMinutes', 'trashAutoEmptyDays', 'protectTrashWithPin',
           'editorFontFamily', 'editorLineHeight', 'spellcheck',
@@ -160,6 +160,7 @@ service cloud.firestore {
         && isValidId(data.ownerId)
         && data.themeMode is string && data.themeMode.size() <= 16 && data.themeMode.matches('^(light|dark|sepia|contrast)$')
         && data.accentColor is string && data.accentColor.size() <= 16 && data.accentColor.matches('^(emerald|blue|violet|amber|slate)$')
+        && (!('colorTheme' in data) || data.colorTheme == null || (data.colorTheme is string && data.colorTheme.size() >= 1 && data.colorTheme.size() <= 32 && data.colorTheme.matches('^[a-z0-9\\-]+$')))
         && data.listDensity is string && data.listDensity.size() <= 16 && data.listDensity.matches('^(detailed|compact)$')
         && data.privacyBlur is bool
         && data.autoPrivacyCurtain is bool
@@ -305,7 +306,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'themeMode', 'accentColor', 'listDensity', 'privacyBlur',
+          'themeMode', 'accentColor', 'colorTheme', 'listDensity', 'privacyBlur',
           'autoPrivacyCurtain', 'viewLayout', 'simpleMode', 'compactToolbar',
           'autoLockMinutes', 'trashAutoEmptyDays', 'protectTrashWithPin',
           'editorFontFamily', 'editorLineHeight', 'spellcheck',

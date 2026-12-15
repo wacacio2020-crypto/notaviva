@@ -82,6 +82,7 @@ import {
   ShieldCheck,
   Sigma,
   Smile,
+  Sparkles,
   Square,
   Star,
   Strikethrough,
@@ -132,6 +133,7 @@ import {
   sanitizeHtml,
 } from '../utils/noteHelpers';
 import { parseSearchQuery } from '../utils/searchParser';
+import { computeWordDiff } from '../utils/textDiff';
 import type { EditorFontFamily, EditorLineHeight } from '../utils/userPrefs';
 import {
   CompareNotesModal,
@@ -364,6 +366,8 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const lastCloudVersionSyncRef = useRef<Record<string, number>>({});
   const selectedImgRef = useRef<HTMLImageElement | null>(null);
   const activeTodoRowRef = useRef<HTMLElement | null>(null);
+  const activeTableRef = useRef<HTMLTableElement | null>(null);
+  const activeTableCellRef = useRef<HTMLTableCellElement | null>(null);
   const hoveredPreRef = useRef<HTMLPreElement | null>(null);
   const speechRecRef = useRef<{ stop: () => void } | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -390,8 +394,18 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const [versionsLoading, setVersionsLoading] = useState(false);
   const [savingVersionNow, setSavingVersionNow] = useState(false);
   const [previewVersionId, setPreviewVersionId] = useState<string | null>(null);
+  const [diffVersionId, setDiffVersionId] = useState<string | null>(null);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [selectionStats, setSelectionStats] = useState<{ words: number; chars: number } | null>(null);
+  const [selectionBubble, setSelectionBubble] = useState<{ top: number; left: number } | null>(null);
+  const [tableToolbarPos, setTableToolbarPos] = useState<{
+    top: number;
+    left: number;
+    rowIndex: number;
+    colIndex: number;
+    rowCount: number;
+    colCount: number;
+  } | null>(null);
   const [currentBlockLabel, setCurrentBlockLabel] = useState('P');
   const [selectedImgWidth, setSelectedImgWidth] = useState<string | null>(null);
   const [activeTodoText, setActiveTodoText] = useState<string | null>(null);
@@ -736,18 +750,34 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     };
   }, [note?.id, decryptedSessionMap, onSetEditing]);
 
-  // Track text selection stats, active block format & checklist context
+  const isNoteEncrypted = note ? isNoteEncryptedHtml(note.contentHtml) : false;
+  const sessionDecryptedHtml = note && isNoteEncrypted ? decryptedSessionMap[note.id] || null : null;
+  const isSealedEncryptedView = Boolean(note && isNoteEncrypted && !sessionDecryptedHtml);
+  const effectiveContentHtml = note
+    ? sessionDecryptedHtml ?? (note.contentHtml || '<p></p>')
+    : '<p></p>';
+  const canEdit = Boolean(note && isEditing && !note.isTrashed && !note.isLocked && !isSealedEncryptedView);
+
+  // Track text selection stats, floating bubble menu, contextual table toolbar, active block & checklist context
   useEffect(() => {
-    function onSelectionChange() {
+    function syncSelectionContext() {
       const el = editorRef.current;
       const sel = window.getSelection();
       if (!el || !sel || !sel.rangeCount) {
         setSelectionStats(null);
+        setSelectionBubble(null);
+        setTableToolbarPos(null);
+        activeTableRef.current = null;
+        activeTableCellRef.current = null;
         return;
       }
       const anchor = sel.anchorNode;
       if (!anchor || !el.contains(anchor)) {
         setSelectionStats(null);
+        setSelectionBubble(null);
+        setTableToolbarPos(null);
+        activeTableRef.current = null;
+        activeTableCellRef.current = null;
         activeTodoRowRef.current = null;
         setActiveTodoText(null);
         return;
@@ -764,6 +794,31 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         setActiveTodoText(null);
       }
 
+      // Contextual table toolbar detection
+      const tableCell = anchorEl?.closest<HTMLTableCellElement>('td, th') ?? null;
+      const tableEl = tableCell?.closest<HTMLTableElement>('table') ?? null;
+      if (canEdit && tableEl && tableCell && el.contains(tableEl)) {
+        activeTableRef.current = tableEl;
+        activeTableCellRef.current = tableCell;
+        const tRect = tableEl.getBoundingClientRect();
+        const rowEl = tableCell.closest('tr');
+        const allRows = Array.from(tableEl.querySelectorAll('tr'));
+        const rowIndex = rowEl ? allRows.indexOf(rowEl) : 0;
+        const colCount = rowEl ? rowEl.children.length : allRows[0]?.children.length || 1;
+        setTableToolbarPos({
+          top: Math.max(60, tRect.top - 40),
+          left: Math.max(16, Math.min(window.innerWidth - 340, tRect.left)),
+          rowIndex,
+          colIndex: tableCell.cellIndex,
+          rowCount: allRows.length,
+          colCount,
+        });
+      } else {
+        activeTableRef.current = null;
+        activeTableCellRef.current = null;
+        setTableToolbarPos(null);
+      }
+
       const blockEl = anchorEl?.closest('h1, h2, h3, blockquote, pre, p, li, div');
       const tag = blockEl?.tagName.toUpperCase() || 'P';
       if (tag === 'H1' || tag === 'H2' || tag === 'H3') {
@@ -778,25 +833,40 @@ export const RichEditor: React.FC<RichEditorProps> = ({
 
       if (sel.isCollapsed) {
         setSelectionStats(null);
+        setSelectionBubble(null);
         return;
       }
       const text = sel.toString().trim();
       if (!text) {
         setSelectionStats(null);
+        setSelectionBubble(null);
         return;
       }
       setSelectionStats({ words: countWords(text), chars: text.length });
-    }
-    document.addEventListener('selectionchange', onSelectionChange);
-    return () => document.removeEventListener('selectionchange', onSelectionChange);
-  }, [note?.id]);
 
-  const isNoteEncrypted = note ? isNoteEncryptedHtml(note.contentHtml) : false;
-  const sessionDecryptedHtml = note && isNoteEncrypted ? decryptedSessionMap[note.id] || null : null;
-  const isSealedEncryptedView = Boolean(note && isNoteEncrypted && !sessionDecryptedHtml);
-  const effectiveContentHtml = note
-    ? sessionDecryptedHtml ?? (note.contentHtml || '<p></p>')
-    : '<p></p>';
+      if (canEdit) {
+        const range = sel.getRangeAt(0);
+        const rect = range.getBoundingClientRect();
+        if (rect.width > 0 || rect.height > 0) {
+          const top = rect.top > 96 ? rect.top - 46 : rect.bottom + 8;
+          const left = Math.max(165, Math.min(window.innerWidth - 165, rect.left + rect.width / 2));
+          setSelectionBubble({ top, left });
+        }
+      } else {
+        setSelectionBubble(null);
+      }
+    }
+
+    const scroller = scrollContainerRef.current;
+    document.addEventListener('selectionchange', syncSelectionContext);
+    scroller?.addEventListener('scroll', syncSelectionContext, { passive: true });
+    window.addEventListener('resize', syncSelectionContext);
+    return () => {
+      document.removeEventListener('selectionchange', syncSelectionContext);
+      scroller?.removeEventListener('scroll', syncSelectionContext);
+      window.removeEventListener('resize', syncSelectionContext);
+    };
+  }, [note?.id, canEdit]);
 
   // Sync editor DOM when switching note, decrypting in session, or receiving external sync update
   useEffect(() => {
@@ -861,6 +931,12 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       setShowTableBar(false);
       setShowTocMenu(false);
       setShowVersionsBar(false);
+      setPreviewVersionId(null);
+      setDiffVersionId(null);
+      setSelectionBubble(null);
+      setTableToolbarPos(null);
+      activeTableRef.current = null;
+      activeTableCellRef.current = null;
       setShowSlashMenu(false);
       setInlineMention(null);
       setShowIconCoverPicker(false);
@@ -903,6 +979,58 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         (n.contentHtml.includes(markerHref) || n.contentHtml.includes(markerAttr))
     );
   }, [allNotes, note?.id]);
+
+  const relatedNotes = useMemo(() => {
+    if (!note) return [];
+    const backlinkIds = new Set(backlinkNotes.map((b) => b.id));
+    const stopwords = new Set([
+      'para', 'como', 'mais', 'sobre', 'nota', 'esse', 'essa', 'isso', 'este',
+      'esta', 'com', 'uma', 'uns', 'umas', 'dos', 'das', 'que', 'por', 'pela',
+      'pelo', 'entre', 'onde', 'quando', 'muito', 'pode', 'fazer', 'tudo', 'aqui',
+      'suas', 'seus', 'sem', 'ter', 'ser', 'nao', 'sim',
+    ]);
+    const extractKeywords = (txt: string) => {
+      const tokens = txt
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .match(/[a-z0-9]{4,}/g);
+      const set = new Set<string>();
+      if (!tokens) return set;
+      for (const tok of tokens) {
+        if (!stopwords.has(tok) && set.size < 45) set.add(tok);
+      }
+      return set;
+    };
+
+    const noteTags = new Set(note.tags);
+    const noteWords = extractKeywords(`${note.title} ${(note.contentText || '').slice(0, 600)}`);
+
+    const scored: Array<{ note: Note; score: number; sharedTags: string[] }> = [];
+    for (const cand of allNotes) {
+      if (cand.id === note.id || cand.isTrashed || cand.isArchived) continue;
+      if (backlinkIds.has(cand.id)) continue;
+      if (note.contentHtml.includes(`nv-note:${cand.id}`)) continue;
+
+      const sharedTags = cand.tags.filter((t) => noteTags.has(t));
+      const candWords = extractKeywords(`${cand.title} ${(cand.contentText || '').slice(0, 500)}`);
+      let wordHits = 0;
+      for (const w of noteWords) {
+        if (candWords.has(w)) wordHits += 1;
+      }
+
+      const score = sharedTags.length * 5 + Math.min(wordHits, 6) * 2;
+      if (score >= 4) {
+        scored.push({
+          note: cand,
+          score: score + (cand.notebookId === note.notebookId ? 1 : 0),
+          sharedTags,
+        });
+      }
+    }
+
+    return scored.sort((a, b) => b.score - a.score).slice(0, 4);
+  }, [allNotes, backlinkNotes, note]);
 
   const allUniqueTags = useMemo(() => {
     const set = new Set<string>();
@@ -1016,7 +1144,6 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     );
   }
 
-  const canEdit = isEditing && !note.isTrashed && !note.isLocked && !isSealedEncryptedView;
   const currentNotebook = notebooks.find((nb) => nb.id === note.notebookId);
   const words = countWords(note.contentText);
   const chars = note.contentText.length;
@@ -1689,6 +1816,162 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       lastRow.remove();
       emitContentChange();
     }
+  }
+
+  function applyInlineCodeSelection() {
+    const el = editorRef.current;
+    if (!el || !canEdit) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+    const raw = sel.toString();
+    if (!raw) return;
+    const esc = raw
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    el.focus();
+    document.execCommand('insertHTML', false, `<code>${esc}</code>`);
+    emitContentChange();
+  }
+
+  function openLinkPopoverFromSelection() {
+    const sel = window.getSelection();
+    const selectedText = sel && !sel.isCollapsed ? sel.toString().trim() : '';
+    if (selectedText) {
+      setLinkText(selectedText);
+    }
+    setShowLinkPopover(true);
+  }
+
+  function resolveCurrentTableAndCell(): {
+    table: HTMLTableElement | null;
+    cell: HTMLTableCellElement | null;
+  } {
+    if (activeTableRef.current && editorRef.current?.contains(activeTableRef.current)) {
+      return {
+        table: activeTableRef.current,
+        cell:
+          activeTableCellRef.current && activeTableRef.current.contains(activeTableCellRef.current)
+            ? activeTableCellRef.current
+            : null,
+      };
+    }
+    const sel = window.getSelection();
+    const anchor = sel?.anchorNode;
+    const nodeEl = anchor instanceof HTMLElement ? anchor : anchor?.parentElement;
+    const cell = nodeEl?.closest<HTMLTableCellElement>('td, th') ?? null;
+    const table = cell?.closest<HTMLTableElement>('table') ?? nodeEl?.closest<HTMLTableElement>('table') ?? null;
+    return { table, cell };
+  }
+
+  function addRowBelowActiveTable() {
+    if (!canEdit) return;
+    const { table, cell } = resolveCurrentTableAndCell();
+    if (!table) return;
+    const refRow = cell?.closest('tr') || table.querySelector('tbody tr:last-child') || table.querySelector('tr:last-child');
+    const colCount = refRow ? refRow.children.length : 2;
+    const newRow = document.createElement('tr');
+    for (let i = 0; i < colCount; i += 1) {
+      const td = document.createElement('td');
+      td.innerHTML = '<br>';
+      newRow.appendChild(td);
+    }
+    if (refRow && refRow.parentElement?.tagName === 'THEAD') {
+      const tbody = table.querySelector('tbody') || table;
+      tbody.prepend(newRow);
+    } else if (refRow) {
+      refRow.after(newRow);
+    } else {
+      table.appendChild(newRow);
+    }
+    emitContentChange();
+  }
+
+  function duplicateActiveTableRow() {
+    if (!canEdit) return;
+    const { table, cell } = resolveCurrentTableAndCell();
+    if (!table) return;
+    const row = cell?.closest('tr');
+    if (!row) return;
+    const clone = row.cloneNode(true) as HTMLTableRowElement;
+    row.after(clone);
+    emitContentChange();
+  }
+
+  function removeActiveTableRow() {
+    if (!canEdit) return;
+    const { table, cell } = resolveCurrentTableAndCell();
+    if (!table) return;
+    const allRows = Array.from(table.querySelectorAll('tr'));
+    if (allRows.length <= 1) {
+      setEditorError('Para apagar toda a tabela, clique em Excluir tabela na barra flutuante.');
+      return;
+    }
+    const row = cell?.closest('tr') || allRows[allRows.length - 1];
+    row.remove();
+    setTableToolbarPos(null);
+    activeTableCellRef.current = null;
+    emitContentChange();
+  }
+
+  function addColumnRightActiveTable() {
+    if (!canEdit) return;
+    const { table, cell } = resolveCurrentTableAndCell();
+    if (!table) return;
+    const insertIdx = cell ? cell.cellIndex + 1 : null;
+    const rows = Array.from(table.querySelectorAll('tr'));
+    rows.forEach((tr) => {
+      const isHeader = Boolean(tr.querySelector('th')) || tr.parentElement?.tagName === 'THEAD';
+      const newCell = document.createElement(isHeader ? 'th' : 'td');
+      newCell.innerHTML = isHeader ? `Coluna ${tr.children.length + 1}` : '<br>';
+      if (insertIdx !== null && insertIdx < tr.children.length) {
+        tr.insertBefore(newCell, tr.children[insertIdx]);
+      } else {
+        tr.appendChild(newCell);
+      }
+    });
+    emitContentChange();
+  }
+
+  function removeActiveTableColumn() {
+    if (!canEdit) return;
+    const { table, cell } = resolveCurrentTableAndCell();
+    if (!table) return;
+    const firstRow = table.querySelector('tr');
+    if (!firstRow || firstRow.children.length <= 1) {
+      setEditorError('A tabela precisa manter ao menos uma coluna.');
+      return;
+    }
+    const colIdx = cell ? cell.cellIndex : firstRow.children.length - 1;
+    Array.from(table.querySelectorAll('tr')).forEach((tr) => {
+      if (tr.children[colIdx]) {
+        tr.children[colIdx].remove();
+      }
+    });
+    setTableToolbarPos(null);
+    activeTableCellRef.current = null;
+    emitContentChange();
+  }
+
+  function deleteActiveTable() {
+    if (!canEdit) return;
+    const { table } = resolveCurrentTableAndCell();
+    if (!table) return;
+    const fallbackP = document.createElement('p');
+    fallbackP.innerHTML = '<br>';
+    table.replaceWith(fallbackP);
+    activeTableRef.current = null;
+    activeTableCellRef.current = null;
+    setTableToolbarPos(null);
+    const sel = window.getSelection();
+    if (sel) {
+      const range = document.createRange();
+      range.setStart(fallbackP, 0);
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    emitContentChange();
   }
 
   function sortChecklistCompletedToBottom() {
@@ -2759,7 +3042,8 @@ export const RichEditor: React.FC<RichEditorProps> = ({
 
   return (
     <main
-      className={`relative flex-1 flex flex-col h-full min-w-0 transition-colors print:h-auto print:overflow-visible print:bg-white print:text-slate-900 ${noteSurfaceBgClass}`}
+      data-nv-note-bg={note.bgColor ? 'true' : 'false'}
+      className={`nv-pane-editor relative flex-1 flex flex-col h-full min-w-0 transition-colors print:h-auto print:overflow-visible print:bg-white print:text-slate-900 ${noteSurfaceBgClass}`}
     >
       {/* Top Breadcrumb & Actions Bar */}
       <header className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 px-4 sm:px-6 min-h-14 py-2 border-b border-slate-200 dark:border-slate-800 shrink-0 print:hidden">
@@ -4385,13 +4669,24 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             <div className="space-y-1.5">
               {versionsList.map((ver) => {
                 const isPreviewOpen = previewVersionId === ver.id;
+                const isDiffOpen = diffVersionId === ver.id;
+                const currentPlain =
+                  sessionDecryptedHtml !== null
+                    ? htmlToPlainText(sessionDecryptedHtml)
+                    : note.contentText || '';
+                const diffData = isDiffOpen
+                  ? computeWordDiff(ver.contentText || '', currentPlain)
+                  : null;
+                const titleChanged =
+                  isDiffOpen &&
+                  (ver.title.trim() || 'Nota sem título') !== (note.title.trim() || 'Nota sem título');
                 return (
                   <div
                     key={ver.id}
                     className="p-2.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2"
                   >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
                         <div className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 flex-wrap">
                           <span className="truncate">{ver.title.trim() || 'Nota sem título'}</span>
                           <span
@@ -4414,7 +4709,25 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => setPreviewVersionId(isPreviewOpen ? null : ver.id)}
+                          onClick={() => {
+                            setDiffVersionId(isDiffOpen ? null : ver.id);
+                            if (!isDiffOpen) setPreviewVersionId(null);
+                          }}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded border font-medium transition-colors ${
+                            isDiffOpen
+                              ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <ArrowRightLeft className="w-3 h-3" />
+                          <span>{isDiffOpen ? 'Fechar diff' : 'Alterações'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPreviewVersionId(isPreviewOpen ? null : ver.id);
+                            if (!isPreviewOpen) setDiffVersionId(null);
+                          }}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium"
                         >
                           <Eye className="w-3 h-3" />
@@ -4429,6 +4742,65 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                         </button>
                       </div>
                     </div>
+
+                    {isDiffOpen && diffData && (
+                      <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 space-y-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-200 dark:border-slate-800">
+                          <span className="font-semibold text-slate-700 dark:text-slate-200">
+                            Comparação: Snapshot antigo → Nota atual
+                          </span>
+                          <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold">
+                              +{diffData.addedWords} adicionadas
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-red-500/15 text-red-700 dark:text-red-300 font-semibold">
+                              −{diffData.removedWords} removidas
+                            </span>
+                          </div>
+                        </div>
+                        {titleChanged && (
+                          <div className="text-[11px] space-y-0.5 pb-1.5 border-b border-slate-200/70 dark:border-slate-800/70">
+                            <div>
+                              <span className="font-semibold text-slate-500 mr-1">Título:</span>
+                              <del className="bg-red-500/15 text-red-700 dark:text-red-300 px-1 rounded mr-1.5">
+                                {ver.title.trim() || 'Nota sem título'}
+                              </del>
+                              <ins className="no-underline bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 px-1 rounded font-semibold">
+                                {note.title.trim() || 'Nota sem título'}
+                              </ins>
+                            </div>
+                          </div>
+                        )}
+                        <div className="max-h-44 overflow-y-auto whitespace-pre-wrap leading-relaxed text-slate-700 dark:text-slate-300">
+                          {diffData.addedWords === 0 && diffData.removedWords === 0 && !titleChanged ? (
+                            <span className="text-slate-500 italic">
+                              Conteúdo idêntico à nota aberta no momento.
+                            </span>
+                          ) : (
+                            diffData.segments.map((seg, sIdx) =>
+                              seg.type === 'equal' ? (
+                                <span key={sIdx}>{seg.text}</span>
+                              ) : seg.type === 'remove' ? (
+                                <del
+                                  key={sIdx}
+                                  className="bg-red-500/20 text-red-700 dark:text-red-300 px-0.5 rounded-xs"
+                                >
+                                  {seg.text}
+                                </del>
+                              ) : (
+                                <ins
+                                  key={sIdx}
+                                  className="no-underline bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 font-medium px-0.5 rounded-xs"
+                                >
+                                  {seg.text}
+                                </ins>
+                              )
+                            )
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     {isPreviewOpen && (
                       <div className="p-2.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 max-h-36 overflow-y-auto text-xs text-slate-700 dark:text-slate-300 whitespace-pre-wrap">
                         {ver.contentText || '(Conteúdo vazio)'}
@@ -5134,10 +5506,44 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                       className="text-left p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-emerald-500/60 bg-slate-50/70 dark:bg-slate-900/50 transition-colors"
                     >
                       <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
-                        📄 {bn.title.trim() || 'Nota sem título'}
+                        {bn.icon || '📄'} {bn.title.trim() || 'Nota sem título'}
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                         {bn.contentText || 'Sem texto'}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Automatic Related Notes Suggestions */}
+            {relatedNotes.length > 0 && (
+              <section className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800 print:hidden">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2.5 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Notas relacionadas automaticamente ({relatedNotes.length})</span>
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {relatedNotes.map(({ note: rn, sharedTags }) => (
+                    <button
+                      key={rn.id}
+                      type="button"
+                      onClick={() => onSelectNote(rn.id)}
+                      className="text-left p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-emerald-500/60 bg-slate-50/60 dark:bg-slate-900/40 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
+                          {rn.icon || '📝'} {rn.title.trim() || 'Nota sem título'}
+                        </span>
+                        {sharedTags.length > 0 && (
+                          <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
+                            #{sharedTags[0]}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        {rn.contentText || 'Sem texto'}
                       </p>
                     </button>
                   ))}
@@ -5369,6 +5775,205 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         note={note}
         notebookName={currentNotebook?.name || 'Geral'}
       />
+
+      {/* Floating Selection Bubble Toolbar */}
+      {canEdit && selectionBubble && !isSealedEncryptedView && (
+        <div
+          style={{
+            top: `${selectionBubble.top}px`,
+            left: `${selectionBubble.left}px`,
+            transform: 'translateX(-50%)',
+          }}
+          className="fixed z-40 flex items-center gap-0.5 px-1.5 py-1 rounded-xl bg-slate-900 text-slate-100 border border-slate-700/80 shadow-xl print:hidden"
+        >
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              runCommand('bold');
+            }}
+            title="Negrito (Ctrl+B)"
+            aria-label="Negrito"
+            className="p-1.5 rounded-lg hover:bg-slate-800 transition-colors"
+          >
+            <Bold className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              runCommand('italic');
+            }}
+            title="Itálico (Ctrl+I)"
+            aria-label="Itálico"
+            className="p-1.5 rounded-lg hover:bg-slate-800 transition-colors"
+          >
+            <Italic className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              runCommand('underline');
+            }}
+            title="Sublinhado (Ctrl+U)"
+            aria-label="Sublinhado"
+            className="p-1.5 rounded-lg hover:bg-slate-800 transition-colors"
+          >
+            <Underline className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              runCommand('strikeThrough');
+            }}
+            title="Tachado"
+            aria-label="Tachado"
+            className="p-1.5 rounded-lg hover:bg-slate-800 transition-colors"
+          >
+            <Strikethrough className="w-3.5 h-3.5" />
+          </button>
+          <div className="w-px h-4 bg-slate-700 mx-0.5" />
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              applyHighlight('#fef08a');
+            }}
+            title="Marca-texto amarelo"
+            aria-label="Marca-texto amarelo"
+            className="p-1.5 rounded-lg text-amber-300 hover:bg-slate-800 transition-colors"
+          >
+            <Highlighter className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              applyInlineCodeSelection();
+            }}
+            title="Código inline"
+            aria-label="Código inline"
+            className="p-1.5 rounded-lg hover:bg-slate-800 transition-colors"
+          >
+            <Code className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              openLinkPopoverFromSelection();
+            }}
+            title="Inserir link na seleção"
+            aria-label="Inserir link"
+            className="p-1.5 rounded-lg hover:bg-slate-800 transition-colors"
+          >
+            <Link2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              clearFormatting();
+            }}
+            title="Limpar formatação"
+            aria-label="Limpar formatação"
+            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
+          >
+            <RemoveFormatting className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Contextual Floating Table Toolbar */}
+      {canEdit && tableToolbarPos && !isSealedEncryptedView && (
+        <div
+          style={{
+            top: `${tableToolbarPos.top}px`,
+            left: `${tableToolbarPos.left}px`,
+          }}
+          className="fixed z-30 flex flex-wrap items-center gap-1 px-2 py-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg text-[11px] print:hidden"
+        >
+          <span className="inline-flex items-center gap-1 px-1.5 font-semibold text-slate-500 dark:text-slate-400">
+            <Table2 className="w-3.5 h-3.5 text-emerald-600" />
+            <span className="font-mono tabular-nums">
+              L{tableToolbarPos.rowIndex + 1}/{tableToolbarPos.rowCount} · C{tableToolbarPos.colIndex + 1}/{tableToolbarPos.colCount}
+            </span>
+          </span>
+          <span className="w-px h-3.5 bg-slate-200 dark:bg-slate-700" />
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              addRowBelowActiveTable();
+            }}
+            title="Adicionar linha abaixo"
+            className="px-2 py-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap"
+          >
+            + Linha
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              duplicateActiveTableRow();
+            }}
+            title="Duplicar linha atual"
+            className="px-2 py-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap"
+          >
+            Duplicar linha
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              removeActiveTableRow();
+            }}
+            title="Remover linha atual"
+            className="px-2 py-1 rounded-md hover:bg-red-50 dark:hover:bg-red-950/40 font-medium text-red-600 dark:text-red-400 whitespace-nowrap"
+          >
+            − Linha
+          </button>
+          <span className="w-px h-3.5 bg-slate-200 dark:bg-slate-700" />
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              addColumnRightActiveTable();
+            }}
+            title="Adicionar coluna à direita"
+            className="px-2 py-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap"
+          >
+            + Coluna
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              removeActiveTableColumn();
+            }}
+            title="Remover coluna atual"
+            className="px-2 py-1 rounded-md hover:bg-red-50 dark:hover:bg-red-950/40 font-medium text-red-600 dark:text-red-400 whitespace-nowrap"
+          >
+            − Coluna
+          </button>
+          <span className="w-px h-3.5 bg-slate-200 dark:bg-slate-700" />
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              deleteActiveTable();
+            }}
+            title="Excluir tabela inteira"
+            aria-label="Excluir tabela"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-red-50 dark:hover:bg-red-950/40 font-semibold text-red-600 dark:text-red-400 whitespace-nowrap"
+          >
+            <Trash2 className="w-3 h-3" />
+            <span>Tabela</span>
+          </button>
+        </div>
+      )}
     </main>
   );
 };

@@ -45,6 +45,7 @@ import {
   type TrashAutoEmptyDays,
   type UserPreferences,
 } from '../utils/userPrefs';
+import { getAppThemeById } from '../utils/themes';
 
 const NOTEBOOK_COLORS = ['#16a34a', '#0284c7', '#d97706', '#dc2626', '#7c3aed', '#475569'];
 const NOTEBOOK_ICONS = ['', '📒', '💼', '🏠', '💡', '📚', '🎯', '✈️', '🧪', '🛒', '💰', '❤️'];
@@ -1008,8 +1009,17 @@ export const AppearanceAndPrintModal: React.FC<{
   prefs: UserPreferences;
   onUpdatePrefs: (patch: Partial<UserPreferences>) => void;
   onOpenPinConfig?: () => void;
+  onOpenThemePicker?: () => void;
   cloudSynced?: boolean;
-}> = ({ isOpen, onClose, prefs, onUpdatePrefs, onOpenPinConfig, cloudSynced = false }) => {
+}> = ({
+  isOpen,
+  onClose,
+  prefs,
+  onUpdatePrefs,
+  onOpenPinConfig,
+  onOpenThemePicker,
+  cloudSynced = false,
+}) => {
   const [notifPermission, setNotifPermission] = useState<ReminderNotificationPermission>(() =>
     getReminderNotificationPermission()
   );
@@ -1226,15 +1236,53 @@ export const AppearanceAndPrintModal: React.FC<{
             )}
           </div>
           <div>
-            <div className="font-semibold text-slate-700 dark:text-slate-200 mb-1.5">Tema visual</div>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <div className="font-semibold text-slate-700 dark:text-slate-200">Tema visual</div>
+              {onOpenThemePicker && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenThemePicker();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors"
+                >
+                  <Palette className="w-3.5 h-3.5" />
+                  <span>Escolher entre 50 temas</span>
+                </button>
+              )}
+            </div>
+            {prefs.colorTheme && (() => {
+              const activeCurated = getAppThemeById(prefs.colorTheme);
+              if (!activeCurated) return null;
+              return (
+                <div className="mb-2 px-3 py-2 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/40 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-emerald-800 dark:text-emerald-300 truncate">
+                      Tema harmonioso ativo: {activeCurated.name}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {activeCurated.subtitle}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onUpdatePrefs({ colorTheme: null })}
+                    className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:underline shrink-0"
+                  >
+                    Usar padrão
+                  </button>
+                </div>
+              );
+            })()}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {themes.map((t) => (
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => onUpdatePrefs({ themeMode: t.id })}
+                  onClick={() => onUpdatePrefs({ themeMode: t.id, colorTheme: null })}
                   className={`py-2 px-2 rounded-lg border font-medium transition-colors ${
-                    prefs.themeMode === t.id
+                    !prefs.colorTheme && prefs.themeMode === t.id
                       ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
                       : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
                   }`}

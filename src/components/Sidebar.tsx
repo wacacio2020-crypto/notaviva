@@ -15,6 +15,7 @@ import {
   Download,
   FileText,
   FileUp,
+  FolderOpen,
   Hash,
   History,
   Inbox,
@@ -97,6 +98,12 @@ interface SidebarProps {
   onDropFavoriteNote?: (noteId: string) => void;
   onDropArchiveNote?: (noteId: string) => void;
   onDropTrashNote?: (noteId: string) => void;
+  onOpenThemePicker?: () => void;
+  onOpenMediaGallery?: () => void;
+  selectedTags?: string[];
+  onToggleMultiTag?: (tag: string) => void;
+  onClearSelectedTags?: () => void;
+  activeColorThemeName?: string | null;
 }
 
 const NOTEBOOK_COLORS = ['#16a34a', '#0284c7', '#d97706', '#dc2626', '#7c3aed', '#475569'];
@@ -148,6 +155,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDropFavoriteNote,
   onDropArchiveNote,
   onDropTrashNote,
+  onOpenThemePicker,
+  onOpenMediaGallery,
+  selectedTags = [],
+  onToggleMultiTag,
+  onClearSelectedTags,
+  activeColorThemeName,
 }) => {
   const [creatingNb, setCreatingNb] = useState(false);
   const [newNbName, setNewNbName] = useState('');
@@ -287,7 +300,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const sidebarContent = (
     <aside
       style={{ '--nv-sidebar-w': `${widthPx}px` } as React.CSSProperties}
-      className="nv-responsive-sidebar flex flex-col h-full shrink-0 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none max-w-[85vw]"
+      className="nv-responsive-sidebar nv-pane-sidebar flex flex-col h-full shrink-0 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none max-w-[85vw]"
     >
       {/* Top Brand & Utility Row */}
       <div className="flex items-center justify-between px-4 h-14 border-b border-slate-200 dark:border-slate-800 shrink-0">
@@ -326,11 +339,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin text-emerald-600' : ''}`} />
           </button>
+          {onOpenThemePicker && (
+            <button
+              type="button"
+              onClick={() => {
+                onCloseMobile();
+                onOpenThemePicker();
+              }}
+              title={
+                activeColorThemeName
+                  ? `Tema ativo: ${activeColorThemeName} (clique para escolher entre 50 temas)`
+                  : 'Escolher entre 50 temas harmoniosos'
+              }
+              aria-label="Escolher entre 50 temas"
+              className="p-1.5 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
+            >
+              <Palette className="w-4 h-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={onToggleTheme}
             title={isDark ? 'Alternar para tema claro' : 'Alternar para tema escuro'}
-            aria-label="Alternar tema"
+            aria-label="Alternar tema claro/escuro"
             className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 transition-colors"
           >
             {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -416,18 +447,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
         {!simpleMode && (
-          <button
-            type="button"
-            onClick={() => {
-              onCloseMobile();
-              onOpenCommandPalette();
-            }}
-            title="Paleta de comandos (Ctrl+Shift+P)"
-            className="mt-1.5 w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
-          >
-            <Command className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            <span className="truncate">Paleta de Comandos</span>
-          </button>
+          <div className="grid grid-cols-2 gap-1.5 mt-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                onCloseMobile();
+                onOpenCommandPalette();
+              }}
+              title="Paleta de comandos (Ctrl+Shift+P)"
+              className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
+            >
+              <Command className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="truncate">Comandos</span>
+            </button>
+            {onOpenThemePicker && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCloseMobile();
+                  onOpenThemePicker();
+                }}
+                title="Escolher entre 50 temas harmoniosos"
+                className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
+              >
+                <Palette className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="truncate">50 Temas</span>
+              </button>
+            )}
+          </div>
         )}
 
         {showTemplatesMenu && (
@@ -1016,32 +1063,44 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        {/* Tags Section (Nested & Manageable) */}
+        {/* Tags Section (Nested, Multi-Tag Combinable & Manageable) */}
         {tagTree.length > 0 && (
           <div>
-            <div className="flex items-center justify-between px-3 mb-1.5">
+            <div className="flex items-center justify-between px-3 mb-1.5 gap-1">
               <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                 Etiquetas
               </span>
-              <button
-                type="button"
-                onClick={onOpenTagManager}
-                title="Renomear ou limpar etiquetas em massa"
-                className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800"
-              >
-                <SlidersHorizontal className="w-3 h-3" />
-              </button>
+              <div className="flex items-center gap-1">
+                {selectedTags.length > 0 && onClearSelectedTags && (
+                  <button
+                    type="button"
+                    onClick={onClearSelectedTags}
+                    title="Limpar filtro de etiquetas"
+                    className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline px-1"
+                  >
+                    Limpar ({selectedTags.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onOpenTagManager}
+                  title="Renomear ou limpar etiquetas em massa"
+                  className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800"
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                </button>
+              </div>
             </div>
             <div className="flex flex-wrap gap-1.5 px-1.5">
               {tagTree.map(([tag, count]) => {
-                const isSelected = activeView.type === 'tag' && activeView.tag === tag;
+                const isSelected =
+                  selectedTags.includes(tag) ||
+                  (activeView.type === 'tag' && activeView.tag === tag);
                 const isNested = tag.includes('/');
                 return (
-                  <button
+                  <div
                     key={tag}
-                    type="button"
-                    onClick={() => selectAndClose({ type: 'tag', tag })}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs transition-colors max-w-full ${
+                    className={`inline-flex items-center rounded-md border text-xs transition-colors max-w-full ${
                       isNested ? 'ml-2' : ''
                     } ${
                       isSelected
@@ -1049,10 +1108,44 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 hover:border-slate-300 dark:text-slate-300 dark:hover:border-slate-700'
                     }`}
                   >
-                    <Hash className="w-3 h-3 shrink-0 opacity-60" />
-                    <span className="truncate max-w-[125px]">{tag}</span>
-                    <span className="text-[11px] font-mono tabular-nums opacity-60">{count}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && onToggleMultiTag) {
+                          onToggleMultiTag(tag);
+                          onCloseMobile();
+                        } else {
+                          onClearSelectedTags?.();
+                          selectAndClose({ type: 'tag', tag });
+                        }
+                      }}
+                      title="Clique para filtrar · ou clique em + para combinar várias tags"
+                      className="inline-flex items-center gap-1 pl-2 pr-1.5 py-1 min-w-0"
+                    >
+                      <Hash className="w-3 h-3 shrink-0 opacity-60" />
+                      <span className="truncate max-w-[110px]">{tag}</span>
+                      <span className="text-[11px] font-mono tabular-nums opacity-60">{count}</span>
+                    </button>
+                    {onToggleMultiTag && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onToggleMultiTag(tag);
+                        }}
+                        title={
+                          selectedTags.includes(tag)
+                            ? `Remover #${tag} da combinação`
+                            : `Combinar #${tag} ao filtro atual`
+                        }
+                        aria-label={`Combinar etiqueta ${tag}`}
+                        className={`pr-1.5 pl-0.5 py-1 text-[11px] font-bold opacity-65 hover:opacity-100 ${
+                          selectedTags.includes(tag) ? 'text-emerald-700 dark:text-emerald-300' : ''
+                        }`}
+                      >
+                        {selectedTags.includes(tag) ? '×' : '+'}
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -1087,7 +1180,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         ) : (
           /* Compact Productivity & Customization Strip */
-          <div className="grid grid-cols-7 gap-1">
+          <div className="grid grid-cols-8 gap-1">
             <button
               type="button"
               onClick={() => {
@@ -1121,6 +1214,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <Network className="w-3.5 h-3.5" />
             </button>
+            {onOpenMediaGallery && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenMediaGallery();
+                  onCloseMobile();
+                }}
+                title="Galeria Central de Mídias & Anexos"
+                aria-label="Galeria de Mídias e Anexos"
+                className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -1152,7 +1259,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               title="Configurações, tema, segurança e leitura"
               className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
             >
-              <Palette className="w-3.5 h-3.5" />
+              <SlidersHorizontal className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"

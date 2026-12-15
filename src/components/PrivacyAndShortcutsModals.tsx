@@ -665,6 +665,8 @@ export const ShortcutsModal: React.FC<{
 
   const keyboardList = [
     { keys: 'Alt + N', desc: 'Abrir Captura Rápida flutuante sem sair da nota' },
+    { keys: 'Ctrl + Shift + T', desc: 'Reabrir última aba fechada' },
+    { keys: 'Alt + ← / →', desc: 'Voltar ou avançar no histórico de notas' },
     { keys: 'Ctrl + Shift + L', desc: 'Trancar o NotaViva imediatamente (exige PIN)' },
     { keys: 'Ctrl + Shift + P', desc: 'Abrir Paleta de Comandos global' },
     { keys: 'Ctrl + K', desc: 'Buscar notas (aceita tag:, -excluir, "frase exata")' },

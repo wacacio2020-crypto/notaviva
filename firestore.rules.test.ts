@@ -19,4 +19,5 @@ export const DIRTY_DOZEN_CASES = [
   { id: 15, description: 'Invalid trashAutoEmptyDays or non-boolean isPrivate/protectTrashWithPin', expected: 'PERMISSION_DENIED' },
   { id: 16, description: 'Orphan or mutated note version on /users/u1/notes/n1/versions/v1', expected: 'PERMISSION_DENIED' },
   { id: 17, description: 'Oversized icon or invalid coverColor enum on /users/u1/notes/n1', expected: 'PERMISSION_DENIED' },
+  { id: 18, description: 'Invalid or oversized colorTheme slug on /users/u1/preferences/settings', expected: 'PERMISSION_DENIED' },
 ] as const;

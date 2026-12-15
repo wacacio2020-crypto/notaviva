@@ -18,6 +18,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { Note, NoteBgColor, NoteCoverColor, Notebook, NotePriority, NoteRecurrence, VaultData } from '../types';
 import type { NoteVersionSnapshot } from '../utils/noteExtras';
 import { sanitizeHtml } from '../utils/noteHelpers';
+import { getAppThemeById } from '../utils/themes';
 import {
   type AccentColorId,
   type AppThemeMode,
@@ -664,10 +665,15 @@ function sanitizeSyncedSettings(raw: Record<string, unknown>): SyncedUserPrefere
     typeof raw.editorLineHeight === 'string' && VALID_LEADINGS.has(raw.editorLineHeight as EditorLineHeight)
       ? (raw.editorLineHeight as EditorLineHeight)
       : DEFAULT_PREFS.editorLineHeight;
+  const colorTheme =
+    typeof raw.colorTheme === 'string' && getAppThemeById(raw.colorTheme)
+      ? raw.colorTheme
+      : null;
 
   return {
     themeMode,
     accentColor,
+    colorTheme,
     listDensity,
     privacyBlur: typeof raw.privacyBlur === 'boolean' ? raw.privacyBlur : DEFAULT_PREFS.privacyBlur,
     autoPrivacyCurtain:

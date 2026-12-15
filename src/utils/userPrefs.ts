@@ -31,6 +31,7 @@ export const TRASH_AUTO_EMPTY_OPTIONS: Array<{ value: TrashAutoEmptyDays; label:
 export interface UserPreferences {
   themeMode: AppThemeMode;
   accentColor: AccentColorId;
+  colorTheme: string | null;
   listDensity: ListDensity;
   privacyBlur: boolean;
   autoPrivacyCurtain: boolean;
@@ -57,6 +58,7 @@ export function extractSyncedPreferences(prefs: UserPreferences): SyncedUserPref
   return {
     themeMode: prefs.themeMode,
     accentColor: prefs.accentColor,
+    colorTheme: prefs.colorTheme ?? null,
     listDensity: prefs.listDensity,
     privacyBlur: prefs.privacyBlur,
     autoPrivacyCurtain: prefs.autoPrivacyCurtain,
@@ -92,6 +94,7 @@ const CUSTOM_TEMPLATES_KEY = 'notaviva_custom_templates_v1';
 export const DEFAULT_PREFS: UserPreferences = {
   themeMode: 'dark',
   accentColor: 'emerald',
+  colorTheme: null,
   listDensity: 'detailed',
   privacyBlur: false,
   autoPrivacyCurtain: true,

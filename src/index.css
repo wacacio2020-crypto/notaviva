@@ -78,6 +78,76 @@
   html.theme-contrast .border-slate-200 {
     border-color: #000000 !important;
   }
+
+  /* Harmonious 50-Theme Custom Surface & Accent Tokens */
+  html[data-nv-custom-theme="true"],
+  html[data-nv-custom-theme="true"] body,
+  html[data-nv-custom-theme="true"] #root {
+    background-color: var(--nv-bg-canvas);
+  }
+
+  html[data-nv-custom-theme="true"] aside.nv-pane-sidebar,
+  html[data-nv-custom-theme="true"] [data-nv-tab-strip="true"] {
+    background-color: var(--nv-bg-sidebar) !important;
+  }
+
+  html[data-nv-custom-theme="true"] section.nv-pane-list,
+  html[data-nv-custom-theme="true"] main.nv-pane-list,
+  html[data-nv-custom-theme="true"] main.nv-pane-editor:not([data-nv-note-bg="true"]) {
+    background-color: var(--nv-bg-canvas) !important;
+  }
+
+  html[data-nv-custom-theme="true"] aside.nv-pane-sidebar .bg-white,
+  html[data-nv-custom-theme="true"] aside.nv-pane-sidebar .dark\:bg-slate-950,
+  html[data-nv-custom-theme="true"] section.nv-pane-list .bg-slate-50,
+  html[data-nv-custom-theme="true"] section.nv-pane-list .dark\:bg-slate-900,
+  html[data-nv-custom-theme="true"] main.nv-pane-editor:not([data-nv-note-bg="true"]) .bg-slate-50,
+  html[data-nv-custom-theme="true"] main.nv-pane-editor:not([data-nv-note-bg="true"]) .dark\:bg-slate-900 {
+    background-color: var(--nv-bg-elevated) !important;
+  }
+
+  html[data-nv-custom-theme="true"] .nv-themed-border,
+  html[data-nv-custom-theme="true"] aside.nv-pane-sidebar .border-slate-200,
+  html[data-nv-custom-theme="true"] aside.nv-pane-sidebar .dark\:border-slate-800,
+  html[data-nv-custom-theme="true"] section.nv-pane-list .border-slate-200,
+  html[data-nv-custom-theme="true"] section.nv-pane-list .dark\:border-slate-800,
+  html[data-nv-custom-theme="true"] main.nv-pane-editor .border-slate-200,
+  html[data-nv-custom-theme="true"] main.nv-pane-editor .dark\:border-slate-800,
+  html[data-nv-custom-theme="true"] [data-nv-tab-strip="true"] {
+    border-color: var(--nv-border-subtle) !important;
+  }
+
+  html[data-nv-custom-theme="true"] .bg-emerald-600 {
+    background-color: var(--nv-accent) !important;
+  }
+
+  html[data-nv-custom-theme="true"] .hover\:bg-emerald-700:hover {
+    background-color: var(--nv-accent-hover) !important;
+  }
+
+  html[data-nv-custom-theme="true"] .text-emerald-600,
+  html[data-nv-custom-theme="true"] .text-emerald-700,
+  html[data-nv-custom-theme="true"] .text-emerald-800,
+  html[data-nv-custom-theme="true"] .dark\:text-emerald-300,
+  html[data-nv-custom-theme="true"] .dark\:text-emerald-400 {
+    color: var(--nv-accent-text) !important;
+  }
+
+  html[data-nv-custom-theme="true"] .bg-emerald-50,
+  html[data-nv-custom-theme="true"] .dark\:bg-emerald-950\/60,
+  html[data-nv-custom-theme="true"] .dark\:bg-emerald-950\/50,
+  html[data-nv-custom-theme="true"] .dark\:bg-emerald-950\/40 {
+    background-color: var(--nv-accent-soft) !important;
+  }
+
+  html[data-nv-custom-theme="true"] .border-emerald-300,
+  html[data-nv-custom-theme="true"] .border-emerald-500,
+  html[data-nv-custom-theme="true"] .border-emerald-600,
+  html[data-nv-custom-theme="true"] .focus\:border-emerald-600:focus,
+  html[data-nv-custom-theme="true"] .hover\:border-emerald-500:hover,
+  html[data-nv-custom-theme="true"] .dark\:border-emerald-800 {
+    border-color: var(--nv-accent) !important;
+  }
 }
 
 /* Rich Editor Typography, Callouts & Checklists */

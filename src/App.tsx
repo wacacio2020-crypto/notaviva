@@ -9,7 +9,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { ArrowLeft, ArrowRight, Bell, EyeOff, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bell, EyeOff, RotateCcw, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CommandPaletteModal,
@@ -26,6 +26,7 @@ import {
   WelcomeOnboardingModal,
 } from './components/EntryAndWelcomeScreens';
 import { KanbanBoard, type KanbanStatusKey } from './components/KanbanBoard';
+import { MediaGalleryModal } from './components/MediaGalleryModal';
 import { NoteListPane, type QuickSearchFilter } from './components/NoteListPane';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import {
@@ -41,6 +42,7 @@ import {
 } from './components/ProductivityToolsModal';
 import { RichEditor } from './components/RichEditor';
 import { Sidebar } from './components/Sidebar';
+import { ThemePickerModal } from './components/ThemePickerModal';
 import {
   AppearanceAndPrintModal,
   EditNotebookModal,
@@ -134,6 +136,7 @@ import {
   requestReminderNotificationPermission,
 } from './utils/notifications';
 import { noteMatchesParsedSearch, parseSearchQuery } from './utils/searchParser';
+import { getAppThemeById, type AppThemeDefinition } from './utils/themes';
 import {
   ACCENT_PALETTES,
   type CustomUserTemplate,
@@ -243,6 +246,8 @@ export default function App() {
   const [openTabIds, setOpenTabIds] = useState<string[]>(() =>
     initialSession?.selectedNoteId ? [initialSession.selectedNoteId] : []
   );
+  const [closedTabIds, setClosedTabIds] = useState<string[]>([]);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [navHistory, setNavHistory] = useState<string[]>(() =>
     initialSession?.selectedNoteId ? [initialSession.selectedNoteId] : []
   );
@@ -278,6 +283,8 @@ export default function App() {
   const [insightsTab, setInsightsTab] = useState<'stats' | 'calendar'>('stats');
   const [isScratchpadOpen, setIsScratchpadOpen] = useState(false);
   const [isAppearanceOpen, setIsAppearanceOpen] = useState(false);
+  const [isThemePickerOpen, setIsThemePickerOpen] = useState(false);
+  const [isMediaGalleryOpen, setIsMediaGalleryOpen] = useState(false);
   const [isWhatsNewOpen, setIsWhatsNewOpen] = useState(false);
   const [isFlashcardsOpen, setIsFlashcardsOpen] = useState(false);
   const [floatingNoteId, setFloatingNoteId] = useState<string | null>(null);
@@ -366,6 +373,11 @@ export default function App() {
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const lastActivityAtRef = useRef<number>(Date.now());
+  const shortcutActionsRef = useRef<{
+    reopenClosedTab: () => void;
+    goBack: () => void;
+    goForward: () => void;
+  }>({ reopenClosedTab: () => {}, goBack: () => {}, goForward: () => {} });
 
   if (fatalFirestoreError) {
     throw fatalFirestoreError;
@@ -426,10 +438,37 @@ export default function App() {
     }
   }, [isPinLocked, isPrivacyCurtainVisible]);
 
-  // Apply themeMode & custom accent palette to <html>
+  // Apply themeMode, curated colorTheme & custom accent palette to <html>
   useEffect(() => {
     const root = document.documentElement;
     root.classList.remove('dark', 'theme-sepia', 'theme-contrast');
+
+    const curated = getAppThemeById(prefs.colorTheme);
+    if (curated) {
+      if (curated.isDark) {
+        root.classList.add('dark');
+      }
+      root.setAttribute('data-nv-custom-theme', 'true');
+      root.setAttribute('data-nv-theme', curated.id);
+      root.style.setProperty('--nv-bg-canvas', curated.bgCanvas);
+      root.style.setProperty('--nv-bg-sidebar', curated.bgSidebar);
+      root.style.setProperty('--nv-bg-elevated', curated.bgElevated);
+      root.style.setProperty('--nv-border-subtle', curated.border);
+      root.style.setProperty('--nv-accent', curated.accent);
+      root.style.setProperty('--nv-accent-hover', curated.accentHover);
+      root.style.setProperty('--nv-accent-text', curated.accentText);
+      root.style.setProperty('--nv-accent-soft', curated.accentSoft);
+      return;
+    }
+
+    root.removeAttribute('data-nv-custom-theme');
+    root.removeAttribute('data-nv-theme');
+    root.style.removeProperty('--nv-bg-canvas');
+    root.style.removeProperty('--nv-bg-sidebar');
+    root.style.removeProperty('--nv-bg-elevated');
+    root.style.removeProperty('--nv-border-subtle');
+    root.style.removeProperty('--nv-accent-text');
+
     if (prefs.themeMode === 'dark') {
       root.classList.add('dark');
     } else if (prefs.themeMode === 'sepia') {
@@ -442,7 +481,7 @@ export default function App() {
     root.style.setProperty('--nv-accent', palette.hex);
     root.style.setProperty('--nv-accent-hover', palette.hoverHex);
     root.style.setProperty('--nv-accent-soft', palette.softBg);
-  }, [prefs.themeMode, prefs.accentColor]);
+  }, [prefs.themeMode, prefs.accentColor, prefs.colorTheme]);
 
   // Persist last active session (view, note, sort)
   useEffect(() => {
@@ -476,6 +515,10 @@ export default function App() {
     const activeIds = new Set(vault.notes.filter((n) => !n.isTrashed).map((n) => n.id));
     setOpenTabIds((prev) => {
       const filtered = prev.filter((id) => activeIds.has(id) || id === selectedNoteId);
+      return filtered.length === prev.length ? prev : filtered;
+    });
+    setClosedTabIds((prev) => {
+      const filtered = prev.filter((id) => activeIds.has(id));
       return filtered.length === prev.length ? prev : filtered;
     });
   }, [vault.notes, selectedNoteId]);
@@ -916,7 +959,7 @@ export default function App() {
     }
   }, [pendingUrlIntent]);
 
-  // Global Ctrl+Shift+L (Quick Lock), Ctrl+Shift+P (Command Palette), Alt+N (Quick Capture) & Ctrl+K / Cmd+K (Search)
+  // Global shortcuts: Ctrl+Shift+L (Lock), Ctrl+Shift+P (Palette), Ctrl+Shift+T (Reopen Tab), Alt+Left/Right (History), Alt+N (Quick Capture), Ctrl+K (Search)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
@@ -925,6 +968,21 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
         e.preventDefault();
         setIsCommandPaletteOpen((v) => !v);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 't') {
+        if (!isPinLocked && (user || localSessionAllowed)) {
+          e.preventDefault();
+          shortcutActionsRef.current.reopenClosedTab();
+        }
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowLeft') {
+        if (!isPinLocked && (user || localSessionAllowed)) {
+          e.preventDefault();
+          shortcutActionsRef.current.goBack();
+        }
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowRight') {
+        if (!isPinLocked && (user || localSessionAllowed)) {
+          e.preventDefault();
+          shortcutActionsRef.current.goForward();
+        }
       } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'n') {
         if (!isPinLocked && (user || localSessionAllowed)) {
           e.preventDefault();
@@ -1010,6 +1068,15 @@ export default function App() {
         if (activeView.type === 'tag' && !note.tags.includes(activeView.tag)) return false;
       }
 
+      if (
+        selectedTags.length > 0 &&
+        activeView.type !== 'trash' &&
+        activeView.type !== 'archived' &&
+        !selectedTags.every((t) => note.tags.includes(t))
+      ) {
+        return false;
+      }
+
       if (quickFilter === 'priority' && !note.priority) return false;
       if (quickFilter === 'image' && !note.contentHtml.includes('<img')) return false;
       if (quickFilter === 'link' && !note.contentHtml.includes('<a ')) return false;
@@ -1058,6 +1125,7 @@ export default function App() {
     vault.notes,
     vault.notebooks,
     activeView,
+    selectedTags,
     inboxNotebookId,
     privateNotebookIds,
     unlockedPrivateNotebooks,
@@ -2621,6 +2689,7 @@ export default function App() {
         description: 'Digite seu PIN para abrir a Lixeira.',
         onVerified: () => {
           setIsTrashUnlocked(true);
+          setSelectedTags([]);
           setActiveView(view);
           setIsEditing(false);
           setMobileShowEditor(false);
@@ -2638,6 +2707,7 @@ export default function App() {
           setUnlockedPrivateNotebooks((prev) =>
             prev.includes(view.notebookId) ? prev : [...prev, view.notebookId]
           );
+          setSelectedTags([]);
           setActiveView(view);
           setIsEditing(false);
           setMobileShowEditor(false);
@@ -2646,10 +2716,38 @@ export default function App() {
       });
       return;
     }
+    setSelectedTags([]);
     setActiveView(view);
     setIsEditing(false);
     setMobileShowEditor(false);
     setKanbanShowEditor(false);
+  }
+
+  function handleToggleMultiTag(tag: string) {
+    if (activeView.type === 'trash' || activeView.type === 'archived') {
+      setActiveView({ type: 'all' });
+    }
+    setSelectedTags((prev) => {
+      if (prev.includes(tag)) {
+        return prev.filter((t) => t !== tag);
+      }
+      if (activeView.type === 'tag' && activeView.tag !== tag) {
+        const merged = prev.includes(activeView.tag)
+          ? [...prev, tag]
+          : [activeView.tag, ...prev, tag];
+        setActiveView({ type: 'all' });
+        return Array.from(new Set(merged));
+      }
+      return [...prev, tag];
+    });
+  }
+
+  function handleSelectCuratedTheme(theme: AppThemeDefinition) {
+    updatePrefs({
+      colorTheme: theme.id,
+      themeMode: theme.isDark ? 'dark' : 'light',
+    });
+    setActionToast(`Tema "${theme.name}" aplicado.`);
   }
 
   async function handleDuplicateNote(sourceId: string) {
@@ -2935,6 +3033,7 @@ export default function App() {
   }
 
   function handleCloseTab(tabId: string) {
+    setClosedTabIds((prev) => [tabId, ...prev.filter((id) => id !== tabId)].slice(0, 12));
     const remaining = openTabIds.filter((id) => id !== tabId);
     setOpenTabIds(remaining);
     if (selectedNoteId !== tabId) return;
@@ -2949,6 +3048,15 @@ export default function App() {
       setSelectedNoteId(null);
       setIsEditing(false);
     }
+  }
+
+  function handleReopenClosedTab() {
+    const activeIds = new Set(vault.notes.filter((n) => !n.isTrashed).map((n) => n.id));
+    const idx = closedTabIds.findIndex((id) => activeIds.has(id));
+    if (idx === -1) return;
+    const targetId = closedTabIds[idx];
+    setClosedTabIds((prev) => prev.filter((_, i) => i > idx));
+    handleOpenInNewTab(targetId);
   }
 
   const canGoBack = useMemo(() => {
@@ -2986,6 +3094,12 @@ export default function App() {
       }
     }
   }
+
+  shortcutActionsRef.current = {
+    reopenClosedTab: handleReopenClosedTab,
+    goBack: handleGoBack,
+    goForward: handleGoForward,
+  };
 
   function handleSelectInternalNote(targetId: string, opts?: { skipHistory?: boolean }) {
     const target = vault.notes.find((n) => n.id === targetId);
@@ -3347,10 +3461,26 @@ export default function App() {
         run: handleQuickLock,
       },
       {
+        id: 'theme-picker',
+        label: 'Escolher entre 50 Temas Harmoniosos',
+        hint: 'Paletas',
+        run: () => setIsThemePickerOpen(true),
+      },
+      {
+        id: 'media-gallery',
+        label: 'Abrir Galeria Central de Mídias & Anexos',
+        hint: 'Imagens, áudios e anexos',
+        run: () => setIsMediaGalleryOpen(true),
+      },
+      {
         id: 'toggle-theme',
         label: prefs.themeMode === 'dark' ? 'Mudar para Tema Claro' : 'Mudar para Tema Escuro',
         hint: 'Aparência',
-        run: () => updatePrefs({ themeMode: prefs.themeMode === 'dark' ? 'light' : 'dark' }),
+        run: () =>
+          updatePrefs({
+            themeMode: prefs.themeMode === 'dark' ? 'light' : 'dark',
+            colorTheme: null,
+          }),
       },
       {
         id: 'toggle-simple-mode',
@@ -3700,8 +3830,17 @@ export default function App() {
                 })
               }
               onToggleTheme={() =>
-                updatePrefs({ themeMode: prefs.themeMode === 'dark' ? 'light' : 'dark' })
+                updatePrefs({
+                  themeMode: prefs.themeMode === 'dark' ? 'light' : 'dark',
+                  colorTheme: null,
+                })
               }
+              onOpenThemePicker={() => setIsThemePickerOpen(true)}
+              onOpenMediaGallery={() => setIsMediaGalleryOpen(true)}
+              selectedTags={selectedTags}
+              onToggleMultiTag={handleToggleMultiTag}
+              onClearSelectedTags={() => setSelectedTags([])}
+              activeColorThemeName={getAppThemeById(prefs.colorTheme)?.name ?? null}
               isOpenMobile={isMobileSidebarOpen}
               onCloseMobile={() => setIsMobileSidebarOpen(false)}
               onDropMoveNoteToNotebook={handleMoveNoteToNotebook}
@@ -3821,6 +3960,9 @@ export default function App() {
                     onMoveNoteToNotebook={handleMoveNoteToNotebook}
                     onArchiveNote={handleArchiveNote}
                     onDeleteForever={handleDeleteForever}
+                    selectedTags={selectedTags}
+                    onToggleMultiTag={handleToggleMultiTag}
+                    onClearSelectedTags={() => setSelectedTags([])}
                     searchInputRef={searchInputRef}
                   />
                 </div>
@@ -3867,14 +4009,23 @@ export default function App() {
                 </div>
               )}
 
-              {!isFocusMode && (openTabIds.length > 0 || canGoBack || canGoForward) && (
-                <div className="hidden sm:flex items-center gap-1.5 px-2.5 h-9 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/75 shrink-0 print:hidden">
+              {!isFocusMode &&
+                (openTabIds.length > 0 ||
+                  canGoBack ||
+                  canGoForward ||
+                  closedTabIds.some((id) =>
+                    vault.notes.some((n) => n.id === id && !n.isTrashed)
+                  )) && (
+                <div
+                  data-nv-tab-strip="true"
+                  className="hidden sm:flex items-center gap-1.5 px-2.5 h-9 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/75 shrink-0 print:hidden"
+                >
                   <div className="flex items-center gap-0.5 shrink-0">
                     <button
                       type="button"
                       disabled={!canGoBack}
                       onClick={handleGoBack}
-                      title="Nota anterior no histórico"
+                      title="Nota anterior no histórico (Alt+←)"
                       aria-label="Voltar nota anterior"
                       className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition-colors"
                     >
@@ -3884,7 +4035,7 @@ export default function App() {
                       type="button"
                       disabled={!canGoForward}
                       onClick={handleGoForward}
-                      title="Próxima nota no histórico"
+                      title="Próxima nota no histórico (Alt+→)"
                       aria-label="Avançar nota"
                       className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition-colors"
                     >
@@ -3955,6 +4106,20 @@ export default function App() {
                       );
                     })}
                   </div>
+
+                  {closedTabIds.some((id) =>
+                    vault.notes.some((n) => n.id === id && !n.isTrashed)
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={handleReopenClosedTab}
+                      title="Reabrir última aba fechada (Ctrl+Shift+T)"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 shrink-0 whitespace-nowrap transition-colors"
+                    >
+                      <RotateCcw className="w-3 h-3 shrink-0" />
+                      <span>Reabrir aba</span>
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -4118,7 +4283,28 @@ export default function App() {
         prefs={prefs}
         onUpdatePrefs={updatePrefs}
         onOpenPinConfig={() => setIsPinConfigOpen(true)}
+        onOpenThemePicker={() => setIsThemePickerOpen(true)}
         cloudSynced={Boolean(user)}
+      />
+
+      <ThemePickerModal
+        isOpen={isThemePickerOpen}
+        onClose={() => setIsThemePickerOpen(false)}
+        activeColorThemeId={prefs.colorTheme ?? null}
+        onSelectTheme={handleSelectCuratedTheme}
+        onResetDefaultTheme={() => updatePrefs({ colorTheme: null })}
+      />
+
+      <MediaGalleryModal
+        isOpen={isMediaGalleryOpen}
+        onClose={() => setIsMediaGalleryOpen(false)}
+        notes={safeVisibleVaultNotes}
+        onSelectNote={(id) => {
+          handleSelectInternalNote(id);
+          if (prefs.viewLayout === 'kanban') {
+            setKanbanShowEditor(true);
+          }
+        }}
       />
 
       <WhatsNewModal

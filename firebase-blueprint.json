@@ -275,6 +275,12 @@
           "maxLength": 16,
           "pattern": "^(emerald|blue|violet|amber|slate)$"
         },
+        "colorTheme": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-z0-9\\-]+$",
+          "description": "Identificador opcional do tema visual harmonioso selecionado"
+        },
         "listDensity": {
           "type": "string",
           "maxLength": 16,
