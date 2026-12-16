@@ -1,11 +1,15 @@
 import {
+  BellPlus,
+  Check,
   CheckCircle2,
   CheckSquare,
+  Copy,
   ExternalLink,
   Layers,
   ListChecks,
   Menu,
   RotateCcw,
+  Search,
   Shuffle,
   Square,
   X,
@@ -13,6 +17,12 @@ import {
 import React, { useEffect, useMemo, useState } from 'react';
 import type { Note, Notebook } from '../types';
 import { htmlToPlainText, sanitizeHtml } from '../utils/noteHelpers';
+import {
+  computeSm2Next,
+  formatSm2IntervalLabel,
+  getFlashcardSm2,
+  reviewFlashcardSm2,
+} from '../utils/workspacePowerTools';
 
 export interface ExtractedTaskItem {
   index: number;
@@ -86,6 +96,7 @@ interface AllTasksPaneProps {
   onToggleTask: (noteId: string, checkboxIndex: number, nextChecked: boolean) => void;
   onOpenNote: (noteId: string) => void;
   onOpenMobileSidebar: () => void;
+  onScheduleTaskReminder?: (noteId: string, noteTitle: string, taskText: string) => void;
 }
 
 export const AllTasksPane: React.FC<AllTasksPaneProps> = ({
@@ -94,8 +105,12 @@ export const AllTasksPane: React.FC<AllTasksPaneProps> = ({
   onToggleTask,
   onOpenNote,
   onOpenMobileSidebar,
+  onScheduleTaskReminder,
 }) => {
   const [filterMode, setFilterMode] = useState<'pending' | 'all'>('pending');
+  const [taskSearch, setTaskSearch] = useState('');
+  const [notebookFilterId, setNotebookFilterId] = useState<string>('all');
+  const [copiedMd, setCopiedMd] = useState(false);
 
   const notebookMap = useMemo(() => new Map(notebooks.map((nb) => [nb.id, nb])), [notebooks]);
 
@@ -126,16 +141,50 @@ export const AllTasksPane: React.FC<AllTasksPaneProps> = ({
   }, [noteGroups]);
 
   const visibleGroups = useMemo(() => {
+    const q = taskSearch.trim().toLowerCase();
     return noteGroups
-      .map((g) => ({
-        ...g,
-        visibleItems:
-          filterMode === 'pending' ? g.items.filter((i) => !i.checked) : g.items,
-      }))
+      .filter((g) => notebookFilterId === 'all' || g.note.notebookId === notebookFilterId)
+      .map((g) => {
+        const titleMatches = q ? g.note.title.toLowerCase().includes(q) : false;
+        const visibleItems = g.items.filter((item) => {
+          if (filterMode === 'pending' && item.checked) return false;
+          if (!q) return true;
+          return titleMatches || item.text.toLowerCase().includes(q);
+        });
+        return {
+          ...g,
+          doneCount: g.items.filter((i) => i.checked).length,
+          totalCount: g.items.length,
+          visibleItems,
+        };
+      })
       .filter((g) => g.visibleItems.length > 0);
-  }, [noteGroups, filterMode]);
+  }, [filterMode, noteGroups, notebookFilterId, taskSearch]);
 
   const pct = stats.total > 0 ? Math.round((stats.done / stats.total) * 100) : 0;
+
+  async function handleCopyPendingMarkdown() {
+    const lines: string[] = [];
+    for (const g of visibleGroups) {
+      const pendingOrShown = g.visibleItems.filter((i) => !i.checked);
+      const list = pendingOrShown.length > 0 ? pendingOrShown : g.visibleItems;
+      if (list.length === 0) continue;
+      lines.push(`### ${g.note.title.trim() || 'Nota sem título'}`);
+      for (const item of list) {
+        lines.push(`- [${item.checked ? 'x' : ' '}] ${item.text}`);
+      }
+      lines.push('');
+    }
+    const payload = lines.join('\n').trim();
+    if (!payload) return;
+    try {
+      await navigator.clipboard.writeText(payload);
+      setCopiedMd(true);
+      window.setTimeout(() => setCopiedMd(false), 2000);
+    } catch {
+      // Ignore clipboard failures
+    }
+  }
 
   return (
     <main className="flex-1 flex flex-col h-full min-w-0 bg-white dark:bg-slate-950">
@@ -157,12 +206,63 @@ export const AllTasksPane: React.FC<AllTasksPaneProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={taskSearch}
+              onChange={(e) => setTaskSearch(e.target.value)}
+              placeholder="Filtrar tarefa ou nota..."
+              className="pl-7 pr-6 py-1 text-xs rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 w-40 sm:w-48 focus:outline-none focus:border-emerald-600"
+            />
+            {taskSearch && (
+              <button
+                type="button"
+                onClick={() => setTaskSearch('')}
+                aria-label="Limpar busca de tarefas"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          <select
+            value={notebookFilterId}
+            onChange={(e) => setNotebookFilterId(e.target.value)}
+            aria-label="Filtrar tarefas por caderno"
+            className="text-xs px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 max-w-[150px] truncate"
+          >
+            <option value="all">Todos os cadernos</option>
+            {notebooks.map((nb) => (
+              <option key={nb.id} value={nb.id}>
+                {nb.icon ? `${nb.icon} ` : ''}
+                {nb.name}
+              </option>
+            ))}
+          </select>
+
+          {visibleGroups.length > 0 && (
+            <button
+              type="button"
+              onClick={handleCopyPendingMarkdown}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-900 whitespace-nowrap"
+            >
+              {copiedMd ? (
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <Copy className="w-3.5 h-3.5 text-slate-400" />
+              )}
+              <span>{copiedMd ? 'Copiado!' : 'Copiar Markdown'}</span>
+            </button>
+          )}
+
           <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 p-0.5 text-xs font-medium">
             <button
               type="button"
               onClick={() => setFilterMode('pending')}
-              className={`px-2.5 py-1 rounded-md transition-colors ${
+              className={`px-2.5 py-1 rounded-md whitespace-nowrap tabular-nums transition-colors ${
                 filterMode === 'pending'
                   ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400'
@@ -173,7 +273,7 @@ export const AllTasksPane: React.FC<AllTasksPaneProps> = ({
             <button
               type="button"
               onClick={() => setFilterMode('all')}
-              className={`px-2.5 py-1 rounded-md transition-colors ${
+              className={`px-2.5 py-1 rounded-md whitespace-nowrap tabular-nums transition-colors ${
                 filterMode === 'all'
                   ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400'
@@ -190,7 +290,7 @@ export const AllTasksPane: React.FC<AllTasksPaneProps> = ({
           <div className="max-w-3xl mx-auto space-y-1.5">
             <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
               <span>Progresso consolidado das suas checklists</span>
-              <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+              <span className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
                 {stats.done}/{stats.total} concluídas ({pct}%)
               </span>
             </div>
@@ -212,6 +312,8 @@ export const AllTasksPane: React.FC<AllTasksPaneProps> = ({
               <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
                 {stats.total === 0
                   ? 'Nenhuma tarefa encontrada nas suas notas.'
+                  : taskSearch.trim() || notebookFilterId !== 'all'
+                  ? 'Nenhuma tarefa corresponde ao filtro atual.'
                   : 'Todas as tarefas pendentes foram concluídas!'}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -219,7 +321,7 @@ export const AllTasksPane: React.FC<AllTasksPaneProps> = ({
               </p>
             </div>
           ) : (
-            visibleGroups.map(({ note, notebook, visibleItems }) => (
+            visibleGroups.map(({ note, notebook, doneCount, totalCount, visibleItems }) => (
               <section
                 key={note.id}
                 className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 overflow-hidden"
@@ -238,11 +340,14 @@ export const AllTasksPane: React.FC<AllTasksPaneProps> = ({
                         · {notebook.name}
                       </span>
                     )}
+                    <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+                      · {doneCount}/{totalCount}
+                    </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => onOpenNote(note.id)}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 shrink-0"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 shrink-0 whitespace-nowrap"
                   >
                     <span>Abrir nota</span>
                     <ExternalLink className="w-3 h-3" />
@@ -251,11 +356,14 @@ export const AllTasksPane: React.FC<AllTasksPaneProps> = ({
 
                 <ul className="divide-y divide-slate-100 dark:divide-slate-800/70">
                   {visibleItems.map((item) => (
-                    <li key={`${note.id}-${item.index}`}>
+                    <li
+                      key={`${note.id}-${item.index}`}
+                      className="flex items-center justify-between gap-2 pr-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                    >
                       <button
                         type="button"
                         onClick={() => onToggleTask(note.id, item.index, !item.checked)}
-                        className="w-full flex items-start gap-3 px-4 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                        className="flex-1 flex items-start gap-3 px-4 py-2.5 text-left cursor-pointer min-w-0"
                       >
                         {item.checked ? (
                           <CheckSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
@@ -272,6 +380,23 @@ export const AllTasksPane: React.FC<AllTasksPaneProps> = ({
                           {item.text}
                         </span>
                       </button>
+                      {!item.checked && onScheduleTaskReminder && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onScheduleTaskReminder(
+                              note.id,
+                              note.title.trim() || 'Nota sem título',
+                              item.text
+                            )
+                          }
+                          title="Criar lembrete rápido (+1h) na Central de Lembretes"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300 whitespace-nowrap shrink-0"
+                        >
+                          <BellPlus className="w-3 h-3" />
+                          <span>Lembrar +1h</span>
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -387,6 +512,7 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
   onOpenNote,
 }) => {
   const [scope, setScope] = useState<string>('all');
+  const [dueOnly, setDueOnly] = useState<boolean>(false);
   const [queue, setQueue] = useState<FlashcardItem[]>([]);
   const [masteredCount, setMasteredCount] = useState(0);
   const [initialTotal, setInitialTotal] = useState(0);
@@ -415,7 +541,12 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
     return active;
   }, [notes, scope, selectedNote]);
 
-  const extractedCards = useMemo(() => extractFlashcardsFromNotes(scopedNotes), [scopedNotes]);
+  const extractedCards = useMemo(() => {
+    const base = extractFlashcardsFromNotes(scopedNotes);
+    if (!dueOnly) return base;
+    const nowMs = Date.now();
+    return base.filter((c) => new Date(getFlashcardSm2(c.id).nextReviewAt).getTime() <= nowMs);
+  }, [scopedNotes, dueOnly]);
 
   const resetDeck = (shuffleCards = false) => {
     const next = [...extractedCards];
@@ -435,22 +566,21 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
     if (!isOpen) return;
     resetDeck(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, scope]);
+  }, [isOpen, scope, dueOnly]);
 
   if (!isOpen) return null;
 
   const currentCard = queue[0] || null;
 
-  function handleMarkKnown() {
+  function handleRateSm2(quality: 1 | 3 | 4 | 5) {
     if (!currentCard) return;
-    setMasteredCount((c) => c + 1);
-    setQueue((prev) => prev.slice(1));
-    setShowAnswer(false);
-  }
-
-  function handleMarkReviewLater() {
-    if (!currentCard) return;
-    setQueue((prev) => [...prev.slice(1), prev[0]]);
+    reviewFlashcardSm2(currentCard.id, quality);
+    if (quality === 1) {
+      setQueue((prev) => [...prev.slice(1), prev[0]]);
+    } else {
+      setMasteredCount((c) => c + 1);
+      setQueue((prev) => prev.slice(1));
+    }
     setShowAnswer(false);
   }
 
@@ -482,25 +612,36 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
         </div>
 
         <div className="px-5 py-3 border-b border-slate-100 dark:border-slate-900 flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-slate-900/50 text-xs">
-          <select
-            value={scope}
-            onChange={(e) => setScope(e.target.value)}
-            aria-label="Origem dos cartões"
-            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 max-w-[240px]"
-          >
-            <option value="all">Todas as notas</option>
-            {selectedNote && <option value="current">Nota aberta atual</option>}
-            {notebooks.map((nb) => (
-              <option key={nb.id} value={`nb:${nb.id}`}>
-                Caderno: {nb.name}
-              </option>
-            ))}
-            {availableTags.map((tag) => (
-              <option key={tag} value={`tag:${tag}`}>
-                Etiqueta: #{tag}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={scope}
+              onChange={(e) => setScope(e.target.value)}
+              aria-label="Origem dos cartões"
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 max-w-[210px]"
+            >
+              <option value="all">Todas as notas</option>
+              {selectedNote && <option value="current">Nota aberta atual</option>}
+              {notebooks.map((nb) => (
+                <option key={nb.id} value={`nb:${nb.id}`}>
+                  Caderno: {nb.name}
+                </option>
+              ))}
+              {availableTags.map((tag) => (
+                <option key={tag} value={`tag:${tag}`}>
+                  Etiqueta: #{tag}
+                </option>
+              ))}
+            </select>
+            <label className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={dueOnly}
+                onChange={(e) => setDueOnly(e.target.checked)}
+                className="w-3.5 h-3.5 accent-emerald-600"
+              />
+              <span>Devidas hoje (SM-2)</span>
+            </label>
+          </div>
 
           <div className="flex items-center gap-1.5">
             <button
@@ -631,21 +772,30 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
                   Mostrar resposta
                 </button>
               ) : (
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleMarkReviewLater}
-                    className="min-h-[44px] py-2.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-800 dark:text-amber-300 text-sm font-semibold transition-colors cursor-pointer"
-                  >
-                    Revisar de novo
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleMarkKnown}
-                    className="min-h-[44px] py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors cursor-pointer"
-                  >
-                    Já sei ✓
-                  </button>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(
+                    [
+                      { q: 1 as const, label: 'Errei', cls: 'border-red-300 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300' },
+                      { q: 3 as const, label: 'Difícil', cls: 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300' },
+                      { q: 4 as const, label: 'Bom', cls: 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' },
+                      { q: 5 as const, label: 'Fácil', cls: 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700' },
+                    ]
+                  ).map((opt) => {
+                    const preview = computeSm2Next(getFlashcardSm2(currentCard.id), opt.q);
+                    return (
+                      <button
+                        key={opt.q}
+                        type="button"
+                        onClick={() => handleRateSm2(opt.q)}
+                        className={`min-h-[46px] py-2 px-2 rounded-xl border text-xs font-semibold flex flex-col items-center justify-center transition-colors cursor-pointer ${opt.cls}`}
+                      >
+                        <span>{opt.label}</span>
+                        <span className="text-[10px] opacity-80 font-mono">
+                          {formatSm2IntervalLabel(preview.intervalDays)}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </>

@@ -7,6 +7,7 @@ export type MediaFormatKind =
   | 'odp'
   | 'docx'
   | 'xlsx'
+  | 'epub'
   | 'pdf'
   | 'csv'
   | 'markdown'
@@ -40,17 +41,29 @@ export interface PresentationSlide {
   notesText?: string;
 }
 
+export interface ExtractedMediaImage {
+  name: string;
+  dataUrl: string;
+}
+
+export interface EpubChapter {
+  index: number;
+  title: string;
+  html: string;
+}
+
 export interface ZipEntrySummary {
   path: string;
   size: number;
 }
 
 export type ParsedMediaPayload =
-  | { kind: 'odt'; html: string; plainText: string }
+  | { kind: 'odt'; html: string; plainText: string; extractedImages?: ExtractedMediaImage[] }
   | { kind: 'ods'; sheets: SpreadsheetSheet[]; plainText: string }
-  | { kind: 'odp'; slides: PresentationSlide[]; plainText: string }
-  | { kind: 'docx'; html: string; plainText: string }
+  | { kind: 'odp'; slides: PresentationSlide[]; plainText: string; extractedImages?: ExtractedMediaImage[] }
+  | { kind: 'docx'; html: string; plainText: string; extractedImages?: ExtractedMediaImage[] }
   | { kind: 'xlsx'; sheets: SpreadsheetSheet[]; plainText: string }
+  | { kind: 'epub'; chapters: EpubChapter[]; plainText: string; extractedImages?: ExtractedMediaImage[] }
   | { kind: 'pdf'; objectUrl: string; isTempBlob: boolean }
   | { kind: 'csv'; sheets: SpreadsheetSheet[]; plainText: string }
   | { kind: 'markdown'; html: string; plainText: string }
@@ -68,6 +81,7 @@ const MEDIA_FORMAT_LABELS: Record<MediaFormatKind, string> = {
   odp: 'Apresentação ODF (.odp)',
   docx: 'Documento Word (.docx)',
   xlsx: 'Planilha Excel (.xlsx)',
+  epub: 'Livro Digital (.epub)',
   pdf: 'Documento PDF',
   csv: 'Tabela CSV',
   markdown: 'Markdown (.md)',
@@ -93,6 +107,7 @@ export function detectMediaFormat(label: string, srcOrMime = ''): MediaFormatKin
   if (name.endsWith('.odp') || hint.includes('opendocument.presentation')) return 'odp';
   if (name.endsWith('.docx') || hint.includes('wordprocessingml.document')) return 'docx';
   if (name.endsWith('.xlsx') || hint.includes('spreadsheetml.sheet')) return 'xlsx';
+  if (name.endsWith('.epub') || hint.includes('epub+zip')) return 'epub';
   if (name.endsWith('.pdf') || hint.startsWith('data:application/pdf') || hint === 'application/pdf') {
     return 'pdf';
   }
@@ -288,6 +303,13 @@ async function loadZipImagesMap(zip: JSZip): Promise<Map<string, string>> {
   return imageMap;
 }
 
+function imagesMapToList(map: Map<string, string>): ExtractedMediaImage[] {
+  return Array.from(map.entries()).map(([path, dataUrl]) => ({
+    name: path.split('/').pop() || path,
+    dataUrl,
+  }));
+}
+
 function renderOdfInline(
   node: Node,
   styles: Map<string, OdfTextStyle>,
@@ -457,10 +479,12 @@ async function parseOdtBuffer(buf: ArrayBuffer): Promise<ParsedMediaPayload> {
     .map((child) => renderOdfBlock(child, styles, images))
     .join('');
   const cleanHtml = sanitizeHtml(rawHtml || '<p>(Documento vazio)</p>');
+  const extractedImages = imagesMapToList(images);
   return {
     kind: 'odt',
     html: cleanHtml,
     plainText: htmlToTextQuick(cleanHtml),
+    extractedImages: extractedImages.length > 0 ? extractedImages : undefined,
   };
 }
 
@@ -598,7 +622,13 @@ async function parseOdpBuffer(buf: ArrayBuffer): Promise<ParsedMediaPayload> {
     .map((s) => `${s.title}\n${htmlToTextQuick(s.html)}${s.notesText ? `\nNotas: ${s.notesText}` : ''}`)
     .join('\n\n');
 
-  return { kind: 'odp', slides, plainText };
+  const extractedImages = imagesMapToList(images);
+  return {
+    kind: 'odp',
+    slides,
+    plainText,
+    extractedImages: extractedImages.length > 0 ? extractedImages : undefined,
+  };
 }
 
 function renderDocxParagraph(pEl: Element): string {
@@ -719,11 +749,154 @@ async function parseDocxBuffer(buf: ArrayBuffer): Promise<ParsedMediaPayload> {
   }
   flushList();
 
+  const images = await loadZipImagesMap(zip);
+  const extractedImages = imagesMapToList(images);
+
   const cleanHtml = sanitizeHtml(blocks.join('') || '<p>(Documento Word vazio)</p>');
   return {
     kind: 'docx',
     html: cleanHtml,
     plainText: htmlToTextQuick(cleanHtml),
+    extractedImages: extractedImages.length > 0 ? extractedImages : undefined,
+  };
+}
+
+function resolveZipRelativePath(baseFilePath: string, relativeRef: string): string {
+  const cleanRef = decodeURIComponent(relativeRef.split('#')[0].split('?')[0]).trim();
+  if (!cleanRef) return '';
+  if (cleanRef.startsWith('/')) return cleanRef.replace(/^\/+/, '');
+  const baseParts = baseFilePath.split('/');
+  baseParts.pop();
+  const stack = [...baseParts];
+  for (const part of cleanRef.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (stack.length > 0) stack.pop();
+    } else {
+      stack.push(part);
+    }
+  }
+  return stack.join('/');
+}
+
+async function parseEpubBuffer(buf: ArrayBuffer): Promise<ParsedMediaPayload> {
+  const zip = await JSZip.loadAsync(buf);
+  const parser = new DOMParser();
+
+  let opfPath = '';
+  const containerXml = await zip.file('META-INF/container.xml')?.async('string');
+  if (containerXml) {
+    const cDoc = parser.parseFromString(containerXml, 'application/xml');
+    const rf = Array.from(cDoc.getElementsByTagName('*')).find((el) => localName(el) === 'rootfile');
+    opfPath = (rf ? getAttr(rf, 'full-path') : '') || '';
+  }
+  if (!opfPath || !zip.file(opfPath)) {
+    const foundOpf = Object.keys(zip.files).find((k) => /\.opf$/i.test(k));
+    if (!foundOpf) {
+      return { kind: 'unknown', reason: 'Arquivo .opf não encontrado dentro do pacote EPUB.' };
+    }
+    opfPath = foundOpf;
+  }
+
+  const opfXml = await zip.file(opfPath)?.async('string');
+  if (!opfXml) {
+    return { kind: 'unknown', reason: 'Não foi possível ler o manifesto .opf deste EPUB.' };
+  }
+  const opfDoc = parser.parseFromString(opfXml, 'application/xml');
+  const images = await loadZipImagesMap(zip);
+  const extractedImages = imagesMapToList(images);
+
+  const manifestById = new Map<string, { href: string; mediaType: string }>();
+  const allItems = Array.from(opfDoc.getElementsByTagName('*')).filter((el) => localName(el) === 'item');
+  for (const item of allItems) {
+    const id = getAttr(item, 'id');
+    const href = getAttr(item, 'href');
+    const mediaType = getAttr(item, 'media-type') || '';
+    if (id && href) {
+      manifestById.set(id, {
+        href: resolveZipRelativePath(opfPath, href),
+        mediaType,
+      });
+    }
+  }
+
+  const spineRefs = Array.from(opfDoc.getElementsByTagName('*'))
+    .filter((el) => localName(el) === 'itemref')
+    .map((el) => getAttr(el, 'idref') || '')
+    .filter(Boolean);
+
+  const chapterPaths: string[] = [];
+  for (const idref of spineRefs) {
+    const entry = manifestById.get(idref);
+    if (entry && /html|xhtml/i.test(entry.mediaType || entry.href)) {
+      chapterPaths.push(entry.href);
+    }
+  }
+  if (chapterPaths.length === 0) {
+    for (const entry of manifestById.values()) {
+      if (/\.(xhtml|html|htm)$/i.test(entry.href)) {
+        chapterPaths.push(entry.href);
+      }
+    }
+  }
+  if (chapterPaths.length === 0) {
+    return { kind: 'unknown', reason: 'Nenhum capítulo legível encontrado neste livro EPUB.' };
+  }
+
+  const chapters: EpubChapter[] = [];
+  for (let i = 0; i < Math.min(45, chapterPaths.length); i += 1) {
+    const path = chapterPaths[i];
+    const rawHtml = await zip.file(path)?.async('string');
+    if (!rawHtml) continue;
+    const chDoc = parser.parseFromString(rawHtml, 'text/html');
+    const body = chDoc.body;
+    if (!body) continue;
+
+    // Resolve embedded zip images inside chapter DOM
+    const imgs = Array.from(body.querySelectorAll('img'));
+    for (const img of imgs) {
+      const src = img.getAttribute('src') || '';
+      if (!src || src.startsWith('data:')) continue;
+      const resolved = resolveZipRelativePath(path, src);
+      const dataUrl =
+        images.get(resolved) ||
+        Array.from(images.entries()).find(([k]) => k.endsWith('/' + resolved.split('/').pop()))?.[1];
+      if (dataUrl) {
+        img.setAttribute('src', dataUrl);
+      } else {
+        img.remove();
+      }
+    }
+
+    const headingEl = body.querySelector('h1, h2, h3');
+    const titleFromHead = chDoc.querySelector('title')?.textContent?.trim();
+    const chTitle =
+      (headingEl?.textContent || '').replace(/\s+/g, ' ').trim() ||
+      (titleFromHead && titleFromHead.length < 80 ? titleFromHead : '') ||
+      `Capítulo ${chapters.length + 1}`;
+    const cleanHtml = sanitizeHtml(body.innerHTML);
+    if (!cleanHtml.trim() && !body.textContent?.trim()) continue;
+    chapters.push({
+      index: chapters.length + 1,
+      title: chTitle,
+      html: cleanHtml || '<p><br /></p>',
+    });
+  }
+
+  if (chapters.length === 0) {
+    return { kind: 'unknown', reason: 'Capítulos vazios ou formato DRM não suportado neste EPUB.' };
+  }
+
+  const plainText = chapters
+    .map((c) => `${c.title}\n${htmlToTextQuick(c.html)}`)
+    .join('\n\n')
+    .trim();
+
+  return {
+    kind: 'epub',
+    chapters,
+    plainText,
+    extractedImages: extractedImages.length > 0 ? extractedImages : undefined,
   };
 }
 
@@ -958,6 +1131,10 @@ export async function parseMediaForReader(target: MediaReaderTarget): Promise<Pa
     const buf = await resolveTargetBuffer(target);
     return parseXlsxBuffer(buf);
   }
+  if (kind === 'epub') {
+    const buf = await resolveTargetBuffer(target);
+    return parseEpubBuffer(buf);
+  }
   if (kind === 'csv') {
     const txt = await resolveTargetText(target);
     return { kind: 'csv', sheets: parseCsvText(txt), plainText: txt };
@@ -1012,6 +1189,10 @@ function sheetToHtml(sheet: SpreadsheetSheet): string {
   return `<h3>${escapeHtml(sheet.name)}</h3><table><tbody>${rowsHtml}</tbody></table>`;
 }
 
+export function sheetToNoteHtml(sheet: SpreadsheetSheet): string {
+  return sheetToHtml(sheet);
+}
+
 export function parsedMediaToNoteContent(
   label: string,
   payload: ParsedMediaPayload
@@ -1041,6 +1222,17 @@ export function parsedMediaToNoteContent(
             s.notesText ? `<blockquote><strong>Notas:</strong> ${escapeHtml(s.notesText)}</blockquote>` : ''
           }<hr />`
       )
+      .join('');
+    return {
+      title: cleanTitle,
+      contentHtml: sanitizeHtml(html),
+      contentText: payload.plainText,
+    };
+  }
+  if (payload.kind === 'epub') {
+    const html = payload.chapters
+      .slice(0, 20)
+      .map((c) => `<h2>${escapeHtml(c.title)}</h2>${c.html}<hr />`)
       .join('');
     return {
       title: cleanTitle,

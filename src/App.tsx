@@ -9,7 +9,17 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { ArrowLeft, ArrowRight, Bell, EyeOff, RotateCcw, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Bell,
+  Clock,
+  EyeOff,
+  RotateCcw,
+  Save,
+  X,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CommandPaletteModal,
@@ -26,6 +36,10 @@ import {
   WelcomeOnboardingModal,
 } from './components/EntryAndWelcomeScreens';
 import { KanbanBoard, type KanbanStatusKey } from './components/KanbanBoard';
+import {
+  FloatingAudioVideoPlayer,
+  type MiniMediaPlayerTarget,
+} from './components/MediaAndImageToolsModal';
 import { MediaGalleryModal } from './components/MediaGalleryModal';
 import { MediaReaderModal } from './components/MediaReaderModal';
 import { NoteListPane, type QuickSearchFilter } from './components/NoteListPane';
@@ -41,6 +55,12 @@ import {
   FlashcardsModal,
   toggleChecklistItemInHtml,
 } from './components/ProductivityToolsModal';
+import {
+  CriticalReminderModal,
+  HeaderRemindersPopover,
+  RemindersHubModal,
+  type CompleteReminderOptions,
+} from './components/RemindersHubModal';
 import { RichEditor } from './components/RichEditor';
 import { Sidebar } from './components/Sidebar';
 import { ThemePickerModal } from './components/ThemePickerModal';
@@ -53,6 +73,13 @@ import {
   TagManagerModal,
   WhatsNewModal,
 } from './components/WorkspaceExtrasModals';
+import {
+  DuplicateNotesModal,
+  SnippetsAndShortcutsModal,
+  TeleprompterModal,
+  TimelineAndStreakModal,
+  VaultSecurityAuditModal,
+} from './components/WorkspacePowerModals';
 import { auth, googleProvider } from './firebase';
 import {
   batchUpdateFirestoreNotes,
@@ -88,6 +115,7 @@ import {
 } from './utils/biometrics';
 import type { MediaReaderTarget } from './utils/documentReader';
 import {
+  buildBackupZipBlob,
   type EmailBackupSchedule,
   getLocalDateKey,
   isEmailBackupDue,
@@ -115,6 +143,7 @@ import {
   verifyPrivacyPinWithGuard,
 } from './utils/noteExtras';
 import {
+  countWords,
   createDefaultLocalVault,
   getDueDateStatus,
   htmlToPlainText,
@@ -137,6 +166,29 @@ import {
   markReminderKeyNotified,
   requestReminderNotificationPermission,
 } from './utils/notifications';
+import {
+  computeNextDueDateStr,
+  computeNextRecurrenceIso,
+  formatCountdownShort,
+  formatLocalDateTimeIso,
+  isPomodoroRunningFlag,
+  isWithinQuietHours,
+  loadChecklistReminders,
+  loadCompletedRemindersHistory,
+  loadReminderMetaMap,
+  loadReminderSettings,
+  playReminderChime,
+  recordCompletedReminder,
+  saveChecklistReminders,
+  saveReminderSettings,
+  speakReminderAlert,
+  toFirestoreCompatRecurrence,
+  updateNoteReminderMeta,
+  type ChecklistReminderItem,
+  type CompletedReminderEntry,
+  type ReminderMeta,
+  type ReminderSettings,
+} from './utils/reminders';
 import { noteMatchesParsedSearch, parseSearchQuery } from './utils/searchParser';
 import { getAppThemeById, type AppThemeDefinition } from './utils/themes';
 import {
@@ -160,6 +212,30 @@ import {
   saveUserPreferences,
   type UserPreferences,
 } from './utils/userPrefs';
+import {
+  buildNotebookExecutiveIndexHtml,
+  buildVaultAuditReport,
+  clearEmergencyDraft,
+  incrementNoteTimeSeconds,
+  loadCustomShortcuts,
+  loadEmergencyDraft,
+  loadNoteTimeMap,
+  loadPinnedMiniTabs,
+  loadSmartFolders,
+  loadSnoozedNotesMap,
+  loadUiLocale,
+  markBackupCompleted,
+  matchesShortcutEvent,
+  recordWordsWrittenDelta,
+  saveEmergencyDraft,
+  savePinnedMiniTabs,
+  saveSmartFolders,
+  saveUiLocale,
+  snoozeNoteUntil,
+  type EmergencyDraft,
+  type SmartFolder,
+  type UiLocale,
+} from './utils/workspacePowerTools';
 
 const LOCAL_ENTRY_KEY = 'notaviva_local_entry_v1';
 
@@ -331,6 +407,52 @@ export default function App() {
   } | null>(null);
   const [e2eeLockSignal, setE2eeLockSignal] = useState(0);
   const [isQuickCaptureOpen, setIsQuickCaptureOpen] = useState(false);
+
+  // Super Reminders & Workspace Power Tools states
+  const [reminderMetaMap, setReminderMetaMap] = useState<Record<string, ReminderMeta>>(() =>
+    loadReminderMetaMap()
+  );
+  const [reminderSettings, setReminderSettings] = useState<ReminderSettings>(() =>
+    loadReminderSettings()
+  );
+  const [checklistReminders, setChecklistReminders] = useState<ChecklistReminderItem[]>(() =>
+    loadChecklistReminders()
+  );
+  const [completedHistory, setCompletedHistory] = useState<CompletedReminderEntry[]>(() =>
+    loadCompletedRemindersHistory()
+  );
+  const [showRemindersHub, setShowRemindersHub] = useState(false);
+  const [showHeaderRemindersPopover, setShowHeaderRemindersPopover] = useState(false);
+  const [criticalReminderNote, setCriticalReminderNote] = useState<Note | null>(null);
+  const [trashGuardNoteId, setTrashGuardNoteId] = useState<string | null>(null);
+  const [showDuplicatesModal, setShowDuplicatesModal] = useState(false);
+  const [showAuditModal, setShowAuditModal] = useState(false);
+  const [showSnippetsModal, setShowSnippetsModal] = useState(false);
+  const [showTimelineModal, setShowTimelineModal] = useState(false);
+  const [teleprompterNote, setTeleprompterNote] = useState<Note | null>(null);
+  const [miniPlayerTarget, setMiniPlayerTarget] = useState<MiniMediaPlayerTarget | null>(null);
+  const [triageMode, setTriageMode] = useState(false);
+  const [presenterPrivacyMode, setPresenterPrivacyMode] = useState(false);
+  const [showSnoozedNotes, setShowSnoozedNotes] = useState(false);
+  const [snoozedNotesMap, setSnoozedNotesMap] = useState<Record<string, string>>(() =>
+    loadSnoozedNotesMap()
+  );
+  const [pinnedMiniTabs, setPinnedMiniTabs] = useState<string[]>(() => loadPinnedMiniTabs());
+  const [smartFolders, setSmartFolders] = useState<SmartFolder[]>(() => loadSmartFolders());
+  const [noteTimeMap, setNoteTimeMap] = useState<Record<string, number>>(() => loadNoteTimeMap());
+  const [uiLocale, setUiLocale] = useState<UiLocale>(() => loadUiLocale());
+  const [emergencyDraft, setEmergencyDraft] = useState<EmergencyDraft | null>(() => {
+    const draft = loadEmergencyDraft();
+    return draft;
+  });
+  const [findReplaceSignal, setFindReplaceSignal] = useState(0);
+  const [reminderSignal, setReminderSignal] = useState(0);
+  const [insertTimestampSignal, setInsertTimestampSignal] = useState<{
+    ts: string;
+    nonce: number;
+  } | null>(null);
+  const [backupAuditTick, setBackupAuditTick] = useState(0);
+
   const [pendingUrlIntent, setPendingUrlIntent] = useState<{
     action?: string | null;
     shareTitle?: string;
@@ -376,6 +498,8 @@ export default function App() {
   const currentUidRef = useRef<string | null>(null);
   currentUidRef.current = user?.uid ?? null;
   const notifiedReminderKeysRef = useRef<Set<string>>(loadNotifiedReminderKeys());
+  const triggeredCriticalKeysRef = useRef<Set<string>>(new Set());
+  const triggeredPreAlertKeysRef = useRef<Set<string>>(new Set());
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const lastActivityAtRef = useRef<number>(Date.now());
@@ -383,7 +507,8 @@ export default function App() {
     reopenClosedTab: () => void;
     goBack: () => void;
     goForward: () => void;
-  }>({ reopenClosedTab: () => {}, goBack: () => {}, goForward: () => {} });
+    createNewNote: () => void;
+  }>({ reopenClosedTab: () => {}, goBack: () => {}, goForward: () => {}, createNewNote: () => {} });
 
   if (fatalFirestoreError) {
     throw fatalFirestoreError;
@@ -536,11 +661,26 @@ export default function App() {
     return () => clearTimeout(t);
   }, [actionToast]);
 
-  // Poll every 30s so scheduled exact-time reminders trigger automatically
+  // Poll every 15s so scheduled exact-time reminders & snooze timers update accurately
   useEffect(() => {
-    const id = setInterval(() => setNowTick(Date.now()), 30000);
+    const id = setInterval(() => {
+      setNowTick(Date.now());
+      setSnoozedNotesMap(loadSnoozedNotesMap());
+    }, 15000);
     return () => clearInterval(id);
   }, []);
+
+  // Active note focus time tracker (increments every 10s while reading/editing an active note)
+  useEffect(() => {
+    const inWorkspace = Boolean(user) || localSessionAllowed;
+    if (!inWorkspace || isPinLocked || !selectedNoteId) return;
+    const active = vault.notes.find((n) => n.id === selectedNoteId);
+    if (!active || active.isTrashed || isNoteEncryptedHtml(active.contentHtml)) return;
+    const timer = setInterval(() => {
+      setNoteTimeMap(incrementNoteTimeSeconds(selectedNoteId, 10));
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [user, localSessionAllowed, isPinLocked, selectedNoteId, vault.notes]);
 
   // Warn before closing tab while remote saves are queued
   useEffect(() => {
@@ -965,9 +1105,12 @@ export default function App() {
     }
   }, [pendingUrlIntent]);
 
-  // Global shortcuts: Ctrl+Shift+L (Lock), Ctrl+Shift+P (Palette), Ctrl+Shift+T (Reopen Tab), Alt+Left/Right (History), Alt+N (Quick Capture), Ctrl+K (Search)
+  // Global shortcuts + user-customizable shortcuts
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      const custom = loadCustomShortcuts();
+      const unlocked = !isPinLocked && (Boolean(user) || localSessionAllowed);
+
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
         e.preventDefault();
         handleQuickLock();
@@ -975,25 +1118,36 @@ export default function App() {
         e.preventDefault();
         setIsCommandPaletteOpen((v) => !v);
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 't') {
-        if (!isPinLocked && (user || localSessionAllowed)) {
+        if (unlocked) {
           e.preventDefault();
           shortcutActionsRef.current.reopenClosedTab();
         }
       } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowLeft') {
-        if (!isPinLocked && (user || localSessionAllowed)) {
+        if (unlocked) {
           e.preventDefault();
           shortcutActionsRef.current.goBack();
         }
       } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowRight') {
-        if (!isPinLocked && (user || localSessionAllowed)) {
+        if (unlocked) {
           e.preventDefault();
           shortcutActionsRef.current.goForward();
         }
-      } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'n') {
-        if (!isPinLocked && (user || localSessionAllowed)) {
-          e.preventDefault();
-          setIsQuickCaptureOpen((v) => !v);
-        }
+      } else if (unlocked && matchesShortcutEvent(e, custom.remindersHub)) {
+        e.preventDefault();
+        setShowRemindersHub((v) => !v);
+      } else if (unlocked && matchesShortcutEvent(e, custom.newNote)) {
+        e.preventDefault();
+        shortcutActionsRef.current.createNewNote();
+      } else if (unlocked && matchesShortcutEvent(e, custom.findReplace)) {
+        e.preventDefault();
+        setFindReplaceSignal((s) => s + 1);
+      } else if (
+        unlocked &&
+        (matchesShortcutEvent(e, custom.quickCapture) ||
+          (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'n'))
+      ) {
+        e.preventDefault();
+        setIsQuickCaptureOpen((v) => !v);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsFocusMode(false);
@@ -1015,6 +1169,11 @@ export default function App() {
     const timer = setTimeout(() => setUndoTrashToast(null), 7000);
     return () => clearTimeout(timer);
   }, [undoTrashToast]);
+
+  const backupOverdue = useMemo(
+    () => buildVaultAuditReport(vault.notes, vault.notebooks).backupOverdue,
+    [vault.notes, vault.notebooks, backupAuditTick]
+  );
 
   const inboxNotebookId = useMemo(
     () => getInboxNotebookId(vault.notebooks),
@@ -1059,6 +1218,7 @@ export default function App() {
         }
       } else {
         if (note.isTrashed || note.isArchived || inPrivateNb) return false;
+        if (!showSnoozedNotes && snoozedNotesMap[note.id]) return false;
         if (
           activeView.type === 'inbox' &&
           !((inboxNotebookId && note.notebookId === inboxNotebookId) || note.tags.includes('inbox'))
@@ -1141,6 +1301,8 @@ export default function App() {
     quickFilter,
     sortBy,
     recentIds,
+    showSnoozedNotes,
+    snoozedNotesMap,
   ]);
 
   useEffect(() => {
@@ -1491,10 +1653,17 @@ export default function App() {
 
       if (user) {
         try {
-          await updateFirestoreNote(user.uid, noteToSave);
+          await updateFirestoreNote(user.uid, {
+            ...noteToSave,
+            recurrence: toFirestoreCompatRecurrence(noteToSave.recurrence as never),
+          });
           lastSavedHashRef.current.set(noteToSave.id, hash);
           dirtyNotesRef.current.delete(noteToSave.id);
           persistDirtyQueue();
+          if (loadEmergencyDraft()?.noteId === noteToSave.id) {
+            clearEmergencyDraft();
+            setEmergencyDraft(null);
+          }
           setSaveState('saved');
         } catch (err) {
           setFatalFirestoreError(err instanceof Error ? err : new Error(String(err)));
@@ -1510,6 +1679,10 @@ export default function App() {
         });
         if (!res.ok) throw new Error('Save failed');
         lastSavedHashRef.current.set(noteToSave.id, hash);
+        if (loadEmergencyDraft()?.noteId === noteToSave.id) {
+          clearEmergencyDraft();
+          setEmergencyDraft(null);
+        }
         setSaveState('saved');
       } catch {
         setSaveState('offline');
@@ -1522,19 +1695,42 @@ export default function App() {
     const now = new Date().toISOString();
     let updatedNoteRef: Note | null = null;
     let baseUpdatedAt = now;
+    let wordDelta = 0;
 
     setVault((prev) => {
       const nextNotes = prev.notes.map((n) => {
         if (n.id !== id) return n;
         baseUpdatedAt = dirtyNotesRef.current.get(id)?.baseUpdatedAt ?? n.updatedAt;
+        if (patch.contentText !== undefined) {
+          const prevWords = countWords(n.contentText || '');
+          const nextWords = countWords(patch.contentText || '');
+          wordDelta = Math.max(0, nextWords - prevWords);
+        }
+        const sanitizedPatchRecurrence =
+          patch.recurrence !== undefined
+            ? toFirestoreCompatRecurrence(patch.recurrence as never)
+            : n.recurrence;
         const merged: Note = {
           ...n,
           ...patch,
+          recurrence: sanitizedPatchRecurrence,
           contentHtml:
             patch.contentHtml !== undefined ? sanitizeHtml(patch.contentHtml) : n.contentHtml,
           updatedAt: now,
         };
         updatedNoteRef = merged;
+        if (
+          (patch.contentHtml !== undefined || patch.title !== undefined) &&
+          !merged.isTrashed &&
+          !isNoteEncryptedHtml(merged.contentHtml)
+        ) {
+          saveEmergencyDraft({
+            noteId: id,
+            title: merged.title,
+            contentHtml: merged.contentHtml,
+            savedAt: now,
+          });
+        }
         return merged;
       });
       const nextVault: VaultData = { ...prev, notes: nextNotes, lastSyncedAt: now };
@@ -1546,6 +1742,10 @@ export default function App() {
       }
       return nextVault;
     });
+
+    if (wordDelta > 0 && wordDelta < 400) {
+      recordWordsWrittenDelta(wordDelta);
+    }
 
     setSaveState('saving');
     const prevTimer = pendingSaveTimersRef.current.get(id);
@@ -1682,6 +1882,7 @@ export default function App() {
     notebookId: string;
     asChecklist: boolean;
     openAfterSave: boolean;
+    reminderAt?: string | null;
   }) {
     const now = new Date().toISOString();
     const targetNotebookId = payload.notebookId || (await ensureTargetNotebookId(now));
@@ -1703,6 +1904,7 @@ export default function App() {
       contentHtml: cleanHtml,
       contentText: htmlToPlainText(cleanHtml),
       tags: payload.tags,
+      reminderAt: payload.reminderAt ?? null,
       isFavorite: false,
       isTrashed: false,
       hasChecklist,
@@ -2413,9 +2615,17 @@ export default function App() {
     }
   }
 
-  function handleMoveToTrash(id: string) {
+  function executeMoveToTrash(id: string, clearReminder = false) {
     const existing = vault.notes.find((n) => n.id === id);
-    handleUpdateNote(id, { isTrashed: true, isFavorite: false, isPinned: false });
+    handleUpdateNote(id, {
+      isTrashed: true,
+      isFavorite: false,
+      isPinned: false,
+      ...(clearReminder ? { reminderAt: null, recurrence: null } : {}),
+    });
+    if (clearReminder) {
+      setReminderMetaMap(updateNoteReminderMeta(id, { recurrence: null, isCritical: false, snoozeCount: 0 }));
+    }
     setUndoTrashToast({
       items: [
         {
@@ -2427,6 +2637,19 @@ export default function App() {
     });
     setIsEditing(false);
     setMobileShowEditor(false);
+  }
+
+  function handleMoveToTrash(id: string) {
+    const existing = vault.notes.find((n) => n.id === id);
+    if (
+      existing?.reminderAt &&
+      !Number.isNaN(new Date(existing.reminderAt).getTime()) &&
+      new Date(existing.reminderAt).getTime() > Date.now()
+    ) {
+      setTrashGuardNoteId(id);
+      return;
+    }
+    executeMoveToTrash(id, false);
   }
 
   function handleRestoreFromTrash(id: string) {
@@ -2857,12 +3080,23 @@ export default function App() {
   function handleArchiveNote(noteId: string, archive: boolean) {
     const note = vault.notes.find((n) => n.id === noteId);
     if (!note) return;
+    const clearRem = archive && reminderSettings.clearOnArchive;
     handleUpdateNote(noteId, {
       isArchived: archive,
       isTrashed: false,
       ...(archive ? { isPinned: false } : {}),
+      ...(clearRem ? { reminderAt: null, recurrence: null } : {}),
     });
-    setActionToast(archive ? 'Nota arquivada.' : 'Nota restaurada do arquivo.');
+    if (clearRem) {
+      setReminderMetaMap(updateNoteReminderMeta(noteId, { recurrence: null, isCritical: false, snoozeCount: 0 }));
+    }
+    setActionToast(
+      archive
+        ? clearRem
+          ? 'Nota arquivada e lembrete limpo.'
+          : 'Nota arquivada.'
+        : 'Nota restaurada do arquivo.'
+    );
   }
 
   function handleDropFavoriteNote(noteId: string) {
@@ -3153,6 +3387,7 @@ export default function App() {
     reopenClosedTab: handleReopenClosedTab,
     goBack: handleGoBack,
     goForward: handleGoForward,
+    createNewNote: () => void handleCreateNote('blank'),
   };
 
   function handleSelectInternalNote(targetId: string, opts?: { skipHistory?: boolean }) {
@@ -3295,6 +3530,16 @@ export default function App() {
     setSavedSearches(deleteSavedSearch(id));
   }
 
+  const getMaskedNoteForNotification = useCallback(
+    (note: Note): Note => {
+      const shouldMask =
+        presenterPrivacyMode || Boolean(note.isLocked) || privateNotebookIds.has(note.notebookId);
+      if (!shouldMask) return note;
+      return { ...note, title: '🔒 Lembrete privado' };
+    },
+    [presenterPrivacyMode, privateNotebookIds]
+  );
+
   const dueReminders = useMemo(() => {
     return safeVisibleVaultNotes
       .filter((n) => {
@@ -3306,6 +3551,33 @@ export default function App() {
       })
       .sort((a, b) => (a.reminderAt || '').localeCompare(b.reminderAt || ''));
   }, [safeVisibleVaultNotes, nowTick, dismissedReminderKeys]);
+
+  const upcomingReminders = useMemo(() => {
+    return safeVisibleVaultNotes
+      .filter((n) => {
+        if (n.isTrashed || n.isArchived || !n.reminderAt) return false;
+        const ts = new Date(n.reminderAt).getTime();
+        return !Number.isNaN(ts) && ts > nowTick;
+      })
+      .sort((a, b) => (a.reminderAt || '').localeCompare(b.reminderAt || ''));
+  }, [safeVisibleVaultNotes, nowTick]);
+
+  const dueChecklistReminders = useMemo(() => {
+    return checklistReminders.filter((item) => {
+      if (item.done) return false;
+      const ts = new Date(item.reminderAt).getTime();
+      return !Number.isNaN(ts) && ts <= nowTick;
+    });
+  }, [checklistReminders, nowTick]);
+
+  // Tab title live due badge
+  useEffect(() => {
+    const totalDue = dueReminders.length + dueChecklistReminders.length;
+    document.title = totalDue > 0 ? `(${totalDue}) Lembrete! · NotaViva` : 'NotaViva';
+    return () => {
+      document.title = 'NotaViva';
+    };
+  }, [dueReminders.length, dueChecklistReminders.length]);
 
   // Auto-clean expired Trash notes according to prefs.trashAutoEmptyDays
   useEffect(() => {
@@ -3325,25 +3597,110 @@ export default function App() {
     });
   }, [user, localSessionAllowed, isLoading, isPinLocked, prefs.trashAutoEmptyDays, vault.notes]);
 
-  // Dispatch Web & Android PWA system notifications when scheduled reminders come due
+  // Super Reminders engine: Pre-alerts, Quiet Hours, Pomodoro DND, Offline Sound, TTS & Critical Modal
   useEffect(() => {
     const inWorkspace = Boolean(user) || localSessionAllowed;
-    if (!inWorkspace || isPinLocked || !prefs.notificationsEnabled) return;
-    if (getReminderNotificationPermission() !== 'granted') return;
+    if (!inWorkspace || isPinLocked) return;
 
+    const inQuiet = isWithinQuietHours(reminderSettings);
+    const pomoPaused = reminderSettings.pauseNonCriticalDuringPomodoro && isPomodoroRunningFlag();
+    const canNotify =
+      prefs.notificationsEnabled && getReminderNotificationPermission() === 'granted';
+
+    // Pre-alerts before due time
+    for (const note of upcomingReminders) {
+      if (!note.reminderAt) continue;
+      const meta = reminderMetaMap[note.id];
+      const preMins = meta?.preAlertMinutes || 0;
+      if (!preMins) continue;
+      const targetMs = new Date(note.reminderAt).getTime();
+      const preMs = targetMs - preMins * 60_000;
+      if (nowTick < preMs || nowTick >= targetMs) continue;
+      const preKey = `pre:${note.id}:${note.reminderAt}:${preMins}`;
+      if (triggeredPreAlertKeysRef.current.has(preKey)) continue;
+      if (inQuiet || (pomoPaused && !meta?.isCritical)) continue;
+      triggeredPreAlertKeysRef.current.add(preKey);
+      if (canNotify) {
+        const masked = getMaskedNoteForNotification(note);
+        void dispatchReminderNotification(
+          { ...masked, title: `⏳ Em ${preMins} min: ${masked.title}` },
+          (targetId) => handleSelectInternalNote(targetId)
+        );
+      }
+      if (reminderSettings.soundEnabled) {
+        playReminderChime('soft');
+      }
+    }
+
+    // Due note reminders
     for (const note of dueReminders) {
       if (!note.reminderAt) continue;
       const key = `${note.id}:${note.reminderAt}`;
+      const meta = reminderMetaMap[note.id];
+
+      if (meta?.isCritical && !triggeredCriticalKeysRef.current.has(key) && !inQuiet) {
+        triggeredCriticalKeysRef.current.add(key);
+        setCriticalReminderNote(note);
+      }
+
       if (notifiedReminderKeysRef.current.has(key)) continue;
+      if (inQuiet || (pomoPaused && !meta?.isCritical)) continue;
+
       notifiedReminderKeysRef.current.add(key);
       markReminderKeyNotified(key);
-      void dispatchReminderNotification(note, (targetId) => {
-        setSelectedNoteId(targetId);
-        setIsEditing(false);
-        setMobileShowEditor(true);
-      });
+
+      if (canNotify) {
+        void dispatchReminderNotification(getMaskedNoteForNotification(note), (targetId) => {
+          handleSelectInternalNote(targetId);
+        });
+      }
+      if (reminderSettings.soundEnabled) {
+        playReminderChime(reminderSettings.soundTone);
+      }
+      if (reminderSettings.speakAlert) {
+        const spoken =
+          presenterPrivacyMode || note.isLocked
+            ? 'Lembrete privado'
+            : note.title.trim() || 'Nota sem título';
+        speakReminderAlert(spoken);
+      }
     }
-  }, [dueReminders, prefs.notificationsEnabled, isPinLocked, user, localSessionAllowed]);
+
+    // Checklist reminders
+    for (const item of dueChecklistReminders) {
+      const cKey = `chk:${item.id}:${item.reminderAt}`;
+      if (notifiedReminderKeysRef.current.has(cKey)) continue;
+      if (inQuiet || pomoPaused) continue;
+      notifiedReminderKeysRef.current.add(cKey);
+      markReminderKeyNotified(cKey);
+      if (canNotify) {
+        void dispatchReminderNotification(
+          {
+            id: item.noteId,
+            title: presenterPrivacyMode ? '🔒 Tarefa privada' : `☑️ Tarefa: ${item.taskText}`,
+            reminderAt: item.reminderAt,
+          },
+          (targetId) => handleSelectInternalNote(targetId)
+        );
+      }
+      if (reminderSettings.soundEnabled) {
+        playReminderChime(reminderSettings.soundTone);
+      }
+    }
+  }, [
+    dueReminders,
+    upcomingReminders,
+    dueChecklistReminders,
+    nowTick,
+    prefs.notificationsEnabled,
+    isPinLocked,
+    user,
+    localSessionAllowed,
+    reminderMetaMap,
+    reminderSettings,
+    presenterPrivacyMode,
+    getMaskedNoteForNotification,
+  ]);
 
   // Execute queued PWA shortcut (?action=...) or Android Share Target payload (?share_title/text/url)
   useEffect(() => {
@@ -3395,14 +3752,252 @@ export default function App() {
     }
   }, [pendingUrlIntent, user, localSessionAllowed, isLoading, isPinLocked, inboxNotebookId]);
 
+  function handleUpdateNoteReminderMeta(
+    noteId: string,
+    reminderAt: string | null,
+    patch?: Partial<ReminderMeta>
+  ) {
+    const nextMap = updateNoteReminderMeta(noteId, patch || {});
+    setReminderMetaMap(nextMap);
+    const meta = nextMap[noteId] || {};
+    const compatRecurrence = toFirestoreCompatRecurrence(meta.recurrence);
+    handleUpdateNote(noteId, { reminderAt, recurrence: compatRecurrence });
+  }
+
+  function handleSnoozeReminderCustom(noteId: string, nextIso: string) {
+    const meta = reminderMetaMap[noteId] || {};
+    const nextMap = updateNoteReminderMeta(noteId, { snoozeCount: (meta.snoozeCount || 0) + 1 });
+    setReminderMetaMap(nextMap);
+    handleUpdateNote(noteId, { reminderAt: nextIso });
+    setActionToast('Lembrete reagendado.');
+  }
+
   function handleSnoozeReminder(note: Note) {
     const next = new Date(Date.now() + 60 * 60 * 1000);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const localIso = `${next.getFullYear()}-${pad(next.getMonth() + 1)}-${pad(
-      next.getDate()
-    )}T${pad(next.getHours())}:${pad(next.getMinutes())}`;
-    handleUpdateNote(note.id, { reminderAt: localIso });
-    setActionToast('Lembrete adiado em 1 hora.');
+    handleSnoozeReminderCustom(note.id, formatLocalDateTimeIso(next));
+  }
+
+  async function handleCompleteNoteReminder(opts: CompleteReminderOptions) {
+    const note = vault.notes.find((n) => n.id === opts.noteId);
+    if (!note) return;
+    const meta = reminderMetaMap[note.id] || {};
+    const effRecurrence = meta.recurrence ?? note.recurrence ?? null;
+
+    setCompletedHistory(
+      recordCompletedReminder({
+        noteId: note.id,
+        noteTitle: note.title.trim() || 'Nota sem título',
+        reminderAt: note.reminderAt || new Date().toISOString(),
+        snoozeCount: meta.snoozeCount || 0,
+      })
+    );
+
+    const nextReminderAt = effRecurrence
+      ? computeNextRecurrenceIso(
+          note.reminderAt || formatLocalDateTimeIso(new Date()),
+          effRecurrence,
+          Boolean(meta.skipWeekends)
+        )
+      : null;
+    const nextDueDate = effRecurrence
+      ? computeNextDueDateStr(note.dueDate, effRecurrence, Boolean(meta.skipWeekends))
+      : note.dueDate ?? null;
+
+    const shouldLog = Boolean(opts.withLog || meta.logOnComplete);
+    let nextHtml = note.contentHtml;
+    let nextText = note.contentText;
+    if (shouldLog && !isNoteEncryptedHtml(note.contentHtml)) {
+      const logLine = `<p><em>✅ Lembrete concluído em ${new Date().toLocaleString('pt-BR')}</em></p>`;
+      nextHtml = sanitizeHtml(`${note.contentHtml || ''}${logLine}`);
+      nextText = htmlToPlainText(nextHtml);
+    }
+
+    setReminderMetaMap(updateNoteReminderMeta(note.id, { snoozeCount: 0 }));
+    handleUpdateNote(note.id, {
+      reminderAt: nextReminderAt,
+      dueDate: nextDueDate,
+      recurrence: toFirestoreCompatRecurrence(effRecurrence),
+      ...(shouldLog ? { contentHtml: nextHtml, contentText: nextText } : {}),
+    });
+
+    const followMins = opts.createFollowUpMinutes ?? meta.followUpMinutes ?? null;
+    if (followMins && followMins > 0) {
+      const now = new Date().toISOString();
+      const followIso = formatLocalDateTimeIso(new Date(Date.now() + followMins * 60_000));
+      const followNote: Note = {
+        id: `note-${crypto.randomUUID()}`,
+        notebookId: note.notebookId,
+        title: `Follow-up: ${note.title.trim() || 'Tarefa anterior'}`,
+        contentHtml: `<p>Continuação automática do lembrete anterior.</p>`,
+        contentText: 'Continuação automática do lembrete anterior.',
+        tags: note.tags.slice(0, 6),
+        reminderAt: followIso,
+        isFavorite: false,
+        isTrashed: false,
+        hasChecklist: false,
+        orderIndex: getMinOrderIndex() - 10,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await createAndPersistNote(followNote, false);
+      setActionToast(`Concluído + follow-up criado para ${followIso.replace('T', ' ')}!`);
+    } else if (nextReminderAt) {
+      setActionToast(`Concluído! Próxima recorrência: ${new Date(nextReminderAt).toLocaleString('pt-BR')}`);
+    } else {
+      setActionToast('Lembrete concluído!');
+    }
+  }
+
+  function handleClearOverdueOlderThanDays(days: number) {
+    const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+    const targets = safeVisibleVaultNotes.filter((n) => {
+      if (n.isTrashed || n.isArchived || !n.reminderAt) return false;
+      const ts = new Date(n.reminderAt).getTime();
+      return !Number.isNaN(ts) && ts < cutoff;
+    });
+    targets.forEach((n) => {
+      handleUpdateNoteReminderMeta(n.id, null, { recurrence: null, isCritical: false, snoozeCount: 0 });
+    });
+    setActionToast(`${targets.length} lembrete(s) antigos limpo(s).`);
+  }
+
+  function handleToggleChecklistReminderDone(id: string) {
+    const next = checklistReminders.map((c) => (c.id === id ? { ...c, done: !c.done } : c));
+    setChecklistReminders(next);
+    saveChecklistReminders(next);
+  }
+
+  function handleRemoveChecklistReminder(id: string) {
+    const next = checklistReminders.filter((c) => c.id !== id);
+    setChecklistReminders(next);
+    saveChecklistReminders(next);
+  }
+
+  function handleAddChecklistReminder(item: Omit<ChecklistReminderItem, 'id'>) {
+    const next: ChecklistReminderItem[] = [
+      { ...item, id: `chk-${crypto.randomUUID().slice(0, 8)}` },
+      ...checklistReminders,
+    ];
+    setChecklistReminders(next);
+    saveChecklistReminders(next);
+    setActionToast('Lembrete de tarefa adicionado!');
+  }
+
+  function handleTogglePinMiniTab(noteId: string) {
+    setPinnedMiniTabs((prev) => {
+      let next: string[];
+      if (prev.includes(noteId)) {
+        next = prev.filter((id) => id !== noteId);
+        setActionToast('Atalho desafixado da barra.');
+      } else {
+        next = [...prev.slice(-2), noteId];
+        setActionToast('Nota fixada nos atalhos rápidos (até 3)!');
+      }
+      savePinnedMiniTabs(next);
+      return next;
+    });
+  }
+
+  function handleSnoozeNoteUntil(noteId: string, untilIso: string | null) {
+    const next = snoozeNoteUntil(noteId, untilIso);
+    setSnoozedNotesMap(next);
+    setActionToast(untilIso ? 'Nota ocultada temporariamente (Soneca)!' : 'Nota reexibida na lista.');
+  }
+
+  async function handleBatchReminder(ids: string[], reminderAt: string) {
+    ids.forEach((id) => handleUpdateNote(id, { reminderAt }));
+    setActionToast(`Lembrete definido em ${ids.length} nota(s)!`);
+  }
+
+  function handleTriageAction(
+    noteId: string,
+    action: 'keep' | 'archive' | 'trash' | 'snooze1d'
+  ) {
+    const idx = filteredNotes.findIndex((n) => n.id === noteId);
+    const nextId = filteredNotes[idx + 1]?.id || filteredNotes[idx - 1]?.id || null;
+    if (action === 'archive') {
+      handleArchiveNote(noteId, true);
+    } else if (action === 'trash') {
+      handleMoveToTrash(noteId);
+    } else if (action === 'snooze1d') {
+      handleSnoozeNoteUntil(noteId, new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString());
+    }
+    if (nextId) {
+      setSelectedNoteId(nextId);
+    } else {
+      setTriageMode(false);
+      setActionToast('Triagem concluída — Caixa em dia!');
+    }
+  }
+
+  function handleOpenRandomOldNote() {
+    const now = Date.now();
+    const candidates = safeVisibleVaultNotes.filter(
+      (n) => !n.isTrashed && !n.isArchived && !isNoteEncryptedHtml(n.contentHtml)
+    );
+    const old = candidates.filter((n) => now - new Date(n.updatedAt).getTime() > 7 * 86400000);
+    const pool = old.length > 0 ? old : candidates;
+    if (pool.length === 0) {
+      setActionToast('Nenhuma nota elegível encontrada.');
+      return;
+    }
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    handleSelectInternalNote(pick.id);
+    setActionToast(`Redescobrindo: "${pick.title.trim() || 'Sem título'}"`);
+  }
+
+  function handleMergeDuplicateCluster(primaryId: string, mergedHtml: string, removeIds: string[]) {
+    const clean = sanitizeHtml(mergedHtml);
+    handleUpdateNote(primaryId, {
+      contentHtml: clean,
+      contentText: htmlToPlainText(clean),
+      hasChecklist: clean.includes('type="checkbox"') || clean.includes("type='checkbox'"),
+    });
+    if (removeIds.length > 0) {
+      void applyBatchPatch(removeIds, { isTrashed: true, isFavorite: false, isPinned: false });
+    }
+    setActionToast('Notas mescladas e duplicadas movidas para a Lixeira!');
+  }
+
+  async function handleCreateExecutiveIndex(notebookId: string) {
+    const nb = vault.notebooks.find((b) => b.id === notebookId);
+    if (!nb) return;
+    const now = new Date().toISOString();
+    const html = sanitizeHtml(buildNotebookExecutiveIndexHtml(nb, safeVisibleVaultNotes));
+    await createAndPersistNote(
+      {
+        id: `note-${crypto.randomUUID()}`,
+        notebookId: nb.id,
+        title: `📚 Índice Executivo — ${nb.name}`,
+        contentHtml: html,
+        contentText: htmlToPlainText(html),
+        tags: ['indice'],
+        isFavorite: false,
+        isPinned: true,
+        isTrashed: false,
+        hasChecklist: false,
+        orderIndex: getMinOrderIndex() - 10,
+        createdAt: now,
+        updatedAt: now,
+      },
+      false
+    );
+    setActionToast(`Índice de "${nb.name}" criado!`);
+  }
+
+  async function handleExportAuditBackup() {
+    const { blob, filename } = await buildBackupZipBlob(vault);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    markBackupCompleted();
+    setBackupAuditTick((t) => t + 1);
+    setActionToast('Backup completo exportado!');
   }
 
   function handleDismissReminder(note: Note) {
@@ -3566,6 +4161,12 @@ export default function App() {
         },
       },
       {
+        id: 'reminders-hub',
+        label: 'Abrir Central de Super Lembretes',
+        hint: 'Ctrl+Shift+R',
+        run: () => setShowRemindersHub(true),
+      },
+      {
         id: 'reminders-view',
         label: 'Ver Notas com Lembretes Programados',
         hint: 'Agenda',
@@ -3577,8 +4178,55 @@ export default function App() {
         },
       },
       {
+        id: 'triage-inbox',
+        label: triageMode ? 'Sair da Triagem Inbox Zero' : 'Iniciar Triagem Rápida (Inbox Zero)',
+        hint: 'Organização',
+        run: () => {
+          setTriageMode((v) => !v);
+          setMobileShowEditor(false);
+        },
+      },
+      {
+        id: 'rediscover-old',
+        label: 'Redescobrir Nota Antiga Aleatória',
+        hint: 'Memória do cofre',
+        run: handleOpenRandomOldNote,
+      },
+      {
+        id: 'duplicates-detector',
+        label: 'Detectar e Mesclar Notas Duplicadas',
+        hint: 'Limpeza',
+        run: () => setShowDuplicatesModal(true),
+      },
+      {
+        id: 'vault-audit',
+        label: 'Abrir Auditoria, Links Quebrados & Backup',
+        hint: 'Saúde do cofre',
+        run: () => setShowAuditModal(true),
+      },
+      {
+        id: 'timeline-goal',
+        label: 'Abrir Linha do Tempo & Meta Diária',
+        hint: 'Escrita diária',
+        run: () => setShowTimelineModal(true),
+      },
+      {
+        id: 'snippets-language',
+        label: 'Configurar Atalhos de Texto, Snippets & Idioma',
+        hint: 'Produtividade',
+        run: () => setShowSnippetsModal(true),
+      },
+      {
+        id: 'presenter-privacy',
+        label: presenterPrivacyMode
+          ? 'Desativar Modo Privacidade de Apresentador'
+          : 'Ativar Modo Privacidade de Apresentador',
+        hint: 'Ofuscar lista',
+        run: () => setPresenterPrivacyMode((v) => !v),
+      },
+      {
         id: 'flashcards',
-        label: 'Abrir Revisão em Flashcards',
+        label: 'Abrir Revisão em Flashcards (SM-2)',
         hint: 'Estudo ativo',
         run: () => setIsFlashcardsOpen(true),
       },
@@ -3589,7 +4237,14 @@ export default function App() {
         run: () => setShowWelcomeModal(true),
       },
     ],
-    [prefs.viewLayout, prefs.themeMode, prefs.simpleMode, selectedNote]
+    [
+      prefs.viewLayout,
+      prefs.themeMode,
+      prefs.simpleMode,
+      selectedNote,
+      triageMode,
+      presenterPrivacyMode,
+    ]
   );
 
   const isCheckingCloudPin = Boolean(user && cloudPinCheckedForUid !== user.uid);
@@ -3780,12 +4435,59 @@ export default function App() {
         </div>
       )}
 
+      {emergencyDraft && (
+        <div className="px-4 py-2 bg-sky-50 dark:bg-sky-950/45 border-b border-sky-200 dark:border-sky-900 text-xs text-sky-950 dark:text-sky-100 flex flex-wrap items-center justify-between gap-2 shrink-0 print:hidden">
+          <div className="flex items-center gap-2 min-w-0">
+            <Save className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+            <span className="truncate">
+              Rascunho de emergência encontrado: <strong>{emergencyDraft.title || 'Sem título'}</strong>
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const target = vault.notes.find((n) => n.id === emergencyDraft.noteId);
+                if (target && !target.isTrashed && !isNoteEncryptedHtml(target.contentHtml)) {
+                  const clean = sanitizeHtml(emergencyDraft.contentHtml);
+                  handleUpdateNote(target.id, {
+                    title: emergencyDraft.title,
+                    contentHtml: clean,
+                    contentText: htmlToPlainText(clean),
+                  });
+                  handleSelectInternalNote(target.id);
+                  setActionToast('Rascunho restaurado!');
+                }
+                clearEmergencyDraft();
+                setEmergencyDraft(null);
+              }}
+              className="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-700 text-white font-semibold"
+            >
+              Restaurar rascunho
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                clearEmergencyDraft();
+                setEmergencyDraft(null);
+              }}
+              className="px-2 py-1 text-sky-700 dark:text-sky-300 hover:underline"
+            >
+              Descartar
+            </button>
+          </div>
+        </div>
+      )}
+
       {dueReminders.length > 0 && (
         <div className="px-4 py-2 bg-amber-50 dark:bg-amber-950/45 border-b border-amber-200 dark:border-amber-900 text-xs text-amber-950 dark:text-amber-100 flex flex-wrap items-center justify-between gap-2 shrink-0 print:hidden">
           <div className="flex items-center gap-2 min-w-0">
             <Bell className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
             <span className="truncate">
-              <strong>Lembrete:</strong> {dueReminders[0].title.trim() || 'Nota sem título'}
+              <strong>Lembrete:</strong>{' '}
+              {presenterPrivacyMode && dueReminders[0].isLocked
+                ? '🔒 Lembrete privado'
+                : dueReminders[0].title.trim() || 'Nota sem título'}
               {dueReminders.length > 1 ? ` (+${dueReminders.length - 1} pendente(s))` : ''}
             </span>
           </div>
@@ -3808,6 +4510,13 @@ export default function App() {
             )}
             <button
               type="button"
+              onClick={() => handleCompleteNoteReminder({ noteId: dueReminders[0].id })}
+              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+            >
+              Concluir
+            </button>
+            <button
+              type="button"
               onClick={() => handleSelectInternalNote(dueReminders[0].id)}
               className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold"
             >
@@ -3819,6 +4528,13 @@ export default function App() {
               className="px-2.5 py-1 rounded border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 font-medium"
             >
               Adiar 1h
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRemindersHub(true)}
+              className="px-2.5 py-1 rounded border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 font-medium"
+            >
+              Central
             </button>
             <button
               type="button"
@@ -3907,6 +4623,44 @@ export default function App() {
               onDropFavoriteNote={handleDropFavoriteNote}
               onDropArchiveNote={handleDropArchiveNote}
               onDropTrashNote={handleMoveToTrash}
+              uiLocale={uiLocale}
+              dueRemindersCount={dueReminders.length + dueChecklistReminders.length}
+              backupOverdue={backupOverdue}
+              pinnedMiniTabs={pinnedMiniTabs}
+              onOpenNoteById={(id) => handleSelectInternalNote(id)}
+              onUnpinMiniTab={(id) => handleTogglePinMiniTab(id)}
+              smartFolders={smartFolders}
+              onApplySmartFolder={(folder) => {
+                setActiveView({ type: 'all' });
+                setSearchQuery(folder.query);
+                setMobileShowEditor(false);
+              }}
+              onDeleteSmartFolder={(id) => {
+                const next = smartFolders.filter((f) => f.id !== id);
+                setSmartFolders(next);
+                saveSmartFolders(next);
+              }}
+              onCreateSmartFolder={(name, query) => {
+                const next: SmartFolder[] = [
+                  ...smartFolders,
+                  { id: `sf-${crypto.randomUUID().slice(0, 8)}`, name, query },
+                ];
+                setSmartFolders(next);
+                saveSmartFolders(next);
+                setActionToast(`Pasta inteligente "${name}" criada!`);
+              }}
+              onOpenRemindersHub={() => setShowRemindersHub(true)}
+              onOpenAuditModal={() => setShowAuditModal(true)}
+              onOpenDuplicatesModal={() => setShowDuplicatesModal(true)}
+              onOpenTimelineModal={() => setShowTimelineModal(true)}
+              onOpenSnippetsShortcuts={() => setShowSnippetsModal(true)}
+              onStartTriage={() => {
+                setTriageMode((v) => !v);
+                setMobileShowEditor(false);
+              }}
+              onOpenRandomOldNote={handleOpenRandomOldNote}
+              presenterPrivacyMode={presenterPrivacyMode}
+              onTogglePresenterPrivacy={() => setPresenterPrivacyMode((v) => !v)}
             />
             <div
               role="separator"
@@ -3930,6 +4684,15 @@ export default function App() {
               setMobileShowEditor(true);
             }}
             onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
+            onScheduleTaskReminder={(noteId, noteTitle, taskText) => {
+              const target = new Date(Date.now() + 60 * 60 * 1000);
+              handleAddChecklistReminder({
+                noteId,
+                noteTitle,
+                taskText,
+                reminderAt: formatLocalDateTimeIso(target),
+              });
+            }}
           />
         ) : prefs.viewLayout === 'kanban' && !prefs.simpleMode && !kanbanShowEditor && !isFocusMode ? (
           <KanbanBoard
@@ -3970,7 +4733,7 @@ export default function App() {
                     quickFilter={quickFilter}
                     sortBy={sortBy}
                     listDensity={prefs.listDensity}
-                    privacyBlur={prefs.privacyBlur}
+                    privacyBlur={prefs.privacyBlur || presenterPrivacyMode}
                     viewLayout={prefs.viewLayout}
                     simpleMode={prefs.simpleMode}
                     onToggleDensity={() =>
@@ -4024,6 +4787,17 @@ export default function App() {
                     onToggleMultiTag={handleToggleMultiTag}
                     onClearSelectedTags={() => setSelectedTags([])}
                     searchInputRef={searchInputRef}
+                    snoozedNotesMap={snoozedNotesMap}
+                    showSnoozed={showSnoozedNotes}
+                    onToggleShowSnoozed={() => setShowSnoozedNotes((v) => !v)}
+                    onSnoozeNoteUntil={handleSnoozeNoteUntil}
+                    pinnedMiniTabs={pinnedMiniTabs}
+                    onTogglePinMiniTab={handleTogglePinMiniTab}
+                    onBatchReminder={handleBatchReminder}
+                    triageMode={triageMode}
+                    onTriageAction={handleTriageAction}
+                    onExitTriage={() => setTriageMode(false)}
+                    reminderMetaMap={reminderMetaMap}
                   />
                 </div>
                 <div
@@ -4069,16 +4843,10 @@ export default function App() {
                 </div>
               )}
 
-              {!isFocusMode &&
-                (openTabIds.length > 0 ||
-                  canGoBack ||
-                  canGoForward ||
-                  closedTabIds.some((id) =>
-                    vault.notes.some((n) => n.id === id && !n.isTrashed)
-                  )) && (
+              {!isFocusMode && (
                 <div
                   data-nv-tab-strip="true"
-                  className="hidden sm:flex items-center gap-1.5 px-2.5 h-9 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/75 shrink-0 print:hidden"
+                  className="hidden sm:flex items-center gap-1.5 px-2.5 h-9 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/75 shrink-0 print:hidden relative"
                 >
                   <div className="flex items-center gap-0.5 shrink-0">
                     <button
@@ -4145,7 +4913,9 @@ export default function App() {
                               />
                             ) : null}
                             <span className="truncate">
-                              {tabNote.title.trim() || 'Nota sem título'}
+                              {presenterPrivacyMode && tabNote.isLocked
+                                ? '🔒 Nota privada'
+                                : tabNote.title.trim() || 'Nota sem título'}
                             </span>
                           </button>
                           <button
@@ -4180,6 +4950,56 @@ export default function App() {
                       <span>Reabrir aba</span>
                     </button>
                   )}
+
+                  {presenterPrivacyMode && (
+                    <button
+                      type="button"
+                      onClick={() => setPresenterPrivacyMode(false)}
+                      title="Modo Privacidade de Apresentação ativo — clique para desativar"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-600/15 text-rose-700 dark:text-rose-300 text-[11px] font-semibold shrink-0 whitespace-nowrap"
+                    >
+                      <EyeOff className="w-3 h-3" />
+                      <span>Apresentador</span>
+                    </button>
+                  )}
+
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowHeaderRemindersPopover((v) => !v)}
+                      title="Próximos lembretes & Central"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                        dueReminders.length + dueChecklistReminders.length > 0
+                          ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-emerald-500'
+                      }`}
+                    >
+                      <Bell className="w-3.5 h-3.5 shrink-0" />
+                      {dueReminders.length + dueChecklistReminders.length > 0 ? (
+                        <span className="font-mono tabular-nums">
+                          {dueReminders.length + dueChecklistReminders.length} vencido(s)
+                        </span>
+                      ) : upcomingReminders[0]?.reminderAt ? (
+                        <span className="font-mono tabular-nums">
+                          <Clock className="w-3 h-3 inline mr-0.5" />
+                          {formatCountdownShort(upcomingReminders[0].reminderAt, nowTick)}
+                        </span>
+                      ) : (
+                        <span>Lembretes</span>
+                      )}
+                    </button>
+                    <HeaderRemindersPopover
+                      isOpen={showHeaderRemindersPopover}
+                      dueNotes={dueReminders}
+                      upcomingNotes={upcomingReminders}
+                      presenterPrivacy={presenterPrivacyMode}
+                      onClose={() => setShowHeaderRemindersPopover(false)}
+                      onOpenHub={() => setShowRemindersHub(true)}
+                      onSelectNote={(id) => handleSelectInternalNote(id)}
+                      onComplete={(noteId) => handleCompleteNoteReminder({ noteId })}
+                      onSnooze={(noteId, nextIso) => handleSnoozeReminderCustom(noteId, nextIso)}
+                    />
+                  </div>
                 </div>
               )}
 
@@ -4216,6 +5036,14 @@ export default function App() {
                 }
                 onOpenFloatingNote={(id) => setFloatingNoteId(id)}
                 onOpenMediaReader={(target) => handleOpenMediaReader(target)}
+                onOpenMiniPlayer={(target) => setMiniPlayerTarget(target)}
+                onOpenTeleprompter={(targetNote) => setTeleprompterNote(targetNote)}
+                onUpdateReminderMeta={handleUpdateNoteReminderMeta}
+                reminderMeta={selectedNote ? reminderMetaMap[selectedNote.id] : undefined}
+                noteTimeSeconds={selectedNote ? noteTimeMap[selectedNote.id] || 0 : 0}
+                openFindReplaceSignal={findReplaceSignal}
+                openReminderSignal={reminderSignal}
+                insertTimestampSignal={insertTimestampSignal}
                 onMobileBack={() => {
                   setIsFocusMode(false);
                   setMobileShowEditor(false);
@@ -4273,7 +5101,10 @@ export default function App() {
       <DesktopAndSyncModal
         isOpen={isDesktopModalOpen}
         initialTab={desktopModalTab}
-        onClose={() => setIsDesktopModalOpen(false)}
+        onClose={() => {
+          setIsDesktopModalOpen(false);
+          setBackupAuditTick((t) => t + 1);
+        }}
         vault={vault}
         userEmail={user?.email}
         emailSchedule={emailSchedule}
@@ -4373,6 +5204,11 @@ export default function App() {
       <MediaReaderModal
         isOpen={mediaReaderState.isOpen}
         target={mediaReaderState.target}
+        activeNoteTitle={
+          selectedNote && !selectedNote.isTrashed && !isNoteEncryptedHtml(selectedNote.contentHtml)
+            ? selectedNote.title || 'Sem título'
+            : null
+        }
         onClose={handleCloseMediaReader}
         onChangeTarget={(nextTarget) =>
           setMediaReaderState({ isOpen: true, target: nextTarget })
@@ -4385,6 +5221,19 @@ export default function App() {
           }
         }}
         onCreateNoteFromDocument={handleCreateNoteFromDocument}
+        onInsertIntoCurrentNote={({ contentHtml, contentText }) => {
+          if (!selectedNote || selectedNote.isTrashed || isNoteEncryptedHtml(selectedNote.contentHtml)) {
+            return;
+          }
+          const combinedHtml = sanitizeHtml(`${selectedNote.contentHtml || ''}${contentHtml}`);
+          const combinedText = `${selectedNote.contentText || ''}\n${contentText}`.trim();
+          handleUpdateNote(selectedNote.id, {
+            contentHtml: combinedHtml,
+            contentText: combinedText,
+          });
+          handleCloseMediaReader();
+          setActionToast('Trecho inserido na nota atual!');
+        }}
       />
 
       <WhatsNewModal
@@ -4561,6 +5410,173 @@ export default function App() {
           onResetPin={handleResetPinAfterRecovery}
         />
       )}
+
+      <RemindersHubModal
+        isOpen={showRemindersHub}
+        notes={safeVisibleVaultNotes}
+        notebooks={vault.notebooks}
+        metaMap={reminderMetaMap}
+        settings={reminderSettings}
+        checklistReminders={checklistReminders}
+        completedHistory={completedHistory}
+        presenterPrivacy={presenterPrivacyMode}
+        onClose={() => setShowRemindersHub(false)}
+        onSelectNote={(id) => handleSelectInternalNote(id)}
+        onCompleteNoteReminder={handleCompleteNoteReminder}
+        onSnoozeNoteReminder={handleSnoozeReminderCustom}
+        onScheduleNoteReminder={handleUpdateNoteReminderMeta}
+        onClearOverdueOlderThanDays={handleClearOverdueOlderThanDays}
+        onToggleChecklistReminderDone={handleToggleChecklistReminderDone}
+        onRemoveChecklistReminder={handleRemoveChecklistReminder}
+        onAddChecklistReminder={handleAddChecklistReminder}
+        onUpdateSettings={(next) => {
+          setReminderSettings(next);
+          saveReminderSettings(next);
+        }}
+        onRefreshHistory={() => setCompletedHistory(loadCompletedRemindersHistory())}
+      />
+
+      <CriticalReminderModal
+        note={criticalReminderNote}
+        notebookName={
+          criticalReminderNote
+            ? vault.notebooks.find((nb) => nb.id === criticalReminderNote.notebookId)?.name
+            : undefined
+        }
+        presenterPrivacy={presenterPrivacyMode}
+        onComplete={(withLog) => {
+          if (!criticalReminderNote) return;
+          const targetId = criticalReminderNote.id;
+          setCriticalReminderNote(null);
+          void handleCompleteNoteReminder({ noteId: targetId, withLog });
+        }}
+        onSnooze={(iso) => {
+          if (!criticalReminderNote) return;
+          const targetId = criticalReminderNote.id;
+          setCriticalReminderNote(null);
+          handleSnoozeReminderCustom(targetId, iso);
+        }}
+        onOpenNote={() => {
+          if (!criticalReminderNote) return;
+          const targetId = criticalReminderNote.id;
+          setCriticalReminderNote(null);
+          handleSelectInternalNote(targetId);
+        }}
+        onDismiss={() => setCriticalReminderNote(null)}
+      />
+
+      {trashGuardNoteId && (
+        <div
+          className="fixed inset-0 z-[85] flex items-center justify-center p-4 bg-slate-950/70"
+          onClick={() => setTrashGuardNoteId(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+              <div>
+                <h3 className="font-display font-bold text-sm text-slate-900 dark:text-white">
+                  Esta nota possui um lembrete futuro
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                  Deseja limpar o lembrete ao mover para a Lixeira ou manter o agendamento salvo?
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setTrashGuardNoteId(null)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 font-medium"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = trashGuardNoteId;
+                  setTrashGuardNoteId(null);
+                  executeMoveToTrash(id, false);
+                }}
+                className="px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 font-semibold text-amber-800 dark:text-amber-200"
+              >
+                Mover e manter lembrete
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = trashGuardNoteId;
+                  setTrashGuardNoteId(null);
+                  executeMoveToTrash(id, true);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold"
+              >
+                Limpar lembrete e mover
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <TeleprompterModal
+        isOpen={Boolean(teleprompterNote)}
+        onClose={() => setTeleprompterNote(null)}
+        note={teleprompterNote}
+      />
+
+      <DuplicateNotesModal
+        isOpen={showDuplicatesModal}
+        onClose={() => setShowDuplicatesModal(false)}
+        notes={safeVisibleVaultNotes}
+        onMergeCluster={handleMergeDuplicateCluster}
+        onTrashNote={handleMoveToTrash}
+        onSelectNote={(id) => handleSelectInternalNote(id)}
+      />
+
+      <VaultSecurityAuditModal
+        isOpen={showAuditModal}
+        onClose={() => setShowAuditModal(false)}
+        notes={vault.notes}
+        notebooks={vault.notebooks}
+        onExportBackup={() => void handleExportAuditBackup()}
+        onOpenNote={(id) => handleSelectInternalNote(id)}
+        onOpenPinConfig={() => setIsPinConfigOpen(true)}
+      />
+
+      <SnippetsAndShortcutsModal
+        isOpen={showSnippetsModal}
+        onClose={() => setShowSnippetsModal(false)}
+        locale={uiLocale}
+        onChangeLocale={(loc) => {
+          setUiLocale(loc);
+          saveUiLocale(loc);
+        }}
+      />
+
+      <TimelineAndStreakModal
+        isOpen={showTimelineModal}
+        onClose={() => setShowTimelineModal(false)}
+        notes={safeVisibleVaultNotes}
+        notebooks={vault.notebooks}
+        onSelectNote={(id) => handleSelectInternalNote(id)}
+        onCreateExecutiveIndex={(nbId) => void handleCreateExecutiveIndex(nbId)}
+      />
+
+      <FloatingAudioVideoPlayer
+        target={miniPlayerTarget}
+        canInsertTimestamp={Boolean(
+          selectedNote && isEditing && !selectedNote.isLocked && !isNoteEncryptedHtml(selectedNote.contentHtml)
+        )}
+        onInsertTimestamp={(mmss) =>
+          setInsertTimestampSignal({ ts: mmss, nonce: Date.now() })
+        }
+        onSelectNote={(id) => handleSelectInternalNote(id)}
+        onClose={() => setMiniPlayerTarget(null)}
+      />
 
       <OfflineIndicator />
     </div>

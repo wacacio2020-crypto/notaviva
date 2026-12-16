@@ -36,6 +36,7 @@ import {
   parseWhatsAppChatText,
 } from '../utils/importers';
 import { formatFullDate } from '../utils/noteHelpers';
+import { markBackupCompleted } from '../utils/workspacePowerTools';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface DesktopAndSyncModalProps {
@@ -169,6 +170,7 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+    markBackupCompleted();
   }
 
   function handleToggleScheduleDay(day: number) {
@@ -218,6 +220,7 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+      markBackupCompleted();
       setBackupPassword('');
       setEncryptedExportFeedback(
         'Backup criptografado (.nvbackup) baixado com sucesso! Guarde a senha em segurança.'

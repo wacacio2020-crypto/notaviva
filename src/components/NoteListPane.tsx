@@ -1,4 +1,5 @@
 import {
+  AlarmClock,
   Archive,
   ArchiveRestore,
   ArrowDown,
@@ -10,6 +11,7 @@ import {
   Check,
   CheckSquare,
   ChevronRight,
+  Clock,
   Columns3,
   Copy,
   Download,
@@ -43,6 +45,11 @@ import {
   getChecklistProgress,
   getDueDateStatus,
 } from '../utils/noteHelpers';
+import {
+  computeSnoozeTarget,
+  formatCountdownShort,
+  type ReminderMeta,
+} from '../utils/reminders';
 import type { ListDensity, ListViewLayout } from '../utils/userPrefs';
 import { getNoteBgSwatch, getNoteCoverTheme } from './EditorToolsModals';
 
@@ -98,6 +105,17 @@ interface NoteListPaneProps {
   onToggleMultiTag?: (tag: string) => void;
   onClearSelectedTags?: () => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
+  snoozedNotesMap?: Record<string, string>;
+  showSnoozed?: boolean;
+  onToggleShowSnoozed?: () => void;
+  onSnoozeNoteUntil?: (noteId: string, untilIso: string | null) => void;
+  pinnedMiniTabs?: string[];
+  onTogglePinMiniTab?: (noteId: string) => void;
+  onBatchReminder?: (ids: string[], reminderAt: string) => void;
+  triageMode?: boolean;
+  onTriageAction?: (noteId: string, action: 'keep' | 'archive' | 'trash' | 'snooze1d') => void;
+  onExitTriage?: () => void;
+  reminderMetaMap?: Record<string, ReminderMeta>;
 }
 
 export const NoteListPane: React.FC<NoteListPaneProps> = ({
@@ -150,6 +168,17 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   onToggleMultiTag,
   onClearSelectedTags,
   searchInputRef,
+  snoozedNotesMap = {},
+  showSnoozed = false,
+  onToggleShowSnoozed,
+  onSnoozeNoteUntil,
+  pinnedMiniTabs = [],
+  onTogglePinMiniTab,
+  onBatchReminder,
+  triageMode = false,
+  onTriageAction,
+  onExitTriage,
+  reminderMetaMap = {},
 }) => {
   const [draggedNoteId, setDraggedNoteId] = useState<string | null>(null);
   const [dragOverNoteId, setDragOverNoteId] = useState<string | null>(null);
@@ -168,6 +197,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   const [showMoveMenu, setShowMoveMenu] = useState(false);
 
   const contextMenuRef = useRef<HTMLDivElement>(null);
+  const snoozedCount = Object.keys(snoozedNotesMap).length;
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -538,6 +568,14 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                   { token: '-palavra', hint: 'Excluir palavra' },
                   { token: 'sem:tag', hint: 'Sem etiquetas' },
                   { token: 'has:checklist', hint: 'Com tarefas' },
+                  { token: 'prioridade:alta', hint: 'Prioridade alta (alta/media/baixa)' },
+                  { token: 'favorita', hint: 'Notas favoritas' },
+                  { token: 'atrasada', hint: 'Prazo ou lembrete vencido' },
+                  { token: 'prazo:hoje', hint: 'Vencem hoje' },
+                  { token: 'atualizada:7d', hint: 'Editadas nos últimos 7 dias' },
+                  { token: 'has:audio', hint: 'Com áudio gravado' },
+                  { token: 'has:table', hint: 'Com tabela' },
+                  { token: 'cifrada', hint: 'Notas criptografadas' },
                 ].map((op) => (
                   <button
                     key={op.token}
@@ -548,7 +586,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                       onSearchChange(`${prefix}${op.token}`);
                       searchInputRef.current?.focus();
                     }}
-                    className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-200 hover:border-emerald-500"
+                    className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-200 hover:border-emerald-500 whitespace-nowrap"
                   >
                     {op.token}
                   </button>
@@ -595,7 +633,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                   key={chip.id}
                   type="button"
                   onClick={() => onQuickFilterChange(active ? 'none' : chip.id)}
-                  className={`px-2 py-0.5 rounded text-[11px] font-medium border transition-colors ${
+                  className={`px-2 py-0.5 rounded text-[11px] font-medium border transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-emerald-50 border-emerald-500 text-emerald-800 dark:bg-emerald-950/60 dark:border-emerald-700 dark:text-emerald-300'
                       : 'border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -605,6 +643,20 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                 </button>
               );
             })}
+            {snoozedCount > 0 && onToggleShowSnoozed && (
+              <button
+                type="button"
+                onClick={onToggleShowSnoozed}
+                title="Mostrar ou ocultar notas adiadas (Soneca)"
+                className={`px-2 py-0.5 rounded text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                  showSnoozed
+                    ? 'bg-amber-50 border-amber-400 text-amber-800 dark:bg-amber-950/50 dark:border-amber-700 dark:text-amber-300'
+                    : 'border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                Adiadas ({snoozedCount})
+              </button>
+            )}
           </div>
         )}
 
@@ -852,6 +904,36 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                       <Download className="w-3 h-3" />
                       <span>.zip</span>
                     </button>
+                    {onBatchReminder && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onBatchReminder(visibleSelectedIds, computeSnoozeTarget('1h'));
+                            setSelectMode(false);
+                            setSelectedIds([]);
+                          }}
+                          title="Agendar lembrete em +1 hora para selecionadas"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 font-medium whitespace-nowrap"
+                        >
+                          <Bell className="w-3 h-3" />
+                          <span>Lemb. +1h</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onBatchReminder(visibleSelectedIds, computeSnoozeTarget('tomorrow9'));
+                            setSelectMode(false);
+                            setSelectedIds([]);
+                          }}
+                          title="Agendar lembrete para Amanhã 09h para selecionadas"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 font-medium whitespace-nowrap"
+                        >
+                          <Clock className="w-3 h-3" />
+                          <span>Amanhã 09h</span>
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -881,6 +963,61 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
             )}
           </div>
         )}
+        {/* Inbox Zero Triage Banner */}
+        {triageMode && onTriageAction && notes.length > 0 && (() => {
+          const currentTriageNote = notes.find((n) => n.id === selectedNoteId) || notes[0];
+          return (
+            <div className="p-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 space-y-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-emerald-800 dark:text-emerald-200 truncate">
+                  Triagem Inbox Zero · {notes.length} restante(s)
+                </span>
+                {onExitTriage && (
+                  <button
+                    type="button"
+                    onClick={onExitTriage}
+                    className="text-slate-500 hover:text-slate-800 dark:hover:text-white font-semibold"
+                  >
+                    Sair
+                  </button>
+                )}
+              </div>
+              <p className="text-slate-700 dark:text-slate-200 font-medium truncate">
+                {currentTriageNote.title.trim() || 'Nota sem título'}
+              </p>
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => onTriageAction(currentTriageNote.id, 'keep')}
+                  className="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-semibold"
+                >
+                  Manter / Próxima
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onTriageAction(currentTriageNote.id, 'archive')}
+                  className="px-2 py-1 rounded bg-emerald-600 text-white font-semibold"
+                >
+                  Arquivar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onTriageAction(currentTriageNote.id, 'snooze1d')}
+                  className="px-2 py-1 rounded bg-amber-600 text-white font-semibold"
+                >
+                  Adiar 24h
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onTriageAction(currentTriageNote.id, 'trash')}
+                  className="px-2 py-1 rounded bg-red-600 text-white font-semibold"
+                >
+                  Lixeira
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Notes List / Grid */}
@@ -1377,23 +1514,48 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                           <span>{dueBadge.label}</span>
                         </span>
                       )}
-                      {note.reminderAt && (
-                        <span
-                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
-                            new Date(note.reminderAt).getTime() <= Date.now()
-                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                              : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
-                          }`}
-                        >
-                          <Bell className="w-2.5 h-2.5" />
-                          <span>
-                            {new Date(note.reminderAt).toLocaleString('pt-BR', {
-                              day: '2-digit',
-                              month: '2-digit',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
+                      {note.reminderAt && (() => {
+                        const remMeta = reminderMetaMap[note.id];
+                        const isOverdue = new Date(note.reminderAt).getTime() <= Date.now();
+                        const cd = formatCountdownShort(note.reminderAt);
+                        return (
+                          <>
+                            <span
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 font-mono tabular-nums ${
+                                isOverdue
+                                  ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                                  : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                              }`}
+                            >
+                              <Bell className="w-2.5 h-2.5" />
+                              <span>
+                                {new Date(note.reminderAt).toLocaleString('pt-BR', {
+                                  day: '2-digit',
+                                  month: '2-digit',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                                {cd ? ` · ${cd}` : ''}
+                              </span>
+                            </span>
+                            {remMeta?.snoozeCount ? (
+                              <span
+                                className={`px-1 py-0.5 rounded text-[10px] font-semibold shrink-0 tabular-nums ${
+                                  remMeta.snoozeCount >= 3
+                                    ? 'bg-amber-200 text-amber-900 dark:bg-amber-950/70 dark:text-amber-300'
+                                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                                }`}
+                              >
+                                Adiado {remMeta.snoozeCount}x
+                              </span>
+                            ) : null}
+                          </>
+                        );
+                      })()}
+                      {snoozedNotesMap[note.id] && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 shrink-0">
+                          <AlarmClock className="w-2.5 h-2.5" />
+                          <span>Oculta</span>
                         </span>
                       )}
                     </div>
@@ -1544,6 +1706,65 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                     </>
                   )}
                 </button>
+              )}
+              {onTogglePinMiniTab && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onTogglePinMiniTab(contextTargetNote.id);
+                    setContextMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+                >
+                  <Pin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>
+                    {pinnedMiniTabs.includes(contextTargetNote.id)
+                      ? 'Remover atalho fixo'
+                      : 'Fixar atalho na barra (até 3)'}
+                  </span>
+                </button>
+              )}
+              {onSnoozeNoteUntil && (
+                <div className="border-t border-slate-100 dark:border-slate-800 my-1 pt-1">
+                  <div className="px-3 py-0.5 text-[10px] font-semibold uppercase text-slate-400">
+                    Ocultar nota (Soneca)
+                  </div>
+                  <div className="flex items-center gap-1 px-2.5 py-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSnoozeNoteUntil(contextTargetNote.id, new Date(Date.now() + 3 * 3600_000).toISOString());
+                        setContextMenu(null);
+                      }}
+                      className="flex-1 px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:border-emerald-500 text-[11px] font-medium"
+                    >
+                      +3h
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSnoozeNoteUntil(contextTargetNote.id, new Date(Date.now() + 24 * 3600_000).toISOString());
+                        setContextMenu(null);
+                      }}
+                      className="flex-1 px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:border-emerald-500 text-[11px] font-medium"
+                    >
+                      +1 dia
+                    </button>
+                    {snoozedNotesMap[contextTargetNote.id] && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSnoozeNoteUntil(contextTargetNote.id, null);
+                          setContextMenu(null);
+                        }}
+                        className="px-1.5 py-1 rounded border border-amber-300 text-amber-700 text-[11px] font-medium"
+                      >
+                        Reexibir
+                      </button>
+                    )}
+                  </div>
+                </div>
               )}
               <button
                 type="button"

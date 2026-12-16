@@ -1,7 +1,9 @@
 import {
   AudioLines,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
+  CornerDownRight,
   Download,
   ExternalLink,
   FileArchive,
@@ -11,7 +13,10 @@ import {
   Film,
   FolderOpen,
   Image as ImageIcon,
+  Maximize2,
+  Minimize2,
   Presentation,
+  Search,
   Upload,
   X,
   ZoomIn,
@@ -24,15 +29,18 @@ import {
   getMediaFormatLabel,
   parseMediaForReader,
   parsedMediaToNoteContent,
+  type ExtractedMediaImage,
   type MediaFormatKind,
   type MediaReaderTarget,
   type ParsedMediaPayload,
   type SpreadsheetSheet,
 } from '../utils/documentReader';
+import { sanitizeHtml } from '../utils/noteHelpers';
 
 interface MediaReaderModalProps {
   isOpen: boolean;
   target: MediaReaderTarget | null;
+  activeNoteTitle?: string | null;
   onClose: () => void;
   onChangeTarget: (nextTarget: MediaReaderTarget) => void;
   onSelectNote?: (noteId: string) => void;
@@ -41,10 +49,14 @@ interface MediaReaderModalProps {
     contentHtml: string;
     contentText: string;
   }) => void;
+  onInsertIntoCurrentNote?: (payload: {
+    contentHtml: string;
+    contentText: string;
+  }) => void;
 }
 
 const ACCEPTED_READER_FILES =
-  '.odt,.ods,.odp,.pdf,.docx,.xlsx,.csv,.md,.markdown,.txt,.log,.json,.zip,.mp4,.webm,.mov,.mp3,.wav,.ogg,.m4a,image/*,audio/*,video/*,application/pdf';
+  '.odt,.ods,.odp,.epub,.pdf,.docx,.xlsx,.csv,.md,.markdown,.txt,.log,.json,.zip,.mp4,.webm,.mov,.mp3,.wav,.ogg,.m4a,image/*,audio/*,video/*,application/pdf';
 
 function FormatIcon({ kind }: { kind: MediaFormatKind }) {
   switch (kind) {
@@ -54,6 +66,8 @@ function FormatIcon({ kind }: { kind: MediaFormatKind }) {
       return <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />;
     case 'odp':
       return <Presentation className="w-4 h-4 text-amber-600 shrink-0" />;
+    case 'epub':
+      return <BookOpen className="w-4 h-4 text-emerald-600 shrink-0" />;
     case 'video':
       return <Film className="w-4 h-4 text-sky-600 shrink-0" />;
     case 'audio':
@@ -67,22 +81,82 @@ function FormatIcon({ kind }: { kind: MediaFormatKind }) {
   }
 }
 
+function highlightHtmlQuery(html: string, rawQuery: string): string {
+  const q = rawQuery.trim();
+  if (q.length < 2) return html;
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const qLower = q.toLowerCase();
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    const matches: Text[] = [];
+    let current = walker.nextNode();
+    while (current) {
+      if (
+        current.nodeValue &&
+        current.nodeValue.toLowerCase().includes(qLower) &&
+        current.parentElement &&
+        !['SCRIPT', 'STYLE', 'MARK'].includes(current.parentElement.tagName)
+      ) {
+        matches.push(current as Text);
+      }
+      current = walker.nextNode();
+    }
+    let count = 0;
+    for (const node of matches) {
+      if (count >= 120) break;
+      const val = node.nodeValue || '';
+      const idx = val.toLowerCase().indexOf(qLower);
+      if (idx === -1) continue;
+      const frag = doc.createDocumentFragment();
+      let pos = 0;
+      let nextIdx = idx;
+      while (nextIdx !== -1 && count < 120) {
+        if (nextIdx > pos) {
+          frag.appendChild(doc.createTextNode(val.slice(pos, nextIdx)));
+        }
+        const mark = doc.createElement('mark');
+        mark.className = 'bg-amber-200 dark:bg-amber-500/40 text-slate-950 dark:text-white rounded px-0.5';
+        mark.textContent = val.slice(nextIdx, nextIdx + q.length);
+        frag.appendChild(mark);
+        count += 1;
+        pos = nextIdx + q.length;
+        nextIdx = val.toLowerCase().indexOf(qLower, pos);
+      }
+      if (pos < val.length) {
+        frag.appendChild(doc.createTextNode(val.slice(pos)));
+      }
+      node.parentNode?.replaceChild(frag, node);
+    }
+    return sanitizeHtml(doc.body.innerHTML);
+  } catch {
+    return html;
+  }
+}
+
 export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
   isOpen,
   target,
+  activeNoteTitle,
   onClose,
   onChangeTarget,
   onSelectNote,
   onCreateNoteFromDocument,
+  onInsertIntoCurrentNote,
 }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [parsed, setParsed] = useState<ParsedMediaPayload | null>(null);
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
+  const [activeChapterIdx, setActiveChapterIdx] = useState(0);
+  const [activeTab, setActiveTab] = useState<'document' | 'images'>('document');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const [imageZoom, setImageZoom] = useState<number>(100);
   const [isDragOver, setIsDragOver] = useState(false);
   const localFileInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const tempBlobUrlsRef = useRef<string[]>([]);
 
   const detectedKind: MediaFormatKind = useMemo(() => {
@@ -102,14 +176,25 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setShowSearch(true);
+        window.setTimeout(() => searchInputRef.current?.focus(), 40);
+        return;
+      }
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        if (showSearch) {
+          setShowSearch(false);
+          setSearchQuery('');
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, showSearch]);
 
   useEffect(() => {
     if (!isOpen || !target) {
@@ -125,6 +210,10 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
     setParsed(null);
     setActiveSheetIdx(0);
     setActiveSlideIdx(0);
+    setActiveChapterIdx(0);
+    setActiveTab('document');
+    setSearchQuery('');
+    setShowSearch(false);
     setImageZoom(100);
 
     parseMediaForReader(target)
@@ -155,6 +244,18 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
   }, [isOpen, target]);
 
   if (!isOpen) return null;
+
+  const extractedImages: ExtractedMediaImage[] =
+    parsed && 'extractedImages' in parsed && Array.isArray(parsed.extractedImages)
+      ? parsed.extractedImages
+      : [];
+
+  const canSearchCurrent = Boolean(
+    parsed &&
+      ['odt', 'docx', 'markdown', 'ods', 'xlsx', 'csv', 'odp', 'epub', 'json', 'text', 'zip'].includes(
+        parsed.kind
+      )
+  );
 
   function openLocalFile(file: File) {
     const objectUrl = URL.createObjectURL(file);
@@ -201,6 +302,14 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
     }
     const safeIdx = Math.min(activeSheetIdx, sheets.length - 1);
     const activeSheet = sheets[safeIdx];
+    const q = searchQuery.trim().toLowerCase();
+    const indexedRows = activeSheet.rows.map((row, idx) => ({ row, idx }));
+    const visibleRows =
+      q.length >= 2
+        ? indexedRows.filter(
+            ({ row, idx }) => idx === 0 || row.some((c) => c.toLowerCase().includes(q))
+          )
+        : indexedRows;
 
     return (
       <div className="flex flex-col h-full min-h-0">
@@ -231,7 +340,7 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
           <div className="flex-1 overflow-auto border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-950">
             <table className="w-full border-collapse text-xs">
               <tbody>
-                {activeSheet.rows.map((row, rIdx) => (
+                {visibleRows.map(({ row, idx: rIdx }) => (
                   <tr
                     key={rIdx}
                     className={
@@ -243,14 +352,19 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
                     <td className="px-2.5 py-2 text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 border-r border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 select-none w-10 text-right">
                       {rIdx + 1}
                     </td>
-                    {row.map((cell, cIdx) => (
-                      <td
-                        key={cIdx}
-                        className="px-3 py-2 border-r border-slate-100 dark:border-slate-800/80 text-slate-800 dark:text-slate-200 tabular-nums max-w-[260px] break-words align-top"
-                      >
-                        {cell || <span className="text-slate-300 dark:text-slate-700">·</span>}
-                      </td>
-                    ))}
+                    {row.map((cell, cIdx) => {
+                      const highlighted = q.length >= 2 && cell.toLowerCase().includes(q);
+                      return (
+                        <td
+                          key={cIdx}
+                          className={`px-3 py-2 border-r border-slate-100 dark:border-slate-800/80 text-slate-800 dark:text-slate-200 tabular-nums max-w-[260px] break-words align-top ${
+                            highlighted ? 'bg-amber-100/70 dark:bg-amber-900/35 font-medium' : ''
+                          }`}
+                        >
+                          {cell || <span className="text-slate-300 dark:text-slate-700">·</span>}
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))}
               </tbody>
@@ -263,7 +377,9 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center p-2.5 sm:p-5 bg-slate-950/75 backdrop-blur-[2px]"
+      className={`fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 backdrop-blur-[2px] ${
+        isFullscreen ? 'p-0' : 'p-2.5 sm:p-5'
+      }`}
       onClick={onClose}
     >
       <div
@@ -282,7 +398,11 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
           const f = e.dataTransfer.files?.[0];
           if (f) openLocalFile(f);
         }}
-        className={`relative w-full max-w-5xl h-[90vh] bg-white dark:bg-slate-950 border rounded-2xl shadow-2xl overflow-hidden flex flex-col transition-colors ${
+        className={`relative bg-white dark:bg-slate-950 border shadow-2xl overflow-hidden flex flex-col transition-all ${
+          isFullscreen
+            ? 'w-screen h-screen rounded-none'
+            : 'w-full max-w-5xl h-[90vh] rounded-2xl'
+        } ${
           isDragOver
             ? 'border-emerald-500 ring-2 ring-emerald-500/30'
             : 'border-slate-200 dark:border-slate-800'
@@ -302,7 +422,7 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
                 <span>
                   {target
                     ? getMediaFormatLabel(detectedKind)
-                    : 'ODT · ODS · ODP · PDF · DOCX · XLSX · Áudio · Vídeo · Imagens'}
+                    : 'ODT · ODS · ODP · EPUB · PDF · DOCX · XLSX · Áudio · Vídeo'}
                 </span>
                 {target?.sizeBytes ? (
                   <>
@@ -339,6 +459,29 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
               <span>Abrir arquivo</span>
             </button>
 
+            {canSearchCurrent && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSearch((prev) => {
+                    const next = !prev;
+                    if (next) window.setTimeout(() => searchInputRef.current?.focus(), 40);
+                    else setSearchQuery('');
+                    return next;
+                  });
+                }}
+                title="Buscar dentro do documento (Ctrl+F)"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  showSearch
+                    ? 'border-emerald-500 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-emerald-500'
+                }`}
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>Buscar</span>
+              </button>
+            )}
+
             {target?.noteId && onSelectNote && (
               <button
                 type="button"
@@ -351,6 +494,28 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>Ir para nota</span>
+              </button>
+            )}
+
+            {convertibleNote && onInsertIntoCurrentNote && activeNoteTitle !== undefined && (
+              <button
+                type="button"
+                onClick={() => {
+                  onInsertIntoCurrentNote({
+                    contentHtml: convertibleNote.contentHtml,
+                    contentText: convertibleNote.contentText,
+                  });
+                  onClose();
+                }}
+                title={
+                  activeNoteTitle
+                    ? `Inserir este conteúdo ao final da nota "${activeNoteTitle}"`
+                    : 'Inserir conteúdo na nota atualmente aberta'
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-700 dark:text-emerald-300 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+              >
+                <CornerDownRight className="w-3.5 h-3.5" />
+                <span>Inserir na nota atual</span>
               </button>
             )}
 
@@ -382,6 +547,16 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
 
             <button
               type="button"
+              onClick={() => setIsFullscreen((f) => !f)}
+              title={isFullscreen ? 'Restaurar tamanho' : 'Tela cheia'}
+              aria-label={isFullscreen ? 'Sair da tela cheia' : 'Expandir leitor em tela cheia'}
+              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
               onClick={onClose}
               aria-label="Fechar leitor de mídias"
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -390,6 +565,66 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Optional In-Document Search & Tabs Bar */}
+        {(showSearch || extractedImages.length > 0) && !loading && !error && parsed && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 shrink-0">
+            {extractedImages.length > 0 ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('document')}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap ${
+                    activeTab === 'document'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  Documento
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('images')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap tabular-nums ${
+                    activeTab === 'images'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>Imagens ({extractedImages.length})</span>
+                </button>
+              </div>
+            ) : (
+              <div />
+            )}
+
+            {showSearch && (
+              <div className="flex items-center gap-1.5 flex-1 max-w-sm">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Buscar termo no documento..."
+                    className="w-full pl-8 pr-3 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="px-2 py-1 rounded-md text-[11px] text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                  >
+                    Limpar
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Viewer Body */}
         <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 bg-slate-50/70 dark:bg-slate-900/35">
@@ -402,7 +637,7 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
                 Leitor embutido de documentos e mídias
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Arraste qualquer arquivo para cá ou clique abaixo para ler direto no navegador: ODF (.odt, .ods, .odp), PDF, Word (.docx), Excel (.xlsx), CSV, Markdown, JSON, Áudio, Vídeo e Imagens.
+                Arraste qualquer arquivo para cá ou clique abaixo para ler direto no navegador: ODF (.odt, .ods, .odp), Livros (.epub), PDF, Word (.docx), Excel (.xlsx), CSV, Markdown, JSON, Áudio, Vídeo e Imagens.
               </p>
               <button
                 type="button"
@@ -430,13 +665,143 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
                 <span>Baixar arquivo original</span>
               </button>
             </div>
+          ) : activeTab === 'images' && extractedImages.length > 0 ? (
+            <div className="max-w-5xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {extractedImages.map((img, idx) => (
+                <div
+                  key={`${img.name}-${idx}`}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-3 flex flex-col gap-2.5"
+                >
+                  <div className="h-44 rounded-lg bg-slate-100 dark:bg-slate-900 flex items-center justify-center overflow-hidden">
+                    <img
+                      src={img.dataUrl}
+                      alt={img.name}
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate">
+                      {img.name}
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onInsertIntoCurrentNote && activeNoteTitle !== undefined && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onInsertIntoCurrentNote({
+                              contentHtml: `<p><img src="${img.dataUrl}" alt="${img.name}" /></p>`,
+                              contentText: img.name,
+                            });
+                            onClose();
+                          }}
+                          className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold whitespace-nowrap"
+                        >
+                          Inserir
+                        </button>
+                      )}
+                      <a
+                        href={img.dataUrl}
+                        download={img.name}
+                        className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-emerald-600"
+                        title="Baixar imagem"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
           ) : parsed?.kind === 'odt' || parsed?.kind === 'docx' || parsed?.kind === 'markdown' ? (
             <article className="max-w-3xl mx-auto bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-10 shadow-xs">
               <div
                 className="notaviva-editor text-sm sm:text-[15px] leading-relaxed text-slate-900 dark:text-slate-100"
-                dangerouslySetInnerHTML={{ __html: parsed.html }}
+                dangerouslySetInnerHTML={{ __html: highlightHtmlQuery(parsed.html, searchQuery) }}
               />
             </article>
+          ) : parsed?.kind === 'epub' ? (
+            (() => {
+              const safeChIdx = Math.min(activeChapterIdx, Math.max(0, parsed.chapters.length - 1));
+              const chapter = parsed.chapters[safeChIdx];
+              const q = searchQuery.trim().toLowerCase();
+              const matchingChapters =
+                q.length >= 2
+                  ? parsed.chapters.filter(
+                      (c) =>
+                        c.title.toLowerCase().includes(q) || c.html.toLowerCase().includes(q)
+                    )
+                  : parsed.chapters;
+              return (
+                <div className="max-w-4xl mx-auto space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5">
+                    <button
+                      type="button"
+                      disabled={safeChIdx === 0}
+                      onClick={() => setActiveChapterIdx((i) => Math.max(0, i - 1))}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <span>Anterior</span>
+                    </button>
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 tabular-nums truncate max-w-md">
+                      Cap. {safeChIdx + 1} de {parsed.chapters.length} · {chapter.title}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safeChIdx >= parsed.chapters.length - 1}
+                      onClick={() =>
+                        setActiveChapterIdx((i) => Math.min(parsed.chapters.length - 1, i + 1))
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <span>Próximo</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {q.length >= 2 && matchingChapters.length > 0 && (
+                    <div className="text-[11px] text-emerald-700 dark:text-emerald-300 px-1">
+                      Encontrado em {matchingChapters.length} capítulo(s) — clique nos botões abaixo para navegar.
+                    </div>
+                  )}
+
+                  <article className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-10 shadow-xs">
+                    <div
+                      className="notaviva-editor text-sm sm:text-[15px] leading-relaxed text-slate-900 dark:text-slate-100"
+                      dangerouslySetInnerHTML={{
+                        __html: highlightHtmlQuery(chapter.html, searchQuery),
+                      }}
+                    />
+                  </article>
+
+                  {parsed.chapters.length > 1 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                      {parsed.chapters.map((c, idx) => {
+                        const hit =
+                          q.length >= 2 &&
+                          (c.title.toLowerCase().includes(q) || c.html.toLowerCase().includes(q));
+                        return (
+                          <button
+                            key={c.index}
+                            type="button"
+                            onClick={() => setActiveChapterIdx(idx)}
+                            className={`px-3 py-1.5 rounded-lg border text-xs font-medium tabular-nums whitespace-nowrap shrink-0 transition-colors ${
+                              idx === safeChIdx
+                                ? 'bg-emerald-600 border-emerald-600 text-white'
+                                : hit
+                                  ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-400 text-amber-800 dark:text-amber-200'
+                                  : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-emerald-500'
+                            }`}
+                          >
+                            {idx + 1}. {c.title.slice(0, 34)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()
           ) : parsed?.kind === 'ods' || parsed?.kind === 'xlsx' || parsed?.kind === 'csv' ? (
             renderSpreadsheet(parsed.sheets)
           ) : parsed?.kind === 'odp' ? (
@@ -479,7 +844,7 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
                     <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-10 min-h-[340px] flex flex-col justify-center">
                       <div
                         className="notaviva-editor text-base leading-relaxed text-slate-900 dark:text-slate-100"
-                        dangerouslySetInnerHTML={{ __html: slide.html }}
+                        dangerouslySetInnerHTML={{ __html: highlightHtmlQuery(slide.html, searchQuery) }}
                       />
                     </div>
 

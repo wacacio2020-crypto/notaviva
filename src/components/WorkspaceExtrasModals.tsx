@@ -46,6 +46,17 @@ import {
   type UserPreferences,
 } from '../utils/userPrefs';
 import { getAppThemeById } from '../utils/themes';
+import {
+  getQuickReminderPresets,
+  parseNaturalReminderPtBr,
+  playReminderChime,
+  setPomodoroRunningFlag,
+} from '../utils/reminders';
+import {
+  type AmbientSoundType,
+  startAmbientSound,
+  stopAmbientSound,
+} from '../utils/workspacePowerTools';
 
 const NOTEBOOK_COLORS = ['#16a34a', '#0284c7', '#d97706', '#dc2626', '#7c3aed', '#475569'];
 const NOTEBOOK_ICONS = ['', '📒', '💼', '🏠', '💡', '📚', '🎯', '✈️', '🧪', '🛒', '💰', '❤️'];
@@ -773,6 +784,7 @@ export const QuickCaptureModal: React.FC<{
     notebookId: string;
     asChecklist: boolean;
     openAfterSave: boolean;
+    reminderAt?: string | null;
   }) => void;
   onAppendToCurrentNote?: (payload: {
     title: string;
@@ -794,6 +806,8 @@ export const QuickCaptureModal: React.FC<{
   const [targetNotebookId, setTargetNotebookId] = useState(defaultNotebookId);
   const [targetMode, setTargetMode] = useState<'new' | 'append'>('new');
   const [asChecklist, setAsChecklist] = useState(false);
+  const [quickReminderNlp, setQuickReminderNlp] = useState('');
+  const [quickReminderAt, setQuickReminderAt] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -807,6 +821,7 @@ export const QuickCaptureModal: React.FC<{
   if (!isOpen) return null;
 
   const canSubmit = Boolean(title.trim() || body.trim());
+  const quickPresets = getQuickReminderPresets().slice(0, 4);
 
   function parsedTagsList(): string[] {
     return Array.from(
@@ -824,6 +839,8 @@ export const QuickCaptureModal: React.FC<{
     setBody('');
     setTagsRaw('');
     setAsChecklist(false);
+    setQuickReminderNlp('');
+    setQuickReminderAt(null);
     setTargetMode('new');
     onClose();
   }
@@ -835,6 +852,9 @@ export const QuickCaptureModal: React.FC<{
       resetAndClose();
       return;
     }
+    const parsedNlp = !quickReminderAt && quickReminderNlp.trim()
+      ? parseNaturalReminderPtBr(quickReminderNlp)
+      : null;
     onSaveNewNote({
       title: title.trim(),
       body,
@@ -842,6 +862,7 @@ export const QuickCaptureModal: React.FC<{
       notebookId: targetNotebookId || defaultNotebookId || notebooks[0]?.id || '',
       asChecklist,
       openAfterSave,
+      reminderAt: quickReminderAt || parsedNlp?.localIso || null,
     });
     resetAndClose();
   }
@@ -967,6 +988,54 @@ export const QuickCaptureModal: React.FC<{
               <span>Transformar linhas em checklist</span>
             </label>
           </div>
+
+          {targetMode === 'new' && (
+            <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1">
+                <Bell className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <span className="font-medium text-slate-700 dark:text-slate-300 mr-1">Lembrete rápido:</span>
+                {quickPresets.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      setQuickReminderAt(quickReminderAt === p.localIso ? null : p.localIso);
+                      setQuickReminderNlp('');
+                    }}
+                    className={`px-2 py-0.5 rounded border text-[11px] font-medium whitespace-nowrap ${
+                      quickReminderAt === p.localIso
+                        ? 'border-amber-500 bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+                {quickReminderAt && (
+                  <button
+                    type="button"
+                    onClick={() => setQuickReminderAt(null)}
+                    className="ml-auto text-[11px] text-slate-400 hover:text-red-600"
+                  >
+                    Limpar
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                value={quickReminderNlp}
+                onChange={(e) => {
+                  setQuickReminderNlp(e.target.value);
+                  if (e.target.value.trim()) {
+                    const m = parseNaturalReminderPtBr(e.target.value);
+                    if (m) setQuickReminderAt(m.localIso);
+                  }
+                }}
+                placeholder="Ou digite: 'amanhã 14h', 'em 45min', 'segunda 9h'..."
+                className="w-full px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
+              />
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <button
@@ -1511,6 +1580,13 @@ export const PomodoroWidget: React.FC = () => {
   const [mode, setMode] = useState<'work' | 'break'>('work');
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
   const [running, setRunning] = useState(false);
+  const [ambient, setAmbient] = useState<AmbientSoundType>('none');
+  const [pauseAlerts, setPauseAlerts] = useState(true);
+
+  useEffect(() => {
+    setPomodoroRunningFlag(running && pauseAlerts && mode === 'work');
+    return () => setPomodoroRunningFlag(false);
+  }, [running, pauseAlerts, mode]);
 
   useEffect(() => {
     if (!running) return;
@@ -1520,6 +1596,7 @@ export const PomodoroWidget: React.FC = () => {
           const nextMode = mode === 'work' ? 'break' : 'work';
           setMode(nextMode);
           setRunning(false);
+          playReminderChime('soft');
           return nextMode === 'work' ? 25 * 60 : 5 * 60;
         }
         return prev - 1;
@@ -1528,11 +1605,17 @@ export const PomodoroWidget: React.FC = () => {
     return () => clearInterval(id);
   }, [running, mode]);
 
+  useEffect(() => {
+    return () => {
+      stopAmbientSound();
+    };
+  }, []);
+
   const mins = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const secs = String(secondsLeft % 60).padStart(2, '0');
 
   return (
-    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs">
+    <div className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs">
       <button
         type="button"
         onClick={() => {
@@ -1568,6 +1651,36 @@ export const PomodoroWidget: React.FC = () => {
       >
         <RotateCcw className="w-3 h-3" />
       </button>
+      <select
+        value={ambient}
+        onChange={(e) => {
+          const next = e.target.value as AmbientSoundType;
+          setAmbient(next);
+          if (next === 'none') stopAmbientSound();
+          else startAmbientSound(next);
+        }}
+        aria-label="Som ambiente para foco"
+        title="Som ambiente offline para concentração"
+        className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
+      >
+        <option value="none">Som: Mudo</option>
+        <option value="rain">Chuva</option>
+        <option value="brown">Ruído Marrom</option>
+        <option value="white">Ruído Branco</option>
+        <option value="wind">Vento</option>
+      </select>
+      <label
+        title="Pausar alertas não críticos enquanto estiver em foco"
+        className="inline-flex items-center gap-1 text-[10px] text-slate-500 cursor-pointer"
+      >
+        <input
+          type="checkbox"
+          checked={pauseAlerts}
+          onChange={(e) => setPauseAlerts(e.target.checked)}
+          className="w-3 h-3 accent-emerald-600"
+        />
+        <span>Foco DND</span>
+      </label>
     </div>
   );
 };

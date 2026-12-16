@@ -2,6 +2,7 @@ import {
   Archive,
   BarChart3,
   Bell,
+  BellRing,
   Bookmark,
   BookOpen,
   CalendarClock,
@@ -12,16 +13,22 @@ import {
   ClipboardPaste,
   Cloud,
   Command,
+  Dices,
   Download,
+  EyeOff,
   FileText,
   FileUp,
+  Flame,
   FolderOpen,
+  FolderSearch,
+  GitMerge,
   Hash,
   History,
   Inbox,
   Keyboard,
   Layers,
   ListChecks,
+  ListTodo,
   Lock,
   LogIn,
   LogOut,
@@ -34,11 +41,13 @@ import {
   Pin,
   Plus,
   RefreshCw,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Star,
   Sun,
   Trash2,
+  Wand2,
   X,
   Zap,
 } from 'lucide-react';
@@ -49,6 +58,7 @@ import { exportNotebookZip, hasPrivacyPin } from '../utils/noteExtras';
 import { getChecklistProgress } from '../utils/noteHelpers';
 import { NOTE_TEMPLATES, type NoteTemplateId } from '../utils/noteTemplates';
 import type { CustomUserTemplate, SavedSearchItem } from '../utils/userPrefs';
+import { type SmartFolder, type UiLocale, uiText } from '../utils/workspacePowerTools';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
@@ -104,6 +114,25 @@ interface SidebarProps {
   onToggleMultiTag?: (tag: string) => void;
   onClearSelectedTags?: () => void;
   activeColorThemeName?: string | null;
+  uiLocale?: UiLocale;
+  dueRemindersCount?: number;
+  backupOverdue?: boolean;
+  pinnedMiniTabs?: string[];
+  onOpenNoteById?: (id: string) => void;
+  onUnpinMiniTab?: (id: string) => void;
+  smartFolders?: SmartFolder[];
+  onApplySmartFolder?: (folder: SmartFolder) => void;
+  onDeleteSmartFolder?: (id: string) => void;
+  onCreateSmartFolder?: (name: string, query: string) => void;
+  onOpenRemindersHub?: () => void;
+  onOpenAuditModal?: () => void;
+  onOpenDuplicatesModal?: () => void;
+  onOpenTimelineModal?: () => void;
+  onOpenSnippetsShortcuts?: () => void;
+  onStartTriage?: () => void;
+  onOpenRandomOldNote?: () => void;
+  presenterPrivacyMode?: boolean;
+  onTogglePresenterPrivacy?: () => void;
 }
 
 const NOTEBOOK_COLORS = ['#16a34a', '#0284c7', '#d97706', '#dc2626', '#7c3aed', '#475569'];
@@ -161,6 +190,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleMultiTag,
   onClearSelectedTags,
   activeColorThemeName,
+  uiLocale = 'pt-BR',
+  dueRemindersCount = 0,
+  backupOverdue = false,
+  pinnedMiniTabs = [],
+  onOpenNoteById,
+  onUnpinMiniTab,
+  smartFolders = [],
+  onApplySmartFolder,
+  onDeleteSmartFolder,
+  onCreateSmartFolder,
+  onOpenRemindersHub,
+  onOpenAuditModal,
+  onOpenDuplicatesModal,
+  onOpenTimelineModal,
+  onOpenSnippetsShortcuts,
+  onStartTriage,
+  onOpenRandomOldNote,
+  presenterPrivacyMode = false,
+  onTogglePresenterPrivacy,
 }) => {
   const [creatingNb, setCreatingNb] = useState(false);
   const [newNbName, setNewNbName] = useState('');
@@ -170,6 +218,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [avatarLoadError, setAvatarLoadError] = useState(false);
   const [showTemplatesMenu, setShowTemplatesMenu] = useState(false);
   const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
+  const [creatingSmartFolder, setCreatingSmartFolder] = useState(false);
+  const [smartFolderName, setSmartFolderName] = useState('');
+  const [smartFolderQuery, setSmartFolderQuery] = useState('');
   const textImportInputRef = useRef<HTMLInputElement>(null);
 
   function hasNoteDrag(e: React.DragEvent): boolean {
@@ -390,7 +441,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="flex-1 flex items-center justify-center gap-2 py-2.5 pl-4 pr-2 hover:bg-emerald-700 active:bg-emerald-800 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
           >
             <Plus className="w-4 h-4 shrink-0" />
-            <span>Nova Nota</span>
+            <span>{uiText(uiLocale, 'Nova Nota', 'New Note')}</span>
           </button>
           <button
             type="button"
@@ -447,31 +498,62 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
         {!simpleMode && (
-          <div className="grid grid-cols-2 gap-1.5 mt-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                onCloseMobile();
-                onOpenCommandPalette();
-              }}
-              title="Paleta de comandos (Ctrl+Shift+P)"
-              className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
-            >
-              <Command className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-              <span className="truncate">Comandos</span>
-            </button>
-            {onOpenThemePicker && (
+          <div className="space-y-1.5 mt-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
                 onClick={() => {
                   onCloseMobile();
-                  onOpenThemePicker();
+                  onOpenCommandPalette();
                 }}
-                title="Escolher entre 50 temas harmoniosos"
+                title="Paleta de comandos (Ctrl+Shift+P)"
                 className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
               >
-                <Palette className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span className="truncate">50 Temas</span>
+                <Command className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span className="truncate">{uiText(uiLocale, 'Comandos', 'Commands')}</span>
+              </button>
+              {onOpenThemePicker && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCloseMobile();
+                    onOpenThemePicker();
+                  }}
+                  title="Escolher entre 50 temas harmoniosos"
+                  className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
+                >
+                  <Palette className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span className="truncate">{uiText(uiLocale, '50 Temas', '50 Themes')}</span>
+                </button>
+              )}
+            </div>
+            {onOpenRemindersHub && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCloseMobile();
+                  onOpenRemindersHub();
+                }}
+                title="Abrir Central de Lembretes & Quadro Semanal (Ctrl+Shift+R)"
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+                  dueRemindersCount > 0
+                    ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-900/50'
+                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-emerald-500'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 truncate">
+                  <BellRing className={`w-3.5 h-3.5 shrink-0 ${dueRemindersCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600'}`} />
+                  <span className="truncate">{uiText(uiLocale, 'Central de Lembretes', 'Reminders Hub')}</span>
+                </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded font-mono text-[10px] tabular-nums shrink-0 ${
+                    dueRemindersCount > 0
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {dueRemindersCount > 0 ? `${dueRemindersCount}!` : remindersCount}
+                </span>
               </button>
             )}
           </div>
@@ -596,7 +678,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <span className="flex items-center gap-2.5 truncate">
               <Inbox className="w-4 h-4 shrink-0 opacity-80" />
-              <span className="truncate">Caixa de entrada</span>
+              <span className="truncate">{uiText(uiLocale, 'Caixa de entrada', 'Inbox')}</span>
             </span>
             <span className="text-xs font-mono tabular-nums opacity-70">{inboxCount}</span>
           </button>
@@ -612,7 +694,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <span className="flex items-center gap-2.5 truncate">
               <FileText className="w-4 h-4 shrink-0 opacity-80" />
-              <span className="truncate">Todas as Notas</span>
+              <span className="truncate">{uiText(uiLocale, 'Todas as Notas', 'All Notes')}</span>
             </span>
             <span className="text-xs font-mono tabular-nums opacity-70">{allCount}</span>
           </button>
@@ -629,7 +711,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <span className="flex items-center gap-2.5 truncate">
                 <History className="w-4 h-4 shrink-0 opacity-80" />
-                <span className="truncate">Recentes</span>
+                <span className="truncate">{uiText(uiLocale, 'Recentes', 'Recent')}</span>
               </span>
               <span className="text-xs font-mono tabular-nums opacity-70">{recentCount}</span>
             </button>
@@ -805,11 +887,59 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <span className="flex items-center gap-2.5 truncate">
               <Trash2 className="w-4 h-4 shrink-0 opacity-80" />
-              <span className="truncate">Lixeira</span>
+              <span className="truncate">{uiText(uiLocale, 'Lixeira', 'Trash')}</span>
             </span>
             <span className="text-xs font-mono tabular-nums opacity-70">{trashCount}</span>
           </button>
         </nav>
+
+        {/* Pinned Mini-Tabs (<=3) */}
+        {!simpleMode && pinnedMiniTabs.length > 0 && onOpenNoteById && (
+          <div>
+            <div className="flex items-center justify-between px-3 mb-1">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                {uiText(uiLocale, 'Atalhos fixos', 'Pinned Tabs')} ({pinnedMiniTabs.length}/3)
+              </span>
+            </div>
+            <div className="space-y-0.5">
+              {pinnedMiniTabs.map((noteId) => {
+                const target = notes.find((n) => n.id === noteId && !n.isTrashed);
+                if (!target) return null;
+                return (
+                  <div
+                    key={noteId}
+                    className="group flex items-center justify-between px-3 py-1.5 rounded-lg text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenNoteById(noteId);
+                        onCloseMobile();
+                      }}
+                      className="flex items-center gap-1.5 flex-1 min-w-0 text-left"
+                    >
+                      <Pin className="w-3 h-3 text-emerald-600 shrink-0" />
+                      <span className="truncate font-medium">
+                        {target.icon ? `${target.icon} ` : ''}
+                        {target.title.trim() || 'Nota sem título'}
+                      </span>
+                    </button>
+                    {onUnpinMiniTab && (
+                      <button
+                        type="button"
+                        onClick={() => onUnpinMiniTab(noteId)}
+                        title="Remover atalho fixo"
+                        className="opacity-60 md:opacity-0 md:group-hover:opacity-100 p-0.5 text-slate-400 hover:text-red-600"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Saved Searches Section */}
         {!simpleMode && savedSearches.length > 0 && (
@@ -848,6 +978,101 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* Smart Folders Section */}
+        {!simpleMode && onCreateSmartFolder && onApplySmartFolder && (
+          <div>
+            <div className="flex items-center justify-between px-3 mb-1.5">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                {uiText(uiLocale, 'Pastas Inteligentes', 'Smart Folders')}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCreatingSmartFolder((v) => !v)}
+                title="Criar pasta inteligente (filtro dinâmico)"
+                className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            </div>
+            {creatingSmartFolder && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!smartFolderName.trim() || !smartFolderQuery.trim()) return;
+                  onCreateSmartFolder(smartFolderName.trim(), smartFolderQuery.trim());
+                  setSmartFolderName('');
+                  setSmartFolderQuery('');
+                  setCreatingSmartFolder(false);
+                }}
+                className="mx-1 mb-2 p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5 text-[11px]"
+              >
+                <input
+                  type="text"
+                  value={smartFolderName}
+                  onChange={(e) => setSmartFolderName(e.target.value)}
+                  placeholder="Nome da pasta..."
+                  className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-transparent"
+                />
+                <input
+                  type="text"
+                  value={smartFolderQuery}
+                  onChange={(e) => setSmartFolderQuery(e.target.value)}
+                  placeholder='Filtro (ex: tag:urgente ou has:checklist)'
+                  className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-transparent font-mono"
+                />
+                <div className="flex justify-end gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setCreatingSmartFolder(false)}
+                    className="px-2 py-0.5 text-slate-500"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-2.5 py-0.5 rounded bg-emerald-600 text-white font-semibold"
+                  >
+                    Salvar
+                  </button>
+                </div>
+              </form>
+            )}
+            {smartFolders.length > 0 && (
+              <div className="space-y-0.5">
+                {smartFolders.map((folder) => (
+                  <div
+                    key={folder.id}
+                    className="group flex items-center justify-between px-3 py-1.5 rounded-lg text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onApplySmartFolder(folder);
+                        onCloseMobile();
+                      }}
+                      title={`Filtro: ${folder.query}`}
+                      className="flex items-center gap-2 flex-1 min-w-0 text-left"
+                    >
+                      <FolderSearch className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span className="truncate font-medium">{folder.name}</span>
+                    </button>
+                    {onDeleteSmartFolder && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSmartFolder(folder.id)}
+                        title="Excluir pasta inteligente"
+                        className="opacity-60 md:opacity-0 md:group-hover:opacity-100 p-1 rounded text-slate-400 hover:text-red-600 shrink-0"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -1179,99 +1404,208 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
         ) : (
-          /* Compact Productivity & Customization Strip */
-          <div className="grid grid-cols-8 gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                onOpenScratchpad();
-                onCloseMobile();
-              }}
-              title="Rascunho Rápido"
-              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-            >
-              <NotebookPen className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onOpenFlashcards();
-                onCloseMobile();
-              }}
-              title="Revisão em Flashcards"
-              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-            >
-              <Layers className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onOpenKnowledgeGraph();
-                onCloseMobile();
-              }}
-              title="Grafo de Conhecimento"
-              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-            >
-              <Network className="w-3.5 h-3.5" />
-            </button>
-            {onOpenMediaGallery && (
+          <div className="space-y-1.5">
+            {/* Compact Productivity & Customization Strip */}
+            <div className="grid grid-cols-8 gap-1">
               <button
                 type="button"
                 onClick={() => {
-                  onOpenMediaGallery();
+                  onOpenScratchpad();
                   onCloseMobile();
                 }}
-                title="Galeria & Leitor de Mídias (ODF, PDF, Áudio, Vídeo)"
-                aria-label="Galeria e Leitor de Mídias"
+                title="Rascunho Rápido"
                 className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
               >
-                <FolderOpen className="w-3.5 h-3.5" />
+                <NotebookPen className="w-3.5 h-3.5" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                onOpenInsightsModal('stats');
-                onCloseMobile();
-              }}
-              title="Estatísticas do Cofre"
-              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onOpenInsightsModal('calendar');
-                onCloseMobile();
-              }}
-              title="Calendário de Notas e Prazos"
-              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-            >
-              <CalendarDays className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onOpenAppearanceModal();
-                onCloseMobile();
-              }}
-              title="Configurações, tema, segurança e leitura"
-              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onOpenWhatsNewModal();
-                onCloseMobile();
-              }}
-              title="Recursos e novidades do NotaViva"
-              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenFlashcards();
+                  onCloseMobile();
+                }}
+                title="Revisão em Flashcards (SM-2)"
+                className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+              >
+                <Layers className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenKnowledgeGraph();
+                  onCloseMobile();
+                }}
+                title="Grafo de Conhecimento"
+                className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+              >
+                <Network className="w-3.5 h-3.5" />
+              </button>
+              {onOpenMediaGallery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenMediaGallery();
+                    onCloseMobile();
+                  }}
+                  title="Galeria & Leitor de Mídias (ODF, EPUB, PDF, Áudio, Vídeo)"
+                  aria-label="Galeria e Leitor de Mídias"
+                  className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenInsightsModal('stats');
+                  onCloseMobile();
+                }}
+                title="Estatísticas do Cofre"
+                className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenInsightsModal('calendar');
+                  onCloseMobile();
+                }}
+                title="Calendário de Notas e Prazos"
+                className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+              >
+                <CalendarDays className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenAppearanceModal();
+                  onCloseMobile();
+                }}
+                title="Configurações, tema, segurança e leitura"
+                className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenWhatsNewModal();
+                  onCloseMobile();
+                }}
+                title="Recursos e novidades do NotaViva"
+                className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Power Tools & Vault Care Strip */}
+            <div className="grid grid-cols-7 gap-1">
+              {onOpenAuditModal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenAuditModal();
+                    onCloseMobile();
+                  }}
+                  title={
+                    backupOverdue
+                      ? 'Auditoria de Segurança & Backup (Backup recomendado > 30 dias)'
+                      : 'Auditoria de Segurança & Backup'
+                  }
+                  className="relative flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  {backupOverdue && (
+                    <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-amber-500" />
+                  )}
+                </button>
+              )}
+              {onOpenDuplicatesModal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenDuplicatesModal();
+                    onCloseMobile();
+                  }}
+                  title="Localizar e Mesclar Notas Duplicadas"
+                  className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+                >
+                  <GitMerge className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {onOpenTimelineModal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenTimelineModal();
+                    onCloseMobile();
+                  }}
+                  title="Linha do Tempo de Hoje, Ofensiva Diária & Índice Executivo"
+                  className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+                >
+                  <Flame className="w-3.5 h-3.5 text-amber-500" />
+                </button>
+              )}
+              {onOpenSnippetsShortcuts && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenSnippetsShortcuts();
+                    onCloseMobile();
+                  }}
+                  title="Snippets Reutilizáveis, Atalhos Personalizados & Idioma PT/EN"
+                  className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {onStartTriage && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onStartTriage();
+                    onCloseMobile();
+                  }}
+                  title="Triagem Inbox Zero (revisar Caixa de entrada rapidamente)"
+                  className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+                >
+                  <ListTodo className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {onOpenRandomOldNote && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenRandomOldNote();
+                    onCloseMobile();
+                  }}
+                  title="Redescobrir uma nota antiga aleatória"
+                  className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+                >
+                  <Dices className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {onTogglePresenterPrivacy && (
+                <button
+                  type="button"
+                  onClick={onTogglePresenterPrivacy}
+                  title={
+                    presenterPrivacyMode
+                      ? 'Desativar Modo Apresentador (Privacidade ativa)'
+                      : 'Ativar Modo Apresentador (oculta cadernos privados e títulos em telas compartilhadas)'
+                  }
+                  className={`flex items-center justify-center py-1.5 rounded-md border transition-colors ${
+                    presenterPrivacyMode
+                      ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-300'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600'
+                  }`}
+                >
+                  <EyeOff className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
         )}
 

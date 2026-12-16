@@ -5,12 +5,16 @@ import {
   ChevronRight,
   Columns3,
   FileText,
+  Hash,
   KeyRound,
   Moon,
   Network,
   NotebookPen,
+  Pause,
+  Play,
   Plus,
   Presentation,
+  RotateCcw,
   Search,
   Sparkles,
   Sun,
@@ -44,6 +48,8 @@ interface CommandPaletteModalProps {
   onSelectView: (view: ActiveView) => void;
 }
 
+type PaletteScope = 'all' | 'commands' | 'notebooks' | 'tags' | 'notes';
+
 export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   isOpen,
   onClose,
@@ -54,81 +60,136 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onSelectView,
 }) => {
   const [query, setQuery] = useState('');
+  const [manualScope, setManualScope] = useState<PaletteScope>('all');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen) {
       setQuery('');
+      setManualScope('all');
       setActiveIndex(0);
       requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [isOpen]);
 
+  const effectiveScope: PaletteScope = useMemo(() => {
+    const trimmed = query.trim();
+    if (trimmed.startsWith('>')) return 'commands';
+    if (trimmed.startsWith('@')) return 'notebooks';
+    if (trimmed.startsWith('#')) return 'tags';
+    return manualScope;
+  }, [manualScope, query]);
+
+  const cleanQuery = useMemo(() => {
+    const trimmed = query.trim().toLowerCase();
+    if (trimmed.startsWith('>') || trimmed.startsWith('@') || trimmed.startsWith('#')) {
+      return trimmed.slice(1).trim();
+    }
+    return trimmed;
+  }, [query]);
+
+  const uniqueTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const n of notes) {
+      if (n.isTrashed) continue;
+      for (const t of n.tags) {
+        const clean = t.trim();
+        if (clean) counts.set(clean, (counts.get(clean) || 0) + 1);
+      }
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  }, [notes]);
+
   const entries = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = cleanQuery;
     const list: Array<{
       key: string;
-      kind: 'command' | 'notebook' | 'note';
+      kind: 'command' | 'notebook' | 'tag' | 'note';
       title: string;
       subtitle: string;
       action: () => void;
     }> = [];
 
-    for (const cmd of commands) {
-      if (!q || cmd.label.toLowerCase().includes(q) || cmd.hint.toLowerCase().includes(q)) {
-        list.push({
-          key: `cmd-${cmd.id}`,
-          kind: 'command',
-          title: cmd.label,
-          subtitle: cmd.hint,
-          action: () => {
-            onClose();
-            cmd.run();
-          },
-        });
+    if (effectiveScope === 'all' || effectiveScope === 'commands') {
+      for (const cmd of commands) {
+        if (!q || cmd.label.toLowerCase().includes(q) || cmd.hint.toLowerCase().includes(q)) {
+          list.push({
+            key: `cmd-${cmd.id}`,
+            kind: 'command',
+            title: cmd.label,
+            subtitle: cmd.hint,
+            action: () => {
+              onClose();
+              cmd.run();
+            },
+          });
+        }
       }
     }
 
-    for (const nb of notebooks) {
-      if (!q || nb.name.toLowerCase().includes(q)) {
-        list.push({
-          key: `nb-${nb.id}`,
-          kind: 'notebook',
-          title: `${nb.icon ? `${nb.icon} ` : ''}${nb.name}`,
-          subtitle: 'Abrir caderno',
-          action: () => {
-            onSelectView({ type: 'notebook', notebookId: nb.id });
-            onClose();
-          },
-        });
+    if (effectiveScope === 'all' || effectiveScope === 'notebooks') {
+      for (const nb of notebooks) {
+        if (!q || nb.name.toLowerCase().includes(q)) {
+          list.push({
+            key: `nb-${nb.id}`,
+            kind: 'notebook',
+            title: `${nb.icon ? `${nb.icon} ` : ''}${nb.name}`,
+            subtitle: 'Abrir caderno',
+            action: () => {
+              onSelectView({ type: 'notebook', notebookId: nb.id });
+              onClose();
+            },
+          });
+        }
       }
     }
 
-    const activeNotes = notes.filter((n) => !n.isTrashed);
-    for (const n of activeNotes) {
-      const title = n.title.trim() || 'Nota sem título';
-      const match =
-        !q ||
-        title.toLowerCase().includes(q) ||
-        n.contentText.toLowerCase().includes(q) ||
-        n.tags.some((t) => t.toLowerCase().includes(q));
-      if (match) {
-        list.push({
-          key: `note-${n.id}`,
-          kind: 'note',
-          title,
-          subtitle: n.tags.length > 0 ? `#${n.tags.slice(0, 3).join(' #')}` : 'Abrir nota',
-          action: () => {
-            onSelectNote(n.id);
-            onClose();
-          },
-        });
+    if (effectiveScope === 'tags' || (effectiveScope === 'all' && q.length > 0)) {
+      for (const [tag, count] of uniqueTags) {
+        if (!q || tag.toLowerCase().includes(q)) {
+          list.push({
+            key: `tag-${tag}`,
+            kind: 'tag',
+            title: `#${tag}`,
+            subtitle: `${count} ${count === 1 ? 'nota' : 'notas'}`,
+            action: () => {
+              onSelectView({ type: 'tag', tag });
+              onClose();
+            },
+          });
+        }
       }
     }
 
-    return list.slice(0, 30);
-  }, [commands, notebooks, notes, onClose, onSelectNote, onSelectView, query]);
+    if (effectiveScope === 'all' || effectiveScope === 'notes') {
+      const activeNotes = notes
+        .filter((n) => !n.isTrashed)
+        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      for (const n of activeNotes) {
+        const title = n.title.trim() || 'Nota sem título';
+        const match =
+          !q ||
+          title.toLowerCase().includes(q) ||
+          n.contentText.toLowerCase().includes(q) ||
+          n.tags.some((t) => t.toLowerCase().includes(q));
+        if (match) {
+          list.push({
+            key: `note-${n.id}`,
+            kind: 'note',
+            title: `${n.icon ? `${n.icon} ` : ''}${title}`,
+            subtitle: n.tags.length > 0 ? `#${n.tags.slice(0, 3).join(' #')}` : 'Abrir nota',
+            action: () => {
+              onSelectNote(n.id);
+              onClose();
+            },
+          });
+        }
+      }
+    }
+
+    return list.slice(0, 40);
+  }, [cleanQuery, commands, effectiveScope, notebooks, notes, onClose, onSelectNote, onSelectView, uniqueTags]);
 
   if (!isOpen) return null;
 
@@ -173,7 +234,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                 entries[safeIndex].action();
               }
             }}
-            placeholder="Digite um comando, caderno ou nome de nota..."
+            placeholder="Digite comando (>), caderno (@), #etiqueta ou nome da nota..."
             className="flex-1 bg-transparent text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
           />
           <button
@@ -185,10 +246,45 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           </button>
         </div>
 
+        <div className="flex items-center gap-1 px-3 py-1.5 border-b border-slate-100 dark:border-slate-900 bg-slate-50/70 dark:bg-slate-900/50 overflow-x-auto">
+          {(
+            [
+              { id: 'all', label: 'Tudo' },
+              { id: 'commands', label: '> Comandos' },
+              { id: 'notebooks', label: '@ Cadernos' },
+              { id: 'tags', label: '# Etiquetas' },
+              { id: 'notes', label: 'Notas' },
+            ] as const
+          ).map((tab) => {
+            const active = effectiveScope === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setManualScope(tab.id);
+                  setActiveIndex(0);
+                  if (query.startsWith('>') || query.startsWith('@') || query.startsWith('#')) {
+                    setQuery(query.slice(1).trimStart());
+                  }
+                  inputRef.current?.focus();
+                }}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  active
+                    ? 'bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 shadow-xs border border-slate-200 dark:border-slate-700'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="flex-1 overflow-y-auto p-1.5 divide-y divide-slate-100/70 dark:divide-slate-900/70">
           {entries.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-500">
-              Nenhum comando ou nota encontrado.
+              Nenhum comando, caderno ou nota encontrado.
             </div>
           ) : (
             entries.map((entry, idx) => (
@@ -207,12 +303,14 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                     <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
                   ) : entry.kind === 'notebook' ? (
                     <BookOpen className="w-4 h-4 text-sky-500 shrink-0" />
+                  ) : entry.kind === 'tag' ? (
+                    <Hash className="w-4 h-4 text-violet-500 shrink-0" />
                   ) : (
                     <FileText className="w-4 h-4 text-slate-400 shrink-0" />
                   )}
                   <span className="text-xs font-semibold truncate">{entry.title}</span>
                 </div>
-                <span className="text-[11px] text-slate-400 truncate max-w-[180px] shrink-0">
+                <span className="text-[11px] text-slate-400 truncate max-w-[180px] shrink-0 tabular-nums">
                   {entry.subtitle}
                 </span>
               </button>
@@ -236,6 +334,10 @@ interface PresentationModalProps {
 export const PresentationModal: React.FC<PresentationModalProps> = ({ note, onClose }) => {
   const [slideIdx, setSlideIdx] = useState(0);
   const [darkSlides, setDarkSlides] = useState(true);
+  const [fontScale, setFontScale] = useState<number>(1);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [timerRunning, setTimerRunning] = useState(true);
+  const [showSlideMap, setShowSlideMap] = useState(false);
 
   const slides = useMemo(() => {
     if (!note) return [];
@@ -275,7 +377,17 @@ export const PresentationModal: React.FC<PresentationModalProps> = ({ note, onCl
 
   useEffect(() => {
     setSlideIdx(0);
+    setElapsedSeconds(0);
+    setTimerRunning(true);
   }, [note?.id]);
+
+  useEffect(() => {
+    if (!note || !timerRunning) return;
+    const id = window.setInterval(() => {
+      setElapsedSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [note, timerRunning]);
 
   useEffect(() => {
     if (!note) return;
@@ -289,6 +401,12 @@ export const PresentationModal: React.FC<PresentationModalProps> = ({ note, onCl
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         e.preventDefault();
         setSlideIdx((i) => Math.max(0, i - 1));
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        setSlideIdx(0);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        setSlideIdx(Math.max(0, slides.length - 1));
       }
     }
     window.addEventListener('keydown', onKeyDown);
@@ -299,6 +417,8 @@ export const PresentationModal: React.FC<PresentationModalProps> = ({ note, onCl
 
   const safeSlide = Math.min(slideIdx, Math.max(0, slides.length - 1));
   const progressPct = slides.length > 1 ? Math.round(((safeSlide + 1) / slides.length) * 100) : 100;
+  const mins = String(Math.floor(elapsedSeconds / 60)).padStart(2, '0');
+  const secs = String(elapsedSeconds % 60).padStart(2, '0');
 
   return (
     <div
@@ -306,17 +426,66 @@ export const PresentationModal: React.FC<PresentationModalProps> = ({ note, onCl
         darkSlides ? 'bg-slate-950 text-slate-100 dark' : 'bg-white text-slate-900'
       }`}
     >
-      <header className="flex items-center justify-between px-4 sm:px-6 h-14 border-b border-slate-500/20 shrink-0">
+      <header className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 min-h-14 py-2 border-b border-slate-500/20 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <Presentation className="w-4 h-4 text-emerald-500 shrink-0" />
           <span className="text-xs font-semibold truncate">
             {note.title.trim() || 'Apresentação'}
           </span>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="text-xs font-mono opacity-70">
-            Slide {safeSlide + 1} / {slides.length}
-          </span>
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-500/10 text-xs font-mono tabular-nums">
+            <span>
+              {mins}:{secs}
+            </span>
+            <button
+              type="button"
+              onClick={() => setTimerRunning((r) => !r)}
+              title={timerRunning ? 'Pausar cronômetro' : 'Retomar cronômetro'}
+              className="p-0.5 rounded hover:bg-slate-500/20"
+            >
+              {timerRunning ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setElapsedSeconds(0)}
+              title="Zerar cronômetro"
+              className="p-0.5 rounded hover:bg-slate-500/20"
+            >
+              <RotateCcw className="w-3 h-3" />
+            </button>
+          </div>
+
+          <div className="hidden sm:inline-flex items-center rounded-lg border border-slate-500/25 overflow-hidden text-xs">
+            <button
+              type="button"
+              onClick={() => setFontScale((s) => Math.max(0.8, +(s - 0.15).toFixed(2)))}
+              title="Diminuir fonte do slide"
+              className="px-2 py-1 hover:bg-slate-500/15"
+            >
+              A-
+            </button>
+            <button
+              type="button"
+              onClick={() => setFontScale((s) => Math.min(1.45, +(s + 0.15).toFixed(2)))}
+              title="Aumentar fonte do slide"
+              className="px-2 py-1 hover:bg-slate-500/15 border-l border-slate-500/25"
+            >
+              A+
+            </button>
+          </div>
+
+          {slides.length > 1 && (
+            <button
+              type="button"
+              onClick={() => setShowSlideMap((v) => !v)}
+              className="px-2 py-1 rounded-lg hover:bg-slate-500/15 text-xs font-mono tabular-nums opacity-85 whitespace-nowrap"
+              title="Abrir seletor de slides"
+            >
+              Slide {safeSlide + 1} / {slides.length}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setDarkSlides((d) => !d)}
@@ -329,7 +498,7 @@ export const PresentationModal: React.FC<PresentationModalProps> = ({ note, onCl
             type="button"
             onClick={onClose}
             aria-label="Sair da apresentação"
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-500/15 hover:bg-slate-500/25 text-xs font-semibold"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-500/15 hover:bg-slate-500/25 text-xs font-semibold whitespace-nowrap"
           >
             <X className="w-4 h-4" />
             <span>Sair</span>
@@ -337,9 +506,29 @@ export const PresentationModal: React.FC<PresentationModalProps> = ({ note, onCl
         </div>
       </header>
 
+      {showSlideMap && slides.length > 1 && (
+        <div className="px-4 sm:px-6 py-2 border-b border-slate-500/20 flex items-center gap-1.5 overflow-x-auto bg-slate-500/5 shrink-0">
+          {slides.map((_, idx) => (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => setSlideIdx(idx)}
+              className={`px-2.5 py-1 rounded-md text-xs font-mono tabular-nums whitespace-nowrap transition-colors ${
+                idx === safeSlide
+                  ? 'bg-emerald-600 text-white font-semibold'
+                  : 'bg-slate-500/15 hover:bg-slate-500/25 opacity-80'
+              }`}
+            >
+              {idx === 0 ? 'Capa' : `Slide ${idx + 1}`}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="flex-1 overflow-y-auto flex items-center justify-center p-6 sm:p-12">
         <div
-          className="w-full max-w-4xl notaviva-editor nv-font-lg"
+          className="w-full max-w-4xl notaviva-editor nv-font-lg origin-center transition-transform"
+          style={{ fontSize: `${Math.round(fontScale * 100)}%` }}
           dangerouslySetInnerHTML={{ __html: slides[safeSlide] || '' }}
         />
       </div>
@@ -349,7 +538,7 @@ export const PresentationModal: React.FC<PresentationModalProps> = ({ note, onCl
           type="button"
           disabled={safeSlide === 0}
           onClick={() => setSlideIdx((i) => Math.max(0, i - 1))}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-500/30 disabled:opacity-35 text-xs font-semibold"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-500/30 disabled:opacity-35 text-xs font-semibold whitespace-nowrap"
         >
           <ChevronLeft className="w-4 h-4" />
           <span>Anterior</span>
@@ -366,7 +555,7 @@ export const PresentationModal: React.FC<PresentationModalProps> = ({ note, onCl
           type="button"
           disabled={safeSlide >= slides.length - 1}
           onClick={() => setSlideIdx((i) => Math.min(slides.length - 1, i + 1))}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-35 text-white text-xs font-semibold"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-35 text-white text-xs font-semibold whitespace-nowrap"
         >
           <span>Próximo</span>
           <ChevronRight className="w-4 h-4" />
