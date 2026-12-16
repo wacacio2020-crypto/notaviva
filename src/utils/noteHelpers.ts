@@ -45,6 +45,19 @@ function ensureSafeStyleHook() {
       }
     }
   });
+  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+    if (node.tagName === 'A') {
+      const href = (node.getAttribute('href') || '').trim();
+      const isInternalNote = node.hasAttribute('data-note-id') || href.startsWith('#nv-note:');
+      const isAttachment = node.classList.contains('nv-attachment') || node.hasAttribute('download');
+      if (!isInternalNote && !isAttachment && href && !href.startsWith('#')) {
+        if (/^(https?:\/\/|mailto:|tel:|\/\/)/i.test(href)) {
+          node.setAttribute('target', '_blank');
+          node.setAttribute('rel', 'noopener noreferrer');
+        }
+      }
+    }
+  });
 }
 
 export function sanitizeHtml(dirty: string): string {

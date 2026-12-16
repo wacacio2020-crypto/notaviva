@@ -432,6 +432,7 @@
   color: var(--nv-accent);
   text-decoration: underline;
   text-underline-offset: 2px;
+  cursor: pointer;
 }
 
 .notaviva-editor a.nv-attachment {

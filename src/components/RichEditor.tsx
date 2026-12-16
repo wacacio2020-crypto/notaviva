@@ -2895,11 +2895,40 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         return;
       }
       const dataNoteId = anchorEl.getAttribute('data-note-id');
-      const href = anchorEl.getAttribute('href') || '';
+      const href = (anchorEl.getAttribute('href') || '').trim();
       const linkedId = dataNoteId || (href.startsWith('#nv-note:') ? href.slice(9) : '');
       if (linkedId) {
         e.preventDefault();
         onSelectNote(linkedId);
+        return;
+      }
+      if (href && !href.startsWith('#')) {
+        const normalizedHref = /^www\./i.test(href)
+          ? `https://${href}`
+          : href.startsWith('//')
+          ? `https:${href}`
+          : href;
+        try {
+          const parsed = new URL(normalizedHref);
+          if (['http:', 'https:', 'mailto:', 'tel:'].includes(parsed.protocol)) {
+            anchorEl.setAttribute('target', '_blank');
+            anchorEl.setAttribute('rel', 'noopener noreferrer');
+            if (!canEdit || !e.altKey) {
+              e.preventDefault();
+              const externalLink = document.createElement('a');
+              externalLink.href = parsed.href;
+              externalLink.target = '_blank';
+              externalLink.rel = 'noopener noreferrer';
+              document.body.appendChild(externalLink);
+              externalLink.click();
+              externalLink.remove();
+            }
+            return;
+          }
+        } catch {
+          // Ignore malformed external URL
+        }
+        e.preventDefault();
         return;
       }
     }
@@ -3259,6 +3288,31 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         document.execCommand('insertHTML', false, sanitizeHtml(tsvTable));
         emitContentChange();
         return;
+      }
+    }
+    if (plain && !html) {
+      const trimmedPlain = plain.trim();
+      if (/^https?:\/\/[^\s<>"{}|\\^`]+$/i.test(trimmedPlain)) {
+        try {
+          const parsed = new URL(trimmedPlain);
+          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            e.preventDefault();
+            const safeHref = parsed.href.replace(/"/g, '&quot;');
+            const safeLabel = trimmedPlain
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;');
+            document.execCommand(
+              'insertHTML',
+              false,
+              `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${safeLabel}</a>`
+            );
+            emitContentChange();
+            return;
+          }
+        } catch {
+          // Fall through to native paste
+        }
       }
     }
     if (html) {
