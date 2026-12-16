@@ -371,10 +371,19 @@ export function shiftDueDate(dueDate: string | null | undefined, recurrence: Not
     dueDate && /^\d{4}-\d{2}-\d{2}$/.test(dueDate)
       ? new Date(`${dueDate}T12:00:00`)
       : new Date();
-  if (recurrence === 'weekly') {
+  if (recurrence === 'daily' || recurrence === 'after_completion') {
+    base.setDate(base.getDate() + 1);
+  } else if (recurrence === 'weekdays') {
+    base.setDate(base.getDate() + 1);
+    while (base.getDay() === 0 || base.getDay() === 6) {
+      base.setDate(base.getDate() + 1);
+    }
+  } else if (recurrence === 'weekly') {
     base.setDate(base.getDate() + 7);
-  } else {
+  } else if (recurrence === 'monthly') {
     base.setMonth(base.getMonth() + 1);
+  } else if (recurrence === 'annual') {
+    base.setFullYear(base.getFullYear() + 1);
   }
   return `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(
     base.getDate()

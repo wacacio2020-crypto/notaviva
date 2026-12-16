@@ -1,9 +1,30 @@
 <!doctype html>
-<html lang="pt-BR" class="dark">
+<html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>NotaViva — Cadernos e Anotações Independentes</title>
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('notaviva_prefs_v2');
+          var mode = 'dark';
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && parsed.themeMode) mode = parsed.themeMode;
+          } else if (localStorage.getItem('notaviva_theme_v1') === 'light') {
+            mode = 'light';
+          }
+          var root = document.documentElement;
+          root.classList.remove('dark', 'theme-sepia', 'theme-contrast');
+          if (mode === 'dark') root.classList.add('dark');
+          else if (mode === 'sepia') root.classList.add('theme-sepia');
+          else if (mode === 'contrast') root.classList.add('theme-contrast');
+        } catch (e) {
+          document.documentElement.classList.add('dark');
+        }
+      })();
+    </script>
     <meta name="description" content="Aplicativo de anotações estilo Evernote com cadernos, editor rico, funcionamento offline-first na web e pacote desktop nativo com motor próprio." />
     <meta name="theme-color" content="#0f172a" />
     <meta name="mobile-web-app-capable" content="yes" />

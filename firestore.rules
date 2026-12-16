@@ -54,7 +54,11 @@ service cloud.firestore {
     function isValidTags(tags) {
       return tags is list
         && tags.size() <= 20
-        && (tags.size() == 0 || (tags[0] is string && tags[0].size() <= 40));
+        && (tags.size() < 1 || (tags[0] is string && tags[0].size() <= 40))
+        && (tags.size() < 2 || (tags[1] is string && tags[1].size() <= 40))
+        && (tags.size() < 3 || (tags[2] is string && tags[2].size() <= 40))
+        && (tags.size() < 4 || (tags[3] is string && tags[3].size() <= 40))
+        && (tags.size() < 5 || (tags[4] is string && tags[4].size() <= 40));
     }
 
     function isValidNote(data, userId, noteId) {
@@ -89,8 +93,8 @@ service cloud.firestore {
         && (!('orderIndex' in data) || (data.orderIndex is number && data.orderIndex >= -1000000000 && data.orderIndex <= 100000000000000))
         && (!('dueDate' in data) || data.dueDate == null || (data.dueDate is string && data.dueDate.size() <= 20 && data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
         && (!('reminderAt' in data) || data.reminderAt == null || (data.reminderAt is string && data.reminderAt.size() <= 40))
-        && (!('recurrence' in data) || data.recurrence == null || (data.recurrence is string && data.recurrence in ['weekly', 'monthly']))
-        && (!('priority' in data) || data.priority == null || (data.priority is string && data.priority in ['high', 'medium', 'low']))
+        && (!('recurrence' in data) || data.recurrence == null || (data.recurrence is string && data.recurrence.size() <= 24 && data.recurrence in ['daily', 'weekdays', 'weekly', 'monthly', 'annual', 'after_completion']))
+        && (!('priority' in data) || data.priority == null || (data.priority is string && data.priority.size() <= 16 && data.priority in ['high', 'medium', 'low']))
         && (!('wordGoal' in data) || data.wordGoal == null || (data.wordGoal is number && data.wordGoal >= 0 && data.wordGoal <= 1000000))
         && (!('bgColor' in data) || data.bgColor == null || (data.bgColor is string && data.bgColor.size() <= 20 && data.bgColor.matches('^(cream|mint|sky|lavender|peach|rose)$')))
         && (!('icon' in data) || data.icon == null || (data.icon is string && data.icon.size() <= 16))
@@ -181,6 +185,54 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidReminderSettingsMap(rs) {
+      return rs is map
+        && rs.keys().hasAll([
+          'soundEnabled', 'soundTone', 'speakAlert', 'quietHoursEnabled',
+          'quietStart', 'quietEnd', 'pauseNonCriticalDuringPomodoro',
+          'clearOnArchive', 'morningDigestEnabled'
+        ])
+        && rs.keys().hasOnly([
+          'soundEnabled', 'soundTone', 'speakAlert', 'quietHoursEnabled',
+          'quietStart', 'quietEnd', 'pauseNonCriticalDuringPomodoro',
+          'clearOnArchive', 'morningDigestEnabled'
+        ])
+        && rs.soundEnabled is bool
+        && rs.soundTone is string && rs.soundTone.size() <= 16 && rs.soundTone in ['chime', 'bell', 'soft']
+        && rs.speakAlert is bool
+        && rs.quietHoursEnabled is bool
+        && rs.quietStart is string && rs.quietStart.size() == 5 && rs.quietStart.matches('^\\d{2}:\\d{2}$')
+        && rs.quietEnd is string && rs.quietEnd.size() == 5 && rs.quietEnd.matches('^\\d{2}:\\d{2}$')
+        && rs.pauseNonCriticalDuringPomodoro is bool
+        && rs.clearOnArchive is bool
+        && rs.morningDigestEnabled is bool;
+    }
+
+    function isValidWorkspaceState(data, userId, docId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'reminderSettings', 'smartFolders',
+          'checklistReminders', 'completedHistory', 'snippets', 'customTemplates',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'reminderSettings', 'smartFolders',
+          'checklistReminders', 'completedHistory', 'snippets', 'customTemplates',
+          'createdAt', 'updatedAt'
+        ])
+        && docId == 'state'
+        && data.id == 'state'
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && isValidReminderSettingsMap(data.reminderSettings)
+        && data.smartFolders is list && data.smartFolders.size() <= 15
+        && data.checklistReminders is list && data.checklistReminders.size() <= 100
+        && data.completedHistory is list && data.completedHistory.size() <= 80
+        && data.snippets is list && data.snippets.size() <= 40
+        && data.customTemplates is list && data.customTemplates.size() <= 15
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId}/notebooks/{notebookId} {
       allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(notebookId);
       allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
@@ -239,6 +291,8 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['isLocked', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['isTrashed', 'isFavorite', 'isPinned', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['tags', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['dueDate', 'reminderAt', 'recurrence', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['dueDate', 'updatedAt'])
         );
 
@@ -315,6 +369,33 @@ service cloud.firestore {
         ]);
 
       allow delete: if isVerifiedOwner(userId) && isValidId(userId) && prefId == 'settings';
+    }
+
+    match /users/{userId}/workspace/{docId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && docId == 'state';
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && docId == 'state'
+        && isValidWorkspaceState(incoming(), userId, docId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && docId == 'state'
+        && isValidWorkspaceState(incoming(), userId, docId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'reminderSettings', 'smartFolders', 'checklistReminders',
+          'completedHistory', 'snippets', 'customTemplates', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && docId == 'state';
     }
   }
 }

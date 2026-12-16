@@ -72,8 +72,25 @@ function sanitizeReminderAt(val: unknown): string | null {
   return trimmed.length > 0 && trimmed.length <= 40 ? trimmed : null;
 }
 
+import type { SnippetItem } from '../utils/editorPowerTools';
+import type {
+  ChecklistReminderItem,
+  CompletedReminderEntry,
+  ReminderSettings,
+} from '../utils/reminders';
+import { DEFAULT_REMINDER_SETTINGS } from '../utils/reminders';
+import type { SmartFolder } from '../utils/workspacePowerTools';
+import type { CustomUserTemplate } from '../utils/userPrefs';
+
 function sanitizeRecurrence(val: unknown): NoteRecurrence | null {
-  return val === 'weekly' || val === 'monthly' ? val : null;
+  return val === 'daily' ||
+    val === 'weekdays' ||
+    val === 'weekly' ||
+    val === 'monthly' ||
+    val === 'annual' ||
+    val === 'after_completion'
+    ? val
+    : null;
 }
 
 function sanitizePriority(val: unknown): NotePriority | null {
@@ -117,7 +134,8 @@ function sanitizeCoverColor(val: unknown): NoteCoverColor | null {
 export function subscribeToUserVault(
   uid: string,
   onUpdate: (notebooks: Notebook[], notes: Note[]) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  onLimitWarning?: (count: number) => void
 ): () => void {
   const nbPath = `users/${uid}/notebooks`;
   const notesPath = `users/${uid}/notes`;
@@ -136,12 +154,12 @@ export function subscribeToUserVault(
   const nbQuery = query(
     collection(db, nbPath),
     where('ownerId', '==', uid),
-    limit(100)
+    limit(300)
   );
   const notesQuery = query(
     collection(db, notesPath),
     where('ownerId', '==', uid),
-    limit(250)
+    limit(1500)
   );
 
   const unsubNb = onSnapshot(
@@ -207,6 +225,9 @@ export function subscribeToUserVault(
           updatedAt: timestampToIso(data.updatedAt),
         };
       });
+      if (snapshot.size >= 1500) {
+        onLimitWarning?.(snapshot.size);
+      }
       gotNotes = true;
       emitIfReady();
     },
@@ -288,25 +309,37 @@ export async function deleteFirestoreNotebook(
   const safeFallbackId = sanitizeId(fallbackNotebookId);
   const path = `users/${uid}/notebooks/${safeId}`;
   try {
-    const batch = writeBatch(db);
+    type BatchOp = (b: ReturnType<typeof writeBatch>) => void;
+    const ops: BatchOp[] = [];
     for (const note of affectedNotes) {
       const noteRef = doc(db, `users/${uid}/notes/${sanitizeId(note.id)}`);
-      batch.update(noteRef, {
-        notebookId: safeFallbackId,
-        updatedAt: serverTimestamp(),
-      });
+      ops.push((b) =>
+        b.update(noteRef, {
+          notebookId: safeFallbackId,
+          updatedAt: serverTimestamp(),
+        })
+      );
     }
     for (const childId of childNotebookIds) {
       const safeChildId = sanitizeId(childId);
       if (safeChildId !== safeId) {
-        batch.update(doc(db, `users/${uid}/notebooks/${safeChildId}`), {
-          parentId: null,
-          updatedAt: serverTimestamp(),
-        });
+        ops.push((b) =>
+          b.update(doc(db, `users/${uid}/notebooks/${safeChildId}`), {
+            parentId: null,
+            updatedAt: serverTimestamp(),
+          })
+        );
       }
     }
-    batch.delete(doc(db, path));
-    await batch.commit();
+    ops.push((b) => b.delete(doc(db, path)));
+
+    for (let i = 0; i < ops.length; i += 250) {
+      const batch = writeBatch(db);
+      for (const applyOp of ops.slice(i, i + 250)) {
+        applyOp(batch);
+      }
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -387,7 +420,21 @@ export async function updateFirestoreNote(uid: string, note: Note): Promise<void
 export async function batchUpdateFirestoreNotes(
   uid: string,
   noteIds: string[],
-  patch: Partial<Pick<Note, 'notebookId' | 'isFavorite' | 'isPinned' | 'isArchived' | 'isLocked' | 'isTrashed'>>
+  patch: Partial<
+    Pick<
+      Note,
+      | 'notebookId'
+      | 'isFavorite'
+      | 'isPinned'
+      | 'isArchived'
+      | 'isLocked'
+      | 'isTrashed'
+      | 'priority'
+      | 'dueDate'
+      | 'reminderAt'
+      | 'recurrence'
+    >
+  >
 ): Promise<void> {
   if (noteIds.length === 0) return;
   const notesPath = `users/${uid}/notes`;
@@ -400,6 +447,10 @@ export async function batchUpdateFirestoreNotes(
   if (patch.isArchived !== undefined) payload.isArchived = Boolean(patch.isArchived);
   if (patch.isLocked !== undefined) payload.isLocked = Boolean(patch.isLocked);
   if (patch.isTrashed !== undefined) payload.isTrashed = Boolean(patch.isTrashed);
+  if (patch.priority !== undefined) payload.priority = sanitizePriority(patch.priority);
+  if (patch.dueDate !== undefined) payload.dueDate = sanitizeDueDate(patch.dueDate);
+  if (patch.reminderAt !== undefined) payload.reminderAt = sanitizeReminderAt(patch.reminderAt);
+  if (patch.recurrence !== undefined) payload.recurrence = sanitizeRecurrence(patch.recurrence);
 
   try {
     for (let i = 0; i < noteIds.length; i += 250) {
@@ -848,3 +899,189 @@ export async function deleteFirestoreNoteVersion(
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export interface SyncedWorkspaceState {
+  reminderSettings: ReminderSettings;
+  smartFolders: SmartFolder[];
+  checklistReminders: ChecklistReminderItem[];
+  completedHistory: CompletedReminderEntry[];
+  snippets: SnippetItem[];
+  customTemplates: CustomUserTemplate[];
+}
+
+function sanitizeReminderSettings(raw: unknown): ReminderSettings {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const tone =
+    src.soundTone === 'chime' || src.soundTone === 'bell' || src.soundTone === 'soft'
+      ? src.soundTone
+      : DEFAULT_REMINDER_SETTINGS.soundTone;
+  const hhmm = (v: unknown, fb: string) =>
+    typeof v === 'string' && /^\d{2}:\d{2}$/.test(v) ? v : fb;
+  return {
+    soundEnabled:
+      typeof src.soundEnabled === 'boolean'
+        ? src.soundEnabled
+        : DEFAULT_REMINDER_SETTINGS.soundEnabled,
+    soundTone: tone,
+    speakAlert:
+      typeof src.speakAlert === 'boolean'
+        ? src.speakAlert
+        : DEFAULT_REMINDER_SETTINGS.speakAlert,
+    quietHoursEnabled:
+      typeof src.quietHoursEnabled === 'boolean'
+        ? src.quietHoursEnabled
+        : DEFAULT_REMINDER_SETTINGS.quietHoursEnabled,
+    quietStart: hhmm(src.quietStart, DEFAULT_REMINDER_SETTINGS.quietStart),
+    quietEnd: hhmm(src.quietEnd, DEFAULT_REMINDER_SETTINGS.quietEnd),
+    pauseNonCriticalDuringPomodoro:
+      typeof src.pauseNonCriticalDuringPomodoro === 'boolean'
+        ? src.pauseNonCriticalDuringPomodoro
+        : DEFAULT_REMINDER_SETTINGS.pauseNonCriticalDuringPomodoro,
+    clearOnArchive:
+      typeof src.clearOnArchive === 'boolean'
+        ? src.clearOnArchive
+        : DEFAULT_REMINDER_SETTINGS.clearOnArchive,
+    morningDigestEnabled:
+      typeof src.morningDigestEnabled === 'boolean'
+        ? src.morningDigestEnabled
+        : DEFAULT_REMINDER_SETTINGS.morningDigestEnabled,
+  };
+}
+
+function sanitizeWorkspaceStatePayload(raw: Partial<SyncedWorkspaceState>): SyncedWorkspaceState {
+  const smartFolders: SmartFolder[] = Array.isArray(raw.smartFolders)
+    ? raw.smartFolders
+        .filter((f): f is SmartFolder => Boolean(f && typeof f === 'object'))
+        .slice(0, 15)
+        .map((f) => ({
+          id: sanitizeId(String(f.id || crypto.randomUUID())),
+          name: String(f.name || 'Pasta').slice(0, 80),
+          query: String(f.query || '').slice(0, 200),
+        }))
+    : [];
+
+  const checklistReminders: ChecklistReminderItem[] = Array.isArray(raw.checklistReminders)
+    ? raw.checklistReminders
+        .filter((c): c is ChecklistReminderItem => Boolean(c && typeof c === 'object'))
+        .slice(0, 100)
+        .map((c) => ({
+          id: sanitizeId(String(c.id || crypto.randomUUID())),
+          noteId: sanitizeId(String(c.noteId || 'note')),
+          noteTitle: String(c.noteTitle || '').slice(0, 160),
+          taskText: String(c.taskText || 'Tarefa').slice(0, 240),
+          reminderAt: String(c.reminderAt || '').slice(0, 40),
+          done: Boolean(c.done),
+        }))
+    : [];
+
+  const completedHistory: CompletedReminderEntry[] = Array.isArray(raw.completedHistory)
+    ? raw.completedHistory
+        .filter((h): h is CompletedReminderEntry => Boolean(h && typeof h === 'object'))
+        .slice(0, 80)
+        .map((h) => ({
+          id: sanitizeId(String(h.id || crypto.randomUUID())),
+          noteId: sanitizeId(String(h.noteId || 'note')),
+          noteTitle: String(h.noteTitle || '').slice(0, 160),
+          completedAt: String(h.completedAt || '').slice(0, 40),
+          reminderAt: String(h.reminderAt || '').slice(0, 40),
+          snoozeCount: Number.isFinite(h.snoozeCount) ? Math.max(0, Math.round(h.snoozeCount)) : 0,
+        }))
+    : [];
+
+  const snippets: SnippetItem[] = Array.isArray(raw.snippets)
+    ? raw.snippets
+        .filter((s): s is SnippetItem => Boolean(s && typeof s === 'object'))
+        .slice(0, 40)
+        .map((s) => ({
+          id: sanitizeId(String(s.id || crypto.randomUUID())),
+          name: String(s.name || 'Snippet').slice(0, 80),
+          shortcut: String(s.shortcut || '').slice(0, 32),
+          html: sanitizeHtml(String(s.html || '<p></p>')).slice(0, 8000),
+        }))
+    : [];
+
+  const customTemplates: CustomUserTemplate[] = Array.isArray(raw.customTemplates)
+    ? raw.customTemplates
+        .filter((t): t is CustomUserTemplate => Boolean(t && typeof t === 'object'))
+        .slice(0, 15)
+        .map((t) => {
+          const cleanHtml = sanitizeHtml(String(t.contentHtml || '<p></p>')).slice(0, 30000);
+          return {
+            id: sanitizeId(String(t.id || crypto.randomUUID())),
+            label: String(t.label || 'Modelo').slice(0, 80),
+            description: String(t.description || '').slice(0, 160),
+            defaultTitle: String(t.defaultTitle || '').slice(0, 160),
+            tags: Array.isArray(t.tags) ? sanitizeTags(t.tags) : [],
+            hasChecklist:
+              typeof t.hasChecklist === 'boolean'
+                ? t.hasChecklist
+                : cleanHtml.includes('type="checkbox"') || cleanHtml.includes("type='checkbox'"),
+            contentHtml: cleanHtml,
+          };
+        })
+    : [];
+
+  return {
+    reminderSettings: sanitizeReminderSettings(raw.reminderSettings),
+    smartFolders,
+    checklistReminders,
+    completedHistory,
+    snippets,
+    customTemplates,
+  };
+}
+
+export function subscribeToFirestoreWorkspaceState(
+  uid: string,
+  onUpdate: (state: SyncedWorkspaceState | null) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = `users/${uid}/workspace/state`;
+  const ref = doc(db, path);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      onUpdate(sanitizeWorkspaceStatePayload(snap.data() as Partial<SyncedWorkspaceState>));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (err) {
+        onError(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
+  );
+}
+
+export async function saveFirestoreWorkspaceState(
+  uid: string,
+  state: SyncedWorkspaceState
+): Promise<void> {
+  const path = `users/${uid}/workspace/state`;
+  const ref = doc(db, path);
+  const clean = sanitizeWorkspaceStatePayload(state);
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        ...clean,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: 'state',
+        ownerId: uid,
+        ...clean,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+

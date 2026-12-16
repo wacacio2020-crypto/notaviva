@@ -1,5 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
 // Security specification test vectors for NotaViva Firestore rules.
-// Evaluates the 12 adversarial payloads against the Eight Pillars.
+// Evaluates adversarial payloads against the Eight Pillars.
 
 export const DIRTY_DOZEN_CASES = [
   { id: 1, description: 'Unauthenticated list on /users/u1/notes', expected: 'PERMISSION_DENIED' },
@@ -20,4 +24,42 @@ export const DIRTY_DOZEN_CASES = [
   { id: 16, description: 'Orphan or mutated note version on /users/u1/notes/n1/versions/v1', expected: 'PERMISSION_DENIED' },
   { id: 17, description: 'Oversized icon or invalid coverColor enum on /users/u1/notes/n1', expected: 'PERMISSION_DENIED' },
   { id: 18, description: 'Invalid or oversized colorTheme slug on /users/u1/preferences/settings', expected: 'PERMISSION_DENIED' },
+  { id: 19, description: 'Cross-user read/write or ghost field injection on /users/u1/workspace/state', expected: 'PERMISSION_DENIED' },
+  { id: 20, description: 'Unlisted recurrence value on /users/u1/notes/n1', expected: 'PERMISSION_DENIED' },
 ] as const;
+
+describe('Firestore Rules Security Specification (Eight Pillars)', () => {
+  const rules = readFileSync(resolve(process.cwd(), 'firestore.rules'), 'utf8');
+
+  it('denies unauthenticated, unverified, and cross-tenant access by default', () => {
+    expect(rules).toContain('match /{document=**}');
+    expect(rules).toContain('allow read, write: if false;');
+    expect(rules).toContain('function isVerifiedOwner(userId)');
+    expect(rules).toContain('request.auth.token.email_verified == true');
+    expect(rules).toContain('request.auth.uid == userId');
+    expect(rules).toContain('resource.data.ownerId == request.auth.uid');
+  });
+
+  it('enforces strict path IDs, field whitelisting, immutability, and server timestamps', () => {
+    expect(rules).toContain('function isValidId(id)');
+    expect(rules).toContain('keys().hasAll(');
+    expect(rules).toContain('keys().hasOnly(');
+    expect(rules).toContain('incoming().id == existing().id');
+    expect(rules).toContain('incoming().ownerId == existing().ownerId');
+    expect(rules).toContain('incoming().createdAt == request.time');
+    expect(rules).toContain('incoming().updatedAt == request.time');
+    expect(rules).toContain('incoming().diff(existing()).affectedKeys().hasOnly(');
+  });
+
+  it('validates tags elements, note parent existence, PIN format, versions immutability, and workspace state', () => {
+    expect(rules).toContain('function isValidTags(tags)');
+    expect(rules).toContain('tags[0] is string');
+    expect(rules).toContain('exists(/databases/$(database)/documents/users/$(userId)/notebooks/$(incoming().notebookId))');
+    expect(rules).toContain('exists(/databases/$(database)/documents/users/$(userId)/notes/$(noteId))');
+    expect(rules).toContain("match /users/{userId}/security/{securityId}");
+    expect(rules).toContain("match /users/{userId}/preferences/{prefId}");
+    expect(rules).toContain("match /users/{userId}/workspace/{docId}");
+    expect(rules).toContain('allow update: if false;');
+    expect(DIRTY_DOZEN_CASES.length).toBeGreaterThanOrEqual(20);
+  });
+});

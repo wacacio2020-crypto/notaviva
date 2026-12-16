@@ -152,8 +152,9 @@
         },
         "recurrence": {
           "type": "string",
-          "maxLength": 20,
-          "description": "Recorrência opcional do prazo (weekly ou monthly)"
+          "maxLength": 24,
+          "pattern": "^(daily|weekdays|weekly|monthly|annual|after_completion)$",
+          "description": "Recorrência opcional do prazo (daily, weekdays, weekly, monthly, annual ou after_completion)"
         },
         "priority": {
           "type": "string",
@@ -403,6 +404,73 @@
         }
       },
       "required": ["id", "ownerId", "noteId", "title", "contentHtml", "contentText", "savedAt", "createdAt"]
+    },
+    "WorkspaceState": {
+      "title": "WorkspaceState",
+      "description": "Estado sincronizado de lembretes avançados, pastas inteligentes, snippets e modelos por usuário.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 16,
+          "pattern": "^state$",
+          "description": "Identificador fixo do documento de estado do workspace"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do usuário proprietário"
+        },
+        "reminderSettings": {
+          "type": "object",
+          "description": "Configurações globais da central de lembretes"
+        },
+        "smartFolders": {
+          "type": "array",
+          "description": "Pastas inteligentes salvas (máximo 15)"
+        },
+        "checklistReminders": {
+          "type": "array",
+          "description": "Lembretes independentes de itens de checklist (máximo 100)"
+        },
+        "completedHistory": {
+          "type": "array",
+          "description": "Histórico recente de lembretes concluídos (máximo 80)"
+        },
+        "snippets": {
+          "type": "array",
+          "description": "Snippets personalizados de texto (máximo 40)"
+        },
+        "customTemplates": {
+          "type": "array",
+          "description": "Modelos de nota criados pelo usuário (máximo 15)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data de criação no servidor"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data da última atualização no servidor"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "reminderSettings",
+        "smartFolders",
+        "checklistReminders",
+        "completedHistory",
+        "snippets",
+        "customTemplates",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -425,6 +493,10 @@
     "/users/{userId}/preferences/{prefId}": {
       "schema": { "$ref": "#/entities/UserSettings" },
       "description": "Preferências do usuário sincronizadas entre dispositivos"
+    },
+    "/users/{userId}/workspace/{docId}": {
+      "schema": { "$ref": "#/entities/WorkspaceState" },
+      "description": "Pastas inteligentes, snippets, modelos e configurações avançadas de lembretes sincronizados"
     }
   }
 }

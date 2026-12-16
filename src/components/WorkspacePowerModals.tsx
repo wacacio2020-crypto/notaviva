@@ -2,7 +2,10 @@ import {
   AlertTriangle,
   BarChart3,
   BookOpen,
+  Check,
   Clock,
+  Copy,
+  FileText,
   Flame,
   Gauge,
   GitMerge,
@@ -10,12 +13,14 @@ import {
   Keyboard,
   Maximize2,
   Pause,
+  Pencil,
   Play,
   Plus,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  Unlink,
   Wand2,
   X,
 } from 'lucide-react';
@@ -23,6 +28,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Note, Notebook } from '../types';
 import { loadSnippets, saveSnippets, type SnippetItem } from '../utils/editorPowerTools';
 import { htmlToPlainText, sanitizeHtml } from '../utils/noteHelpers';
+import { formatLocalDateStr } from '../utils/reminders';
 import {
   buildVaultAuditReport,
   findDuplicateNoteClusters,
@@ -296,7 +302,8 @@ export const VaultSecurityAuditModal: React.FC<{
   onExportBackup: () => void;
   onOpenNote: (id: string) => void;
   onOpenPinConfig: () => void;
-}> = ({ isOpen, onClose, notes, notebooks, onExportBackup, onOpenNote, onOpenPinConfig }) => {
+  onTrashNote?: (id: string) => void;
+}> = ({ isOpen, onClose, notes, notebooks, onExportBackup, onOpenNote, onOpenPinConfig, onTrashNote }) => {
   const report = useMemo(() => (isOpen ? buildVaultAuditReport(notes, notebooks) : null), [isOpen, notes, notebooks]);
 
   if (!isOpen || !report) return null;
@@ -312,7 +319,7 @@ export const VaultSecurityAuditModal: React.FC<{
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2 font-display font-bold text-sm text-slate-900 dark:text-white">
             <ShieldCheck className="w-4 h-4 text-emerald-600" />
-            <span>Auditoria de Segurança & Backup</span>
+            <span>Auditoria de Segurança, Links & Saúde do Cofre</span>
           </div>
           <button type="button" onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white">
             <X className="w-4 h-4" />
@@ -375,7 +382,83 @@ export const VaultSecurityAuditModal: React.FC<{
                 {report.encryptedNotesCount} / {report.privateNotebooksCount}
               </span>
             </div>
+
+            <div className="flex items-center justify-between p-2.5 rounded-lg border border-slate-200 dark:border-slate-800">
+              <span>Notas ativas sem nenhuma #etiqueta</span>
+              <span className="font-mono font-semibold tabular-nums text-slate-600 dark:text-slate-300">
+                {report.untaggedCount}
+              </span>
+            </div>
           </div>
+
+          {report.brokenLinks.length > 0 && (
+            <div className="p-3 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 space-y-2">
+              <div className="flex items-center gap-1.5 font-semibold text-rose-800 dark:text-rose-300">
+                <Unlink className="w-4 h-4 shrink-0" />
+                <span>
+                  {report.brokenLinks.length} link(s) interno(s) apontando para nota apagada:
+                </span>
+              </div>
+              <div className="space-y-1">
+                {report.brokenLinks.map((item, i) => (
+                  <button
+                    key={`${item.sourceNote.id}-${item.missingTargetId}-${i}`}
+                    type="button"
+                    onClick={() => {
+                      onOpenNote(item.sourceNote.id);
+                      onClose();
+                    }}
+                    className="w-full text-left px-2.5 py-1.5 rounded bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900 hover:border-emerald-500 flex items-center justify-between gap-2"
+                  >
+                    <span className="truncate font-medium">
+                      {item.sourceNote.title || 'Sem título'}
+                    </span>
+                    <span className="text-emerald-600 font-semibold shrink-0 whitespace-nowrap">
+                      Corrigir →
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {report.emptyNotes.length > 0 && (
+            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 space-y-2">
+              <div className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
+                <FileText className="w-4 h-4 text-slate-400 shrink-0" />
+                <span>{report.emptyNotes.length} nota(s) totalmente vazia(s):</span>
+              </div>
+              <div className="space-y-1">
+                {report.emptyNotes.map((n) => (
+                  <div
+                    key={n.id}
+                    className="px-2.5 py-1.5 rounded bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenNote(n.id);
+                        onClose();
+                      }}
+                      className="truncate font-medium text-left hover:text-emerald-600 flex-1 min-w-0"
+                    >
+                      {n.title.trim() || 'Nota sem título'}
+                    </button>
+                    {onTrashNote && (
+                      <button
+                        type="button"
+                        onClick={() => onTrashNote(n.id)}
+                        title="Mover nota vazia para Lixeira"
+                        className="p-1 text-slate-400 hover:text-red-600 shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {report.unencryptedSensitiveNotes.length > 0 && (
             <div className="p-3 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 space-y-2">
@@ -416,12 +499,21 @@ export const SnippetsAndShortcutsModal: React.FC<{
   onClose: () => void;
   locale: UiLocale;
   onChangeLocale: (loc: UiLocale) => void;
-}> = ({ isOpen, onClose, locale, onChangeLocale }) => {
+  onInsertSnippet?: (html: string) => void;
+  onSnippetsChanged?: (items: SnippetItem[]) => void;
+}> = ({ isOpen, onClose, locale, onChangeLocale, onInsertSnippet, onSnippetsChanged }) => {
   const [snippets, setSnippets] = useState<SnippetItem[]>(() => loadSnippets());
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState('');
   const [newHtml, setNewHtml] = useState('');
   const [shortcuts, setShortcuts] = useState<CustomShortcutMap>(() => loadCustomShortcuts());
   const [savedNotice, setSavedNotice] = useState(false);
+
+  React.useEffect(() => {
+    if (isOpen) {
+      setSnippets(loadSnippets());
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -508,23 +600,62 @@ export const SnippetsAndShortcutsModal: React.FC<{
           {/* Custom Snippets */}
           <div className="space-y-2.5">
             <div className="font-semibold text-slate-800 dark:text-slate-200">
-              Blocos Reutilizáveis (Snippets — use /snippet ou o botão Varinha no editor)
+              Blocos Reutilizáveis (Snippets — use o botão Varinha no editor)
             </div>
             <div className="space-y-1.5">
               {snippets.map((sn) => (
                 <div key={sn.id} className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800">
-                  <span className="font-medium truncate">{sn.name}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = snippets.filter((s) => s.id !== sn.id);
-                      setSnippets(next);
-                      saveSnippets(next);
-                    }}
-                    className="text-slate-400 hover:text-red-600 p-1"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium truncate">{sn.name}</span>
+                      <span className="font-mono text-[10px] text-slate-400">/{sn.shortcut}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 truncate">{htmlToPlainText(sn.html)}</p>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {onInsertSnippet && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onInsertSnippet(sn.html);
+                          onClose();
+                        }}
+                        className="px-2 py-1 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-semibold whitespace-nowrap"
+                      >
+                        Inserir na nota
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingId(sn.id);
+                        setNewTitle(sn.name);
+                        setNewHtml(htmlToPlainText(sn.html));
+                      }}
+                      title="Editar snippet"
+                      className="text-slate-400 hover:text-emerald-600 p-1"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = snippets.filter((s) => s.id !== sn.id);
+                        setSnippets(next);
+                        saveSnippets(next);
+                        onSnippetsChanged?.(next);
+                        if (editingId === sn.id) {
+                          setEditingId(null);
+                          setNewTitle('');
+                          setNewHtml('');
+                        }
+                      }}
+                      title="Remover snippet"
+                      className="text-slate-400 hover:text-red-600 p-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -538,17 +669,27 @@ export const SnippetsAndShortcutsModal: React.FC<{
                   .split(/\r?\n/)
                   .map((l) => `<p>${l.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`)
                   .join('');
-                const next: SnippetItem[] = [
-                  ...snippets,
-                  {
-                    id: `sn-${Date.now()}`,
-                    name: newTitle.trim(),
-                    shortcut: newTitle.trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || 'snip',
-                    html: esc,
-                  },
-                ];
+                const shortcutSlug =
+                  newTitle.trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || 'snip';
+                const next: SnippetItem[] = editingId
+                  ? snippets.map((s) =>
+                      s.id === editingId
+                        ? { ...s, name: newTitle.trim(), shortcut: shortcutSlug, html: esc }
+                        : s
+                    )
+                  : [
+                      ...snippets,
+                      {
+                        id: `sn-${Date.now()}`,
+                        name: newTitle.trim(),
+                        shortcut: shortcutSlug,
+                        html: esc,
+                      },
+                    ];
                 setSnippets(next);
                 saveSnippets(next);
+                onSnippetsChanged?.(next);
+                setEditingId(null);
                 setNewTitle('');
                 setNewHtml('');
               }}
@@ -568,13 +709,28 @@ export const SnippetsAndShortcutsModal: React.FC<{
                 placeholder="Texto padrão que será inserido ao clicar neste snippet..."
                 className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Salvar Snippet</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{editingId ? 'Atualizar Snippet' : 'Salvar Snippet'}</span>
+                </button>
+                {editingId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingId(null);
+                      setNewTitle('');
+                      setNewHtml('');
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg text-slate-500 hover:bg-slate-200/60 dark:hover:bg-slate-800"
+                  >
+                    Cancelar edição
+                  </button>
+                )}
+              </div>
             </form>
           </div>
         </div>
@@ -596,6 +752,7 @@ export const TimelineAndStreakModal: React.FC<{
   const [tracker, setTracker] = useState(() => loadDailyWritingTracker());
   const timeMap = useMemo(() => (isOpen ? loadNoteTimeMap() : {}), [isOpen]);
   const [indexNbId, setIndexNbId] = useState(notebooks[0]?.id || '');
+  const [copiedDigest, setCopiedDigest] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -605,11 +762,25 @@ export const TimelineAndStreakModal: React.FC<{
   }, [isOpen, notebooks, indexNbId]);
 
   const todayNotes = useMemo(() => {
-    const todayPrefix = new Date().toISOString().slice(0, 10);
+    const todayPrefix = formatLocalDateStr(new Date());
     return notes
-      .filter((n) => !n.isTrashed && (n.updatedAt.startsWith(todayPrefix) || n.createdAt.startsWith(todayPrefix)))
+      .filter(
+        (n) =>
+          !n.isTrashed &&
+          (formatLocalDateStr(new Date(n.updatedAt)) === todayPrefix ||
+            formatLocalDateStr(new Date(n.createdAt)) === todayPrefix)
+      )
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }, [notes]);
+
+  const weeklySummary = useMemo(() => {
+    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const weekCount = notes.filter(
+      (n) => !n.isTrashed && new Date(n.updatedAt).getTime() >= sevenDaysAgo
+    ).length;
+    const totalSec = Object.values(timeMap).reduce((acc, s) => acc + (Number(s) || 0), 0);
+    return { weekCount, totalSec };
+  }, [notes, timeMap]);
 
   const topTimeNotes = useMemo(() => {
     return Object.entries(timeMap)
@@ -625,6 +796,25 @@ export const TimelineAndStreakModal: React.FC<{
   if (!isOpen) return null;
 
   const pct = Math.min(100, Math.round((tracker.todayWordsAdded / Math.max(1, tracker.dailyGoal)) * 100));
+
+  async function handleCopyTodayDigest() {
+    const todayFormatted = new Date().toLocaleDateString('pt-BR');
+    const lines = [
+      `## Resumo do Dia — ${todayFormatted}`,
+      `- Palavras escritas hoje: ${tracker.todayWordsAdded}/${tracker.dailyGoal} (${pct}%)`,
+      `- Sequência diária: ${tracker.streakDays} dia(s)`,
+      '',
+      `### Notas trabalhadas hoje (${todayNotes.length})`,
+      ...todayNotes.map((n) => `- **${n.title.trim() || 'Nota sem título'}**`),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedDigest(true);
+      window.setTimeout(() => setCopiedDigest(false), 2000);
+    } catch {
+      // Ignore clipboard error
+    }
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60" onClick={onClose}>
@@ -673,8 +863,12 @@ export const TimelineAndStreakModal: React.FC<{
             <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
               <div className="h-full bg-emerald-600 transition-all" style={{ width: `${pct}%` }} />
             </div>
-            <div className="text-slate-600 dark:text-slate-300 font-mono tabular-nums">
-              Hoje: {tracker.todayWordsAdded} / {tracker.dailyGoal} palavras ({pct}%)
+            <div className="flex flex-wrap items-center justify-between gap-2 text-slate-600 dark:text-slate-300 font-mono tabular-nums">
+              <span>Hoje: {tracker.todayWordsAdded} / {tracker.dailyGoal} palavras ({pct}%)</span>
+              <span>
+                Últimos 7 dias: {weeklySummary.weekCount} notas · Foco acumulado:{' '}
+                {Math.floor(weeklySummary.totalSec / 60)}m
+              </span>
             </div>
           </div>
 
@@ -738,9 +932,23 @@ export const TimelineAndStreakModal: React.FC<{
 
           {/* Today Timeline */}
           <div className="space-y-2">
-            <div className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-              <Clock className="w-4 h-4 text-emerald-600" />
-              <span>Linha do tempo de hoje ({todayNotes.length} notas alteradas)</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                <Clock className="w-4 h-4 text-emerald-600" />
+                <span>Linha do tempo de hoje ({todayNotes.length} notas alteradas)</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyTodayDigest}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900 font-medium whitespace-nowrap"
+              >
+                {copiedDigest ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-slate-400" />
+                )}
+                <span>{copiedDigest ? 'Copiado!' : 'Copiar resumo (.md)'}</span>
+              </button>
             </div>
             {todayNotes.length === 0 ? (
               <p className="text-slate-500">Nenhuma edição registrada hoje ainda.</p>
@@ -757,7 +965,7 @@ export const TimelineAndStreakModal: React.FC<{
                     className="w-full text-left px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-emerald-500 flex items-center justify-between gap-2"
                   >
                     <span className="truncate font-medium">{n.title || 'Sem título'}</span>
-                    <span className="font-mono text-[11px] text-slate-400 shrink-0">
+                    <span className="font-mono text-[11px] text-slate-400 shrink-0 tabular-nums">
                       {new Date(n.updatedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
                     </span>
                   </button>

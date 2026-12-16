@@ -37,7 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { ActiveView, Note, Notebook, SortOption } from '../types';
+import type { ActiveView, Note, Notebook, NotePriority, SortOption } from '../types';
 import { exportSelectedNotesZip, getDaysSince } from '../utils/noteExtras';
 import {
   countWords,
@@ -112,6 +112,9 @@ interface NoteListPaneProps {
   pinnedMiniTabs?: string[];
   onTogglePinMiniTab?: (noteId: string) => void;
   onBatchReminder?: (ids: string[], reminderAt: string) => void;
+  onBatchPin?: (ids: string[]) => void;
+  onBatchPriority?: (ids: string[], priority: NotePriority | null) => void;
+  onBatchAddTag?: (ids: string[], tag: string) => void;
   triageMode?: boolean;
   onTriageAction?: (noteId: string, action: 'keep' | 'archive' | 'trash' | 'snooze1d') => void;
   onExitTriage?: () => void;
@@ -175,6 +178,9 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   pinnedMiniTabs = [],
   onTogglePinMiniTab,
   onBatchReminder,
+  onBatchPin,
+  onBatchPriority,
+  onBatchAddTag,
   triageMode = false,
   onTriageAction,
   onExitTriage,
@@ -186,6 +192,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchTagDraft, setBatchTagDraft] = useState('');
   const [fileDropActive, setFileDropActive] = useState(false);
   const [showSearchTips, setShowSearchTips] = useState(false);
   const [swipeUi, setSwipeUi] = useState<{ noteId: string; offsetX: number } | null>(null);
@@ -198,6 +205,45 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
 
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const snoozedCount = Object.keys(snoozedNotesMap).length;
+
+  useEffect(() => {
+    const triageHandler = onTriageAction;
+    if (!triageMode || !triageHandler || notes.length === 0) return;
+    const currentTriageNote = notes.find((n) => n.id === selectedNoteId) || notes[0];
+    if (!currentTriageNote) return;
+    const triageNoteId = currentTriageNote.id;
+
+    function handleTriageKey(ev: KeyboardEvent) {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const target = ev.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const k = ev.key.toLowerCase();
+      if (k === 'k' || k === 'arrowright') {
+        ev.preventDefault();
+        triageHandler?.(triageNoteId, 'keep');
+      } else if (k === 'a') {
+        ev.preventDefault();
+        triageHandler?.(triageNoteId, 'archive');
+      } else if (k === 's') {
+        ev.preventDefault();
+        triageHandler?.(triageNoteId, 'snooze1d');
+      } else if (k === 'l') {
+        ev.preventDefault();
+        triageHandler?.(triageNoteId, 'trash');
+      }
+    }
+
+    window.addEventListener('keydown', handleTriageKey);
+    return () => window.removeEventListener('keydown', handleTriageKey);
+  }, [notes, onTriageAction, selectedNoteId, triageMode]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -934,6 +980,74 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                         </button>
                       </>
                     )}
+                    {onBatchPin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onBatchPin(visibleSelectedIds);
+                          setSelectMode(false);
+                          setSelectedIds([]);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 font-medium whitespace-nowrap"
+                      >
+                        <Pin className="w-3 h-3" />
+                        <span>Fixar</span>
+                      </button>
+                    )}
+                    {onBatchPriority && (
+                      <select
+                        defaultValue=""
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (!val) return;
+                          onBatchPriority(
+                            visibleSelectedIds,
+                            val === 'none' ? null : (val as NotePriority)
+                          );
+                          setSelectMode(false);
+                          setSelectedIds([]);
+                        }}
+                        aria-label="Definir prioridade em lote"
+                        className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 max-w-[125px]"
+                      >
+                        <option value="" disabled>
+                          Prioridade...
+                        </option>
+                        <option value="high">Alta</option>
+                        <option value="medium">Média</option>
+                        <option value="low">Baixa</option>
+                        <option value="none">Remover</option>
+                      </select>
+                    )}
+                    {onBatchAddTag && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const clean = batchTagDraft.trim().replace(/^#/, '');
+                          if (!clean) return;
+                          onBatchAddTag(visibleSelectedIds, clean);
+                          setBatchTagDraft('');
+                          setSelectMode(false);
+                          setSelectedIds([]);
+                        }}
+                        className="inline-flex items-center gap-1"
+                      >
+                        <input
+                          type="text"
+                          value={batchTagDraft}
+                          onChange={(e) => setBatchTagDraft(e.target.value)}
+                          placeholder="+ #etiqueta"
+                          className="w-24 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 text-[11px] focus:outline-none focus:border-emerald-600"
+                        />
+                        <button
+                          type="submit"
+                          disabled={!batchTagDraft.trim()}
+                          className="px-2 py-1 rounded bg-emerald-600 disabled:opacity-40 text-white font-semibold whitespace-nowrap"
+                        >
+                          Tag
+                        </button>
+                      </form>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -965,12 +1079,14 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
         )}
         {/* Inbox Zero Triage Banner */}
         {triageMode && onTriageAction && notes.length > 0 && (() => {
-          const currentTriageNote = notes.find((n) => n.id === selectedNoteId) || notes[0];
+          const currentIndex = Math.max(0, notes.findIndex((n) => n.id === selectedNoteId));
+          const currentTriageNote = notes[currentIndex] || notes[0];
+          const progressPct = Math.round(((currentIndex + 1) / notes.length) * 100);
           return (
             <div className="p-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 space-y-2 text-[11px]">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-emerald-800 dark:text-emerald-200 truncate">
-                  Triagem Inbox Zero · {notes.length} restante(s)
+                <span className="font-bold text-emerald-800 dark:text-emerald-200 truncate font-mono tabular-nums">
+                  Triagem Inbox Zero · {currentIndex + 1}/{notes.length}
                 </span>
                 {onExitTriage && (
                   <button
@@ -982,6 +1098,9 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                   </button>
                 )}
               </div>
+              <div className="w-full h-1 rounded-full bg-emerald-200/70 dark:bg-emerald-900 overflow-hidden">
+                <div className="h-full bg-emerald-600 transition-all" style={{ width: `${progressPct}%` }} />
+              </div>
               <p className="text-slate-700 dark:text-slate-200 font-medium truncate">
                 {currentTriageNote.title.trim() || 'Nota sem título'}
               </p>
@@ -989,30 +1108,34 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                 <button
                   type="button"
                   onClick={() => onTriageAction(currentTriageNote.id, 'keep')}
-                  className="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-semibold"
+                  title="Atalho: K"
+                  className="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-semibold whitespace-nowrap"
                 >
-                  Manter / Próxima
+                  Manter (K)
                 </button>
                 <button
                   type="button"
                   onClick={() => onTriageAction(currentTriageNote.id, 'archive')}
-                  className="px-2 py-1 rounded bg-emerald-600 text-white font-semibold"
+                  title="Atalho: A"
+                  className="px-2 py-1 rounded bg-emerald-600 text-white font-semibold whitespace-nowrap"
                 >
-                  Arquivar
+                  Arquivar (A)
                 </button>
                 <button
                   type="button"
                   onClick={() => onTriageAction(currentTriageNote.id, 'snooze1d')}
-                  className="px-2 py-1 rounded bg-amber-600 text-white font-semibold"
+                  title="Atalho: S"
+                  className="px-2 py-1 rounded bg-amber-600 text-white font-semibold whitespace-nowrap"
                 >
-                  Adiar 24h
+                  Adiar 24h (S)
                 </button>
                 <button
                   type="button"
                   onClick={() => onTriageAction(currentTriageNote.id, 'trash')}
-                  className="px-2 py-1 rounded bg-red-600 text-white font-semibold"
+                  title="Atalho: L"
+                  className="px-2 py-1 rounded bg-red-600 text-white font-semibold whitespace-nowrap"
                 >
-                  Lixeira
+                  Lixeira (L)
                 </button>
               </div>
             </div>

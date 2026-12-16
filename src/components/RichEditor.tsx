@@ -113,7 +113,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Note, Notebook, NotePriority, NoteRecurrence } from '../types';
 import type { MediaReaderTarget } from '../utils/documentReader';
 import { exportNoteAsDocx, exportNoteAsOdt, exportNoteTablesAsCsv } from '../utils/docExporters';
@@ -175,22 +175,41 @@ import { parseSearchQuery } from '../utils/searchParser';
 import { computeWordDiff } from '../utils/textDiff';
 import type { EditorFontFamily, EditorLineHeight } from '../utils/userPrefs';
 import {
-  CompareNotesModal,
-  DrawingPadModal,
-  MindMapModal,
   NOTE_BG_THEMES,
   NOTE_COVER_THEMES,
   NOTE_ICON_PRESETS,
-  SocialCountersModal,
-  TranslateNoteModal,
   getNoteBgSurfaceClass,
   getNoteCoverTheme,
 } from './EditorToolsModals';
-import { OcrExtractModal, ShareNoteModal } from './Category3Modals';
-import { ImageQuickEditorModal, type MiniMediaPlayerTarget } from './MediaAndImageToolsModal';
+import type { MiniMediaPlayerTarget } from './MediaAndImageToolsModal';
 import { ReminderQuickPopover } from './RemindersHubModal';
 import { NoteRichPreviews } from './RichBlocksViewer';
 import { PomodoroWidget } from './WorkspaceExtrasModals';
+
+const CompareNotesModal = lazy(() =>
+  import('./EditorToolsModals').then((m) => ({ default: m.CompareNotesModal }))
+);
+const DrawingPadModal = lazy(() =>
+  import('./EditorToolsModals').then((m) => ({ default: m.DrawingPadModal }))
+);
+const MindMapModal = lazy(() =>
+  import('./EditorToolsModals').then((m) => ({ default: m.MindMapModal }))
+);
+const SocialCountersModal = lazy(() =>
+  import('./EditorToolsModals').then((m) => ({ default: m.SocialCountersModal }))
+);
+const TranslateNoteModal = lazy(() =>
+  import('./EditorToolsModals').then((m) => ({ default: m.TranslateNoteModal }))
+);
+const OcrExtractModal = lazy(() =>
+  import('./Category3Modals').then((m) => ({ default: m.OcrExtractModal }))
+);
+const ShareNoteModal = lazy(() =>
+  import('./Category3Modals').then((m) => ({ default: m.ShareNoteModal }))
+);
+const ImageQuickEditorModal = lazy(() =>
+  import('./MediaAndImageToolsModal').then((m) => ({ default: m.ImageQuickEditorModal }))
+);
 
 function formatGCalUtc(date: Date): string {
   return date
@@ -6147,8 +6166,12 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                                 className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-[11px]"
                               >
                                 <option value="">Sem repetir</option>
+                                <option value="daily">Diária</option>
+                                <option value="weekdays">Dias úteis</option>
                                 <option value="weekly">Semanal</option>
                                 <option value="monthly">Mensal</option>
+                                <option value="annual">Anual</option>
+                                <option value="after_completion">Após concluir</option>
                               </select>
                               {note.recurrence && (
                                 <button
@@ -6190,10 +6213,18 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                             }`}
                           >
                             Prazo: {dueBadge.label}
-                            {note.recurrence === 'weekly'
+                            {note.recurrence === 'daily'
+                              ? ' · Diária'
+                              : note.recurrence === 'weekdays'
+                              ? ' · Dias úteis'
+                              : note.recurrence === 'weekly'
                               ? ' · Semanal'
                               : note.recurrence === 'monthly'
                               ? ' · Mensal'
+                              : note.recurrence === 'annual'
+                              ? ' · Anual'
+                              : note.recurrence === 'after_completion'
+                              ? ' · Após concluir'
                               : ''}
                           </span>
                         )
@@ -6643,89 +6674,105 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         </div>
       </footer>
 
-      <DrawingPadModal
-        isOpen={showDrawingModal}
-        onClose={() => setShowDrawingModal(false)}
-        onInsertDrawing={handleInsertDrawing}
-      />
+      <Suspense fallback={null}>
+        {showDrawingModal && (
+          <DrawingPadModal
+            isOpen={showDrawingModal}
+            onClose={() => setShowDrawingModal(false)}
+            onInsertDrawing={handleInsertDrawing}
+          />
+        )}
 
-      <CompareNotesModal
-        isOpen={showCompareModal}
-        onClose={() => setShowCompareModal(false)}
-        currentNote={note}
-        allNotes={allNotes}
-        onOpenNote={onSelectNote}
-      />
+        {showCompareModal && (
+          <CompareNotesModal
+            isOpen={showCompareModal}
+            onClose={() => setShowCompareModal(false)}
+            currentNote={note}
+            allNotes={allNotes}
+            onOpenNote={onSelectNote}
+          />
+        )}
 
-      <MindMapModal
-        isOpen={showMindMapModal}
-        onClose={() => setShowMindMapModal(false)}
-        note={note}
-        onJumpToHeading={jumpToHeading}
-      />
+        {showMindMapModal && (
+          <MindMapModal
+            isOpen={showMindMapModal}
+            onClose={() => setShowMindMapModal(false)}
+            note={note}
+            onJumpToHeading={jumpToHeading}
+          />
+        )}
 
-      <SocialCountersModal
-        isOpen={showSocialModal}
-        onClose={() => setShowSocialModal(false)}
-        note={note}
-        initialSelectionText={toolSelectionSnapshot}
-      />
+        {showSocialModal && (
+          <SocialCountersModal
+            isOpen={showSocialModal}
+            onClose={() => setShowSocialModal(false)}
+            note={note}
+            initialSelectionText={toolSelectionSnapshot}
+          />
+        )}
 
-      <TranslateNoteModal
-        isOpen={showTranslateModal}
-        onClose={() => setShowTranslateModal(false)}
-        note={note}
-        initialSelectionText={toolSelectionSnapshot}
-        canInsert={canEdit}
-        onInsertTranslatedText={handleInsertTranslatedText}
-      />
+        {showTranslateModal && (
+          <TranslateNoteModal
+            isOpen={showTranslateModal}
+            onClose={() => setShowTranslateModal(false)}
+            note={note}
+            initialSelectionText={toolSelectionSnapshot}
+            canInsert={canEdit}
+            onInsertTranslatedText={handleInsertTranslatedText}
+          />
+        )}
 
-      <OcrExtractModal
-        isOpen={showOcrModal}
-        onClose={() => setShowOcrModal(false)}
-        onInsertTextOnly={(text) => handleInsertTranslatedText(text)}
-        onInsertImageAndText={(imageDataUrl, text) => {
-          if (!canEdit) return;
-          const esc = (s: string) =>
-            s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-          const textHtml = text
-            ? text
-                .split(/\r?\n/)
-                .filter((l) => l.trim().length > 0)
-                .map((l) => `<p>${esc(l)}</p>`)
-                .join('')
-            : '';
-          editorRef.current?.focus();
-          document.execCommand(
-            'insertHTML',
-            false,
-            `<img src="${imageDataUrl}" alt="Imagem OCR" style="width: 100%; height: auto;" />${textHtml}<p><br></p>`
-          );
-          emitContentChange();
-        }}
-      />
-
-      <ShareNoteModal
-        isOpen={showShareModal}
-        onClose={() => setShowShareModal(false)}
-        note={note}
-        notebookName={currentNotebook?.name || 'Geral'}
-      />
-
-      {editingImageSrc && (
-        <ImageQuickEditorModal
-          isOpen={Boolean(editingImageSrc)}
-          imageSrc={editingImageSrc}
-          onClose={() => setEditingImageSrc(null)}
-          onSaveEditedImage={(newDataUrl) => {
-            if (selectedImgRef.current && canEdit) {
-              selectedImgRef.current.src = newDataUrl;
+        {showOcrModal && (
+          <OcrExtractModal
+            isOpen={showOcrModal}
+            onClose={() => setShowOcrModal(false)}
+            onInsertTextOnly={(text) => handleInsertTranslatedText(text)}
+            onInsertImageAndText={(imageDataUrl, text) => {
+              if (!canEdit) return;
+              const esc = (s: string) =>
+                s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+              const textHtml = text
+                ? text
+                    .split(/\r?\n/)
+                    .filter((l) => l.trim().length > 0)
+                    .map((l) => `<p>${esc(l)}</p>`)
+                    .join('')
+                : '';
+              editorRef.current?.focus();
+              document.execCommand(
+                'insertHTML',
+                false,
+                `<img src="${imageDataUrl}" alt="Imagem OCR" style="width: 100%; height: auto;" />${textHtml}<p><br></p>`
+              );
               emitContentChange();
-            }
-            setEditingImageSrc(null);
-          }}
-        />
-      )}
+            }}
+          />
+        )}
+
+        {showShareModal && (
+          <ShareNoteModal
+            isOpen={showShareModal}
+            onClose={() => setShowShareModal(false)}
+            note={note}
+            notebookName={currentNotebook?.name || 'Geral'}
+          />
+        )}
+
+        {editingImageSrc && (
+          <ImageQuickEditorModal
+            isOpen={Boolean(editingImageSrc)}
+            imageSrc={editingImageSrc}
+            onClose={() => setEditingImageSrc(null)}
+            onSaveEditedImage={(newDataUrl) => {
+              if (selectedImgRef.current && canEdit) {
+                selectedImgRef.current.src = newDataUrl;
+                emitContentChange();
+              }
+              setEditingImageSrc(null);
+            }}
+          />
+        )}
+      </Suspense>
 
       {/* Floating Selection Bubble Toolbar */}
       {canEdit && selectionBubble && !isSealedEncryptedView && (

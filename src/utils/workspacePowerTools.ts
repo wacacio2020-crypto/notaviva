@@ -347,7 +347,8 @@ export function savePinnedMiniTabs(ids: string[]): void {
 
 const STREAK_KEY = 'notaviva_daily_writing_streak_v1';
 const TIME_MAP_KEY = 'notaviva_note_time_seconds_v1';
-const DRAFT_KEY = 'notaviva_emergency_draft_v1';
+const LEGACY_DRAFT_KEY = 'notaviva_emergency_draft_v1';
+const DRAFTS_MAP_KEY = 'notaviva_emergency_drafts_v2';
 
 export interface DailyWritingTracker {
   dailyGoal: number;
@@ -442,28 +443,83 @@ export interface EmergencyDraft {
   savedAt: string;
 }
 
-export function saveEmergencyDraft(draft: EmergencyDraft): void {
+function readDraftsMap(): Record<string, EmergencyDraft> {
+  const map: Record<string, EmergencyDraft> = {};
   try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    const legacyRaw = localStorage.getItem(LEGACY_DRAFT_KEY);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw) as EmergencyDraft;
+      if (legacy?.noteId) map[legacy.noteId] = legacy;
+      localStorage.removeItem(LEGACY_DRAFT_KEY);
+    }
+    const raw = localStorage.getItem(DRAFTS_MAP_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, EmergencyDraft>;
+      if (parsed && typeof parsed === 'object') {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (v?.noteId) map[k] = v;
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return map;
+}
+
+function writeDraftsMap(map: Record<string, EmergencyDraft>): void {
+  try {
+    const sorted = Object.values(map)
+      .sort((a, b) => (b.savedAt || '').localeCompare(a.savedAt || ''))
+      .slice(0, 6);
+    if (sorted.length === 0) {
+      localStorage.removeItem(DRAFTS_MAP_KEY);
+      return;
+    }
+    const trimmed: Record<string, EmergencyDraft> = {};
+    for (const d of sorted) trimmed[d.noteId] = d;
+    localStorage.setItem(DRAFTS_MAP_KEY, JSON.stringify(trimmed));
   } catch {
     // ignore
   }
 }
 
-export function loadEmergencyDraft(): EmergencyDraft | null {
-  try {
-    const raw = localStorage.getItem(DRAFT_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as EmergencyDraft;
-    return parsed?.noteId ? parsed : null;
-  } catch {
-    return null;
-  }
+export function saveEmergencyDraft(draft: EmergencyDraft): void {
+  if (!draft?.noteId) return;
+  const map = readDraftsMap();
+  map[draft.noteId] = draft;
+  writeDraftsMap(map);
 }
 
-export function clearEmergencyDraft(): void {
+export function loadAllEmergencyDrafts(): EmergencyDraft[] {
+  return Object.values(readDraftsMap()).sort((a, b) =>
+    (b.savedAt || '').localeCompare(a.savedAt || '')
+  );
+}
+
+export function loadEmergencyDraft(noteId?: string): EmergencyDraft | null {
+  const map = readDraftsMap();
+  if (noteId) {
+    return map[noteId] ?? null;
+  }
+  const latest = Object.values(map).sort((a, b) =>
+    (b.savedAt || '').localeCompare(a.savedAt || '')
+  )[0];
+  return latest ?? null;
+}
+
+export function clearEmergencyDraft(noteId?: string): void {
   try {
-    localStorage.removeItem(DRAFT_KEY);
+    localStorage.removeItem(LEGACY_DRAFT_KEY);
+    if (!noteId) {
+      localStorage.removeItem(DRAFTS_MAP_KEY);
+      return;
+    }
+    const map = readDraftsMap();
+    if (noteId in map) {
+      delete map[noteId];
+      writeDraftsMap(map);
+    }
   } catch {
     // ignore
   }
@@ -551,12 +607,20 @@ export function uiText(locale: UiLocale, pt: string, en: string): string {
 
 // ---------- 7. Security Audit & 30-day Backup Alert ----------
 
+export interface BrokenInternalLinkItem {
+  sourceNote: Note;
+  missingTargetId: string;
+}
+
 export interface VaultSecurityAuditReport {
   hasPin: boolean;
   hasBiometric: boolean;
   encryptedNotesCount: number;
   privateNotebooksCount: number;
   unencryptedSensitiveNotes: Note[];
+  brokenLinks: BrokenInternalLinkItem[];
+  emptyNotes: Note[];
+  untaggedCount: number;
   daysSinceBackup: number | null;
   backupOverdue: boolean;
   score: number;
@@ -574,18 +638,49 @@ export function buildVaultAuditReport(notes: Note[], notebooks: Notebook[]): Vau
   const hasPin = hasPrivacyPin();
   const hasBiometric = hasBiometricEnrollment();
 
+  const activeNotes = notes.filter((n) => !n.isTrashed);
+  const activeIds = new Set(activeNotes.map((n) => n.id));
+
   let encryptedNotesCount = 0;
+  let untaggedCount = 0;
   const unencryptedSensitiveNotes: Note[] = [];
+  const brokenLinks: BrokenInternalLinkItem[] = [];
+  const emptyNotes: Note[] = [];
   const sensitivePattern = /\b(senha|password|token|api[_\s-]?key|chave\s+privada|cpf|cart[aã]o\s+de\s+cr[eé]dito|cvv|pin)\b/i;
 
-  for (const n of notes) {
-    if (n.isTrashed) continue;
+  for (const n of activeNotes) {
+    if (n.tags.length === 0) untaggedCount += 1;
+
     if (isNoteEncryptedHtml(n.contentHtml)) {
       encryptedNotesCount += 1;
-    } else {
-      const text = `${n.title} ${htmlToPlainText(n.contentHtml)}`;
-      if (sensitivePattern.test(text)) {
-        unencryptedSensitiveNotes.push(n);
+      continue;
+    }
+
+    const htmlLower = (n.contentHtml || '').toLowerCase();
+    const hasRichMedia =
+      n.hasChecklist ||
+      htmlLower.includes('<img') ||
+      htmlLower.includes('<audio') ||
+      htmlLower.includes('<video') ||
+      htmlLower.includes('<table');
+    if (!n.contentText.trim() && !hasRichMedia) {
+      emptyNotes.push(n);
+    }
+
+    const text = `${n.title} ${htmlToPlainText(n.contentHtml)}`;
+    if (sensitivePattern.test(text)) {
+      unencryptedSensitiveNotes.push(n);
+    }
+
+    const matches = (n.contentHtml || '').matchAll(
+      /data-note-id="([^"]+)"|#nv-note:([a-zA-Z0-9_-]+)/g
+    );
+    const seenMissingForSource = new Set<string>();
+    for (const m of matches) {
+      const targetId = m[1] || m[2];
+      if (targetId && !activeIds.has(targetId) && !seenMissingForSource.has(targetId)) {
+        seenMissingForSource.add(targetId);
+        brokenLinks.push({ sourceNote: n, missingTargetId: targetId });
       }
     }
   }
@@ -615,6 +710,9 @@ export function buildVaultAuditReport(notes: Note[], notebooks: Notebook[]): Vau
     encryptedNotesCount,
     privateNotebooksCount,
     unencryptedSensitiveNotes: unencryptedSensitiveNotes.slice(0, 12),
+    brokenLinks: brokenLinks.slice(0, 20),
+    emptyNotes: emptyNotes.slice(0, 15),
+    untaggedCount,
     daysSinceBackup,
     backupOverdue,
     score: Math.min(100, score),

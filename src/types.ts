@@ -11,7 +11,13 @@ export interface Notebook {
 }
 
 export type NotePriority = 'high' | 'medium' | 'low';
-export type NoteRecurrence = 'weekly' | 'monthly';
+export type NoteRecurrence =
+  | 'daily'
+  | 'weekdays'
+  | 'weekly'
+  | 'monthly'
+  | 'annual'
+  | 'after_completion';
 export type NoteBgColor = 'cream' | 'mint' | 'sky' | 'lavender' | 'peach' | 'rose';
 export type NoteCoverColor = 'emerald' | 'sky' | 'amber' | 'violet' | 'rose' | 'slate';
 

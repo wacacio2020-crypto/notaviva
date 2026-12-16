@@ -17,15 +17,79 @@ const DATA_DIR = path.resolve(__dirname, 'data');
 const VAULT_FILE = path.join(DATA_DIR, 'vault.json');
 const PORT = Number(process.env.PORT) || 3000;
 
+const DANGEROUS_BLOCKS_RE =
+  /<(script|style|iframe|object|embed|svg|math|form|base|meta|link|template|noscript|textarea|select|button)\b[\s\S]*?>[\s\S]*?<\/\1>/gi;
+const DANGEROUS_VOID_TAGS_RE =
+  /<\/?(script|style|iframe|object|embed|svg|math|form|base|meta|link|template|noscript|textarea|select|button|frame|frameset|applet)\b[^>]*\/?>/gi;
+
+function decodeBasicHtmlEntities(value: string): string {
+  return value
+    .replace(/&#(\d+);?/g, (_, dec) => String.fromCodePoint(Number(dec) || 0))
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16) || 0))
+    .replace(/&colon;/gi, ':');
+}
+
+function isSafeServerUri(rawUrl: string): boolean {
+  const normalized = decodeBasicHtmlEntities(rawUrl)
+    .replace(/[\u0000-\u0020\u007f]/g, '')
+    .trim()
+    .toLowerCase();
+  if (!normalized || normalized.startsWith('#') || normalized.startsWith('/')) {
+    return true;
+  }
+  if (/^(https?:|mailto:|tel:)/.test(normalized)) {
+    return true;
+  }
+  if (
+    /^data:(image\/(png|jpeg|jpg|gif|webp)|audio\/(mpeg|mp3|wav|ogg|webm|mp4)|video\/(mp4|webm|ogg));base64,[a-z0-9+/=]+$/i.test(
+      normalized
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function sanitizeHtmlServer(raw: string): string {
   if (typeof raw !== 'string') return '';
-  return raw
-    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
-    .replace(/<iframe[\s\S]*?>[\s\S]*?<\/iframe>/gi, '')
-    .replace(/<object[\s\S]*?>[\s\S]*?<\/object>/gi, '')
-    .replace(/<embed[\s\S]*?>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|src)\s*=\s*(["'])\s*(?:javascript|vbscript|data:text\/html):[\s\S]*?\2/gi, '$1=$2#$2');
+  let out = raw
+    .replace(DANGEROUS_BLOCKS_RE, '')
+    .replace(DANGEROUS_VOID_TAGS_RE, '');
+
+  // Strip non-checkbox <input> elements while keeping checklist checkboxes
+  out = out.replace(/<input\b([^>]*)>/gi, (_full, attrs: string) => {
+    if (!/\btype\s*=\s*(?:"checkbox"|'checkbox'|checkbox\b)/i.test(attrs)) {
+      return '';
+    }
+    const isChecked = /\bchecked\b/i.test(attrs);
+    return isChecked ? '<input type="checkbox" checked />' : '<input type="checkbox" />';
+  });
+
+  // Remove inline event handlers (quoted and unquoted) and unsafe attributes (srcdoc, formaction, xlink:href)
+  out = out
+    .replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\s+(?:srcdoc|formaction|xlink:href)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+
+  // Validate href / src / poster / action attributes
+  out = out.replace(
+    /\s(href|src|poster|action)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (_full, attr: string, q1?: string, q2?: string, q3?: string) => {
+      const val = q1 ?? q2 ?? q3 ?? '';
+      return isSafeServerUri(val) ? ` ${attr}="${val.replace(/"/g, '&quot;')}"` : ` ${attr}="#"`;
+    }
+  );
+
+  // Strip dangerous CSS url(...) / expression(...) inside style attributes
+  out = out.replace(/\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi, (_full, s1?: string, s2?: string) => {
+    const css = (s1 ?? s2 ?? '')
+      .replace(/expression\s*\([^)]*\)/gi, '')
+      .replace(/url\s*\([^)]*\)/gi, '')
+      .replace(/-moz-binding\s*:[^;]+;?/gi, '')
+      .trim();
+    return css ? ` style="${css.replace(/"/g, '&quot;')}"` : '';
+  });
+
+  return out;
 }
 
 function createInitialVault(): VaultData {
@@ -172,6 +236,15 @@ function sanitizeString(value: unknown, maxLen: number, fallback = ''): string {
   return value.slice(0, maxLen);
 }
 
+const VALID_SERVER_RECURRENCES = new Set([
+  'daily',
+  'weekdays',
+  'weekly',
+  'monthly',
+  'annual',
+  'after_completion',
+]);
+
 function normalizeNoteInput(raw: Record<string, unknown>, existing?: Note): Note {
   const now = new Date().toISOString();
   const contentHtml = sanitizeHtmlServer(sanitizeString(raw.contentHtml, 500_000, existing?.contentHtml ?? '<p></p>'));
@@ -184,8 +257,21 @@ function normalizeNoteInput(raw: Record<string, unknown>, existing?: Note): Note
     .slice(0, 20);
 
   const dueRaw = typeof raw.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.dueDate) ? raw.dueDate : raw.dueDate === null ? null : existing?.dueDate ?? null;
-  const reminderRaw = typeof raw.reminderAt === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(raw.reminderAt) ? raw.reminderAt : raw.reminderAt === null ? null : existing?.reminderAt ?? null;
-  const recRaw = raw.recurrence === 'weekly' || raw.recurrence === 'monthly' ? raw.recurrence : raw.recurrence === null ? null : existing?.recurrence ?? null;
+  const reminderRaw =
+    typeof raw.reminderAt === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?$/.test(
+      raw.reminderAt
+    )
+      ? raw.reminderAt
+      : raw.reminderAt === null
+      ? null
+      : existing?.reminderAt ?? null;
+  const recRaw =
+    typeof raw.recurrence === 'string' && VALID_SERVER_RECURRENCES.has(raw.recurrence)
+      ? (raw.recurrence as Note['recurrence'])
+      : raw.recurrence === null
+      ? null
+      : existing?.recurrence ?? null;
   const prioRaw = raw.priority === 'high' || raw.priority === 'medium' || raw.priority === 'low' ? raw.priority : raw.priority === null ? null : existing?.priority ?? null;
   const wordGoalRaw = typeof raw.wordGoal === 'number' && Number.isFinite(raw.wordGoal) && raw.wordGoal >= 0 ? Math.round(raw.wordGoal) : raw.wordGoal === null ? null : existing?.wordGoal ?? null;
   const bgRaw =
@@ -263,10 +349,51 @@ function normalizeNotebookInput(raw: Record<string, unknown>, existing?: Noteboo
     color: safeColor,
     icon: sanitizeString(raw.icon, 16, existing?.icon ?? ''),
     isPinned: typeof raw.isPinned === 'boolean' ? raw.isPinned : existing?.isPinned ?? false,
+    isPrivate: typeof raw.isPrivate === 'boolean' ? raw.isPrivate : existing?.isPrivate ?? false,
     parentId,
     createdAt: sanitizeString(raw.createdAt, 60, existing?.createdAt ?? now),
     updatedAt: sanitizeString(raw.updatedAt, 60, now),
   };
+}
+
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_REQUESTS = 180;
+const apiRateHits = new Map<string, number[]>();
+
+function apiGuard(req: express.Request, res: express.Response, next: express.NextFunction): void {
+  const now = Date.now();
+  const ip = req.ip || 'unknown';
+  const recent = (apiRateHits.get(ip) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
+  if (recent.length >= RATE_MAX_REQUESTS) {
+    res.status(429).json({ error: 'Muitas requisições ao servidor de sincronização. Aguarde um minuto.' });
+    return;
+  }
+  recent.push(now);
+  apiRateHits.set(ip, recent);
+  if (apiRateHits.size > 1000) {
+    for (const [k, list] of apiRateHits.entries()) {
+      if (list.every((ts) => now - ts >= RATE_WINDOW_MS)) {
+        apiRateHits.delete(k);
+      }
+    }
+  }
+
+  const requiredToken = (process.env.NOTAVIVA_SYNC_TOKEN || '').trim();
+  if (requiredToken) {
+    const authHeader = req.get('authorization') || '';
+    const presented = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const presentedBuf = Buffer.from(presented, 'utf8');
+    const expectedBuf = Buffer.from(requiredToken, 'utf8');
+    const valid =
+      presentedBuf.length === expectedBuf.length &&
+      crypto.timingSafeEqual(presentedBuf, expectedBuf);
+    if (!valid) {
+      res.status(401).json({ error: 'Token de sincronização inválido ou ausente.' });
+      return;
+    }
+  }
+
+  next();
 }
 
 async function startServer() {
@@ -275,8 +402,14 @@ async function startServer() {
   app.use(express.json({ limit: '5mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', time: new Date().toISOString() });
+    res.json({
+      status: 'ok',
+      authProtected: Boolean((process.env.NOTAVIVA_SYNC_TOKEN || '').trim()),
+      time: new Date().toISOString(),
+    });
   });
+
+  app.use('/api', apiGuard);
 
   app.get('/api/vault', (_req, res) => {
     const vault = readVault();

@@ -254,6 +254,16 @@ export function deleteCustomTemplate(id: string): CustomUserTemplate[] {
   return next;
 }
 
+export function replaceCustomTemplates(items: CustomUserTemplate[]): CustomUserTemplate[] {
+  const next = items.slice(0, 15);
+  try {
+    localStorage.setItem(CUSTOM_TEMPLATES_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
+
 const WELCOME_SEEN_KEY = 'notaviva_welcome_seen_v1';
 
 export function hasSeenWelcomeModal(): boolean {

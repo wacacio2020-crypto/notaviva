@@ -207,6 +207,14 @@ export function clearCompletedRemindersHistory(): void {
   }
 }
 
+export function saveCompletedRemindersHistory(entries: CompletedReminderEntry[]): void {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(entries.slice(0, 150)));
+  } catch {
+    // Ignore
+  }
+}
+
 export function setPomodoroRunningFlag(running: boolean): void {
   try {
     if (running) {
@@ -476,7 +484,16 @@ export function computeNextDueDateStr(
 }
 
 export function toFirestoreCompatRecurrence(ext: ExtendedRecurrence | null | undefined): NoteRecurrence | null {
-  if (ext === 'weekly' || ext === 'monthly') return ext;
+  if (
+    ext === 'daily' ||
+    ext === 'weekdays' ||
+    ext === 'weekly' ||
+    ext === 'monthly' ||
+    ext === 'annual' ||
+    ext === 'after_completion'
+  ) {
+    return ext;
+  }
   return null;
 }
 
