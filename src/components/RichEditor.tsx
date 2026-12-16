@@ -2903,10 +2903,10 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         return;
       }
       if (href && !href.startsWith('#')) {
-        const normalizedHref = /^www\./i.test(href)
-          ? `https://${href}`
-          : href.startsWith('//')
+        const normalizedHref = href.startsWith('//')
           ? `https:${href}`
+          : !/^[a-z][a-z0-9+.-]*:/i.test(href) && !href.startsWith('/') && href.includes('.')
+          ? `https://${href}`
           : href;
         try {
           const parsed = new URL(normalizedHref);

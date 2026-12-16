@@ -50,11 +50,10 @@ function ensureSafeStyleHook() {
       const href = (node.getAttribute('href') || '').trim();
       const isInternalNote = node.hasAttribute('data-note-id') || href.startsWith('#nv-note:');
       const isAttachment = node.classList.contains('nv-attachment') || node.hasAttribute('download');
-      if (!isInternalNote && !isAttachment && href && !href.startsWith('#')) {
-        if (/^(https?:\/\/|mailto:|tel:|\/\/)/i.test(href)) {
-          node.setAttribute('target', '_blank');
-          node.setAttribute('rel', 'noopener noreferrer');
-        }
+      const isDangerousScheme = /^(javascript|data|vbscript):/i.test(href);
+      if (!isInternalNote && !isAttachment && !isDangerousScheme && href && !href.startsWith('#')) {
+        node.setAttribute('target', '_blank');
+        node.setAttribute('rel', 'noopener noreferrer');
       }
     }
   });

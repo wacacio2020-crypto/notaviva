@@ -3858,6 +3858,54 @@ export default function App() {
 
   // Auto-clean expired Trash notes according to prefs.trashAutoEmptyDays
   useEffect(() => {
+    function handleExternalNoteLinkClick(e: MouseEvent) {
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (!target || typeof target.closest !== 'function') return;
+      const anchor = target.closest('a');
+      if (!anchor || !anchor.closest('.notaviva-editor')) return;
+      if (anchor.classList.contains('nv-attachment') || anchor.hasAttribute('download')) return;
+
+      const href = (anchor.getAttribute('href') || '').trim();
+      if (!href || href.startsWith('#') || anchor.hasAttribute('data-note-id')) return;
+
+      anchor.setAttribute('target', '_blank');
+      anchor.setAttribute('rel', 'noopener noreferrer');
+
+      if (e.altKey && anchor.closest('[contenteditable="true"]')) {
+        return;
+      }
+
+      const normalizedHref = href.startsWith('//')
+        ? `https:${href}`
+        : !/^[a-z][a-z0-9+.-]*:/i.test(href) && !href.startsWith('/') && href.includes('.')
+        ? `https://${href}`
+        : href;
+
+      try {
+        const parsed = new URL(normalizedHref);
+        if (['http:', 'https:', 'mailto:', 'tel:'].includes(parsed.protocol)) {
+          e.preventDefault();
+          const externalLink = document.createElement('a');
+          externalLink.href = parsed.href;
+          externalLink.target = '_blank';
+          externalLink.rel = 'noopener noreferrer';
+          document.body.appendChild(externalLink);
+          externalLink.click();
+          externalLink.remove();
+          return;
+        }
+      } catch {
+        // Ignore malformed external URL
+      }
+      e.preventDefault();
+    }
+
+    document.addEventListener('click', handleExternalNoteLinkClick);
+    return () => document.removeEventListener('click', handleExternalNoteLinkClick);
+  }, []);
+
+  useEffect(() => {
     const inWorkspace = Boolean(user) || localSessionAllowed;
     if (!inWorkspace || isLoading || isPinLocked || prefs.trashAutoEmptyDays <= 0) return;
     const expiredIds = vault.notes
