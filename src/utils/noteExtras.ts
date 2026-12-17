@@ -84,6 +84,15 @@ export function recordNoteVersion(note: Note, force = false): NoteVersionSnapsho
   return snapshot;
 }
 
+export function clearNoteVersions(noteId: string): void {
+  if (!noteId) return;
+  const map = loadAllVersionsMap();
+  if (!(noteId in map)) return;
+  const next = { ...map };
+  delete next[noteId];
+  saveAllVersionsMap(next);
+}
+
 function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

@@ -1,5 +1,6 @@
 import { Eye, EyeOff, Fingerprint, KeyRound, Lock, Mail, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import {
   hasBiometricEnrollment,
   hasBiometricLoginCredentials,
@@ -563,13 +564,20 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
         )}
 
         {localInfo && (
-          <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 text-left leading-relaxed">
+          <p
+            role="status"
+            aria-live="polite"
+            className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 text-left leading-relaxed"
+          >
             {localInfo}
           </p>
         )}
 
         {displayedError && (
-          <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-left leading-relaxed">
+          <p
+            role="alert"
+            className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-left leading-relaxed"
+          >
             {displayedError}
           </p>
         )}
@@ -713,6 +721,8 @@ export const WelcomeOnboardingModal: React.FC<WelcomeOnboardingModalProps> = ({
   onStartEmpty,
   onClose,
 }) => {
+  useEscapeKey(isOpen, onClose);
+
   if (!isOpen) return null;
 
   return (

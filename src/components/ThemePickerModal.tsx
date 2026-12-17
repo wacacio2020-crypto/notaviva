@@ -1,5 +1,6 @@
 import { Check, Moon, Palette, RotateCcw, Search, Sparkles, Sun, X } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import {
   CURATED_THEMES,
   THEME_CATEGORY_LABELS,
@@ -27,6 +28,8 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
   const [search, setSearch] = useState('');
   const [brightness, setBrightness] = useState<BrightnessFilter>('all');
   const [category, setCategory] = useState<ThemeCategory | 'all'>('all');
+
+  useEscapeKey(isOpen, onClose);
 
   const filteredThemes = useMemo(() => {
     const q = search.trim().toLowerCase();

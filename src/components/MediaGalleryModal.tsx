@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { Note } from '../types';
 import type { MediaReaderTarget } from '../utils/documentReader';
 import { isNoteEncryptedHtml } from '../utils/noteCrypto';
@@ -51,6 +52,14 @@ export const MediaGalleryModal: React.FC<MediaGalleryModalProps> = ({
   const [category, setCategory] = useState<MediaCategory>('all');
   const [search, setSearch] = useState('');
   const [lightboxItem, setLightboxItem] = useState<MediaItem | null>(null);
+
+  useEscapeKey(isOpen, () => {
+    if (lightboxItem) {
+      setLightboxItem(null);
+    } else {
+      onClose();
+    }
+  });
 
   const allItems = useMemo(() => {
     if (!isOpen) return [] as MediaItem[];

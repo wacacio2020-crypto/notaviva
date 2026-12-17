@@ -60,13 +60,17 @@ export const PomodoroWidget: React.FC = () => {
       >
         {mode === 'work' ? 'Foco' : 'Pausa'}
       </button>
-      <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-white">
+      <span
+        aria-label="Cronômetro Pomodoro"
+        className="font-mono tabular-nums font-bold text-slate-900 dark:text-white"
+      >
         {mins}:{secs}
       </span>
       <button
         type="button"
         onClick={() => setRunning((r) => !r)}
         title={running ? 'Pausar cronômetro' : 'Iniciar cronômetro'}
+        aria-label={running ? 'Pausar cronômetro' : 'Iniciar cronômetro'}
         className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
       >
         {running ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -78,6 +82,7 @@ export const PomodoroWidget: React.FC = () => {
           setSecondsLeft(mode === 'work' ? 25 * 60 : 5 * 60);
         }}
         title="Reiniciar cronômetro"
+        aria-label="Reiniciar cronômetro"
         className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-500"
       >
         <RotateCcw className="w-3 h-3" />

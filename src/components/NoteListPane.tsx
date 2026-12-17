@@ -285,11 +285,34 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   } | null>(null);
   const suppressSwipeClickRef = useRef(false);
 
+  useEffect(() => {
+    setConfirmEmptyTrash(false);
+    setSelectMode(false);
+    setSelectedIds([]);
+  }, [activeView]);
+
+  useEffect(() => {
+    if (!selectMode && !showSearchTips) return;
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      if (showSearchTips) {
+        setShowSearchTips(false);
+        return;
+      }
+      if (selectMode) {
+        setSelectMode(false);
+        setSelectedIds([]);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectMode, showSearchTips]);
+
   const contextTargetNote = contextMenu
     ? notes.find((n) => n.id === contextMenu.noteId) ?? null
     : null;
 
-  const notebookMap = new Map(notebooks.map((nb) => [nb.id, nb]));
+  const notebookMap = useMemo(() => new Map(notebooks.map((nb) => [nb.id, nb])), [notebooks]);
   const canReorder =
     activeView.type !== 'trash' &&
     activeView.type !== 'due' &&
@@ -474,6 +497,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                 type="button"
                 onClick={() => onChangeViewLayout(isGridMode ? 'list' : 'grid')}
                 title={isGridMode ? 'Alternar para lista vertical' : 'Alternar para grade de cartões'}
+                aria-label={isGridMode ? 'Alternar para lista vertical' : 'Alternar para grade de cartões'}
                 className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 {isGridMode ? <List className="w-3.5 h-3.5" /> : <LayoutGrid className="w-3.5 h-3.5" />}
@@ -482,6 +506,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                 type="button"
                 onClick={() => onChangeViewLayout('kanban')}
                 title="Abrir Quadro Kanban"
+                aria-label="Abrir Quadro Kanban"
                 className="p-1.5 rounded-md text-slate-500 hover:text-emerald-600 dark:text-slate-400 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <Columns3 className="w-3.5 h-3.5" />
@@ -490,6 +515,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                 type="button"
                 onClick={onToggleDensity}
                 title={listDensity === 'compact' ? 'Modo detalhado (com prévia)' : 'Modo compacto (apenas títulos)'}
+                aria-label={listDensity === 'compact' ? 'Alternar para modo detalhado' : 'Alternar para modo compacto'}
                 className={`p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 ${
                   listDensity === 'compact'
                     ? 'text-emerald-600 dark:text-emerald-400'
@@ -502,6 +528,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                 type="button"
                 onClick={onTogglePrivacyBlur}
                 title={privacyBlur ? 'Mostrar prévias normalmente' : 'Ofuscar prévias (Modo Privacidade)'}
+                aria-label={privacyBlur ? 'Mostrar prévias normalmente' : 'Ofuscar prévias das notas'}
                 className={`p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 ${
                   privacyBlur
                     ? 'text-emerald-600 dark:text-emerald-400'
@@ -636,6 +663,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowSearchTips(false)}
+                  aria-label="Fechar dicas de busca"
                   className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
                 >
                   <X className="w-3 h-3" />

@@ -15,15 +15,17 @@ import {
   NOTE_COVER_THEMES,
   NOTE_ICON_PRESETS,
 } from '../noteAppearance';
-import { shiftDueDate } from '../noteExtras';
+import { clearNoteVersions, loadNoteVersions, recordNoteVersion, shiftDueDate } from '../noteExtras';
 import {
   countWords,
+  extractNoteHeadings,
   getChecklistProgress,
   getDueDateStatus,
   readingTimeMinutes,
 } from '../noteHelpers';
 import {
   buildNoteIcsContent,
+  clearNoteReminderMeta,
   computeNextDueDateStr,
   computeNextRecurrenceIso,
   computeSnoozeTarget,
@@ -31,11 +33,14 @@ import {
   findConflictingReminders,
   formatCountdownShort,
   formatMorningDigest,
+  getNoteReminderMeta,
   isWithinQuietHours,
   parseNaturalReminderPtBr,
   toFirestoreCompatRecurrence,
+  updateNoteReminderMeta,
 } from '../reminders';
 import { noteMatchesParsedSearch, parseSearchQuery } from '../searchParser';
+import { DEFAULT_PREFS, extractSyncedPreferences } from '../userPrefs';
 import {
   clearEmergencyDraft,
   computeSm2Next,
@@ -289,6 +294,23 @@ describe('Spaced Repetition (SM-2) & Multi-Note Emergency Drafts', () => {
     expect(loadEmergencyDraft('note-b')).toBeNull();
     expect(loadEmergencyDraft()?.noteId).toBe('note-a');
   });
+
+  it('cleans up local version snapshots and reminder metadata when a note is deleted', () => {
+    const sample = makeSampleNote({ id: 'note-cleanup-1', isTrashed: false });
+    const snap = recordNoteVersion(sample, true);
+    expect(snap).not.toBeNull();
+    expect(loadNoteVersions('note-cleanup-1')).toHaveLength(1);
+
+    updateNoteReminderMeta('note-cleanup-1', { isCritical: true, snoozeCount: 3 });
+    expect(getNoteReminderMeta('note-cleanup-1').isCritical).toBe(true);
+
+    clearNoteVersions('note-cleanup-1');
+    clearNoteReminderMeta('note-cleanup-1');
+
+    expect(loadNoteVersions('note-cleanup-1')).toEqual([]);
+    expect(getNoteReminderMeta('note-cleanup-1').isCritical).toBe(false);
+    expect(getNoteReminderMeta('note-cleanup-1').snoozeCount).toBe(0);
+  });
 });
 
 describe('Security Rules & Schema Alignment Invariants', () => {
@@ -305,5 +327,73 @@ describe('Security Rules & Schema Alignment Invariants', () => {
     expect(blueprint).toContain('WorkspaceState');
     expect(blueprint).toContain('/users/{userId}/workspace/{docId}');
     expect(blueprint).toContain('after_completion');
+  });
+
+  it('extractSyncedPreferences strips device-local pane widths while keeping cloud settings', () => {
+    const synced = extractSyncedPreferences({
+      ...DEFAULT_PREFS,
+      sidebarWidth: 320,
+      listWidth: 440,
+      themeMode: 'sepia',
+      protectTrashWithPin: true,
+    });
+    expect('sidebarWidth' in synced).toBe(false);
+    expect('listWidth' in synced).toBe(false);
+    expect(synced.themeMode).toBe('sepia');
+    expect(synced.protectTrashWithPin).toBe(true);
+  });
+
+  it('firestoreVault singleton writes avoid redundant getDoc reads and emptyTrash cleans /versions', () => {
+    const vaultSrc = readFileSync(resolve(process.cwd(), 'src/services/firestoreVault.ts'), 'utf8');
+    const appSrc = readFileSync(resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+
+    expect(vaultSrc).not.toContain('getDoc(');
+    expect(vaultSrc).toContain('upsertSingletonDoc');
+    expect(vaultSrc).toContain('emptyTrashFirestoreNotes');
+    expect(vaultSrc).toContain('/versions');
+
+    expect(appSrc).toContain('pendingPrefsSyncRef');
+    expect(appSrc).toContain('pendingWorkspaceSyncRef');
+  });
+
+  it('caches shortcuts across keystrokes, cleans pinned mini tabs, reflects offline status, and lazy-loads emailExport', () => {
+    const appSrc = readFileSync(resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    const editorSrc = readFileSync(resolve(process.cwd(), 'src/components/RichEditor.tsx'), 'utf8');
+
+    expect(appSrc).toContain('customShortcutsRef');
+    expect(appSrc).toContain('useOnlineStatus');
+    expect(appSrc).toContain("!isOnline ? 'offline'");
+    expect(appSrc).toContain('savePinnedMiniTabs(next)');
+
+    expect(editorSrc).not.toMatch(/^import\s+\{[^}]*sendNoteByEmail[^}]*\}\s+from\s+['"]\.\.\/utils\/emailExport['"]/m);
+    expect(editorSrc).toContain("import('../utils/emailExport')");
+    expect(editorSrc).toContain('exportMenuRef');
+  });
+
+  it('skips DOM parsing on plain notes, clamps HTML safely, and binds Escape across modals', () => {
+    expect(extractNoteHeadings('<p>Texto simples sem cabeçalhos</p>')).toEqual([]);
+
+    const appSrc = readFileSync(resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    const editorSrc = readFileSync(resolve(process.cwd(), 'src/components/RichEditor.tsx'), 'utf8');
+    const vaultSrc = readFileSync(resolve(process.cwd(), 'src/services/firestoreVault.ts'), 'utf8');
+    const viewerSrc = readFileSync(resolve(process.cwd(), 'src/components/RichBlocksViewer.tsx'), 'utf8');
+
+    expect(appSrc).toContain('activeTabSignature');
+    expect(appSrc).toContain('prev[0] === selectedNoteId ? prev : pushRecentNoteId(selectedNoteId)');
+    expect(editorSrc).toContain('htmlToLoad === lastEmittedHtmlRef.current');
+    expect(vaultSrc).toContain('clampSafeHtml');
+    expect(viewerSrc).toContain('USE_PROFILES: { svg: true, svgFilters: true }');
+    expect(viewerSrc).toContain("contentHtml.includes('nv-mermaid')");
+
+    for (const modalFile of [
+      'src/components/EntryAndWelcomeScreens.tsx',
+      'src/components/ThemePickerModal.tsx',
+      'src/components/DesktopAndSyncModal.tsx',
+      'src/components/MediaGalleryModal.tsx',
+      'src/components/ProductivityToolsModal.tsx',
+    ]) {
+      const src = readFileSync(resolve(process.cwd(), modalFile), 'utf8');
+      expect(src).toContain('useEscapeKey');
+    }
   });
 });

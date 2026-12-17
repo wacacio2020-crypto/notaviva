@@ -133,7 +133,7 @@ export interface NoteHeadingItem {
 }
 
 export function extractNoteHeadings(html: string): NoteHeadingItem[] {
-  if (!html) return [];
+  if (!html || !/<h[1-3]\b/i.test(html)) return [];
   const parser = new DOMParser();
   const doc = parser.parseFromString(sanitizeHtml(html), 'text/html');
   const els = doc.querySelectorAll('h1, h2, h3');

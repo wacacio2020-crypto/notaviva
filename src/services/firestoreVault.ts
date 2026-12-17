@@ -2,7 +2,6 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -131,6 +130,19 @@ function sanitizeCoverColor(val: unknown): NoteCoverColor | null {
     : null;
 }
 
+function clampSafeHtml(rawHtml: string, maxLen = 250000): string {
+  const clean = sanitizeHtml(rawHtml || '<p></p>');
+  if (clean.length <= maxLen) return clean;
+  let cut = clean.slice(0, maxLen);
+  const lastLt = cut.lastIndexOf('<');
+  const lastGt = cut.lastIndexOf('>');
+  if (lastLt > lastGt) {
+    cut = cut.slice(0, lastLt);
+  }
+  const reCleaned = sanitizeHtml(cut || '<p></p>');
+  return reCleaned.length <= maxLen ? reCleaned : reCleaned.slice(0, maxLen);
+}
+
 export function subscribeToUserVault(
   uid: string,
   onUpdate: (notebooks: Notebook[], notes: Note[]) => void,
@@ -144,6 +156,7 @@ export function subscribeToUserVault(
   let latestNotes: Note[] = [];
   let gotNotebooks = false;
   let gotNotes = false;
+  const sanitizedNoteHtmlCache = new Map<string, { raw: string; clean: string }>();
 
   const emitIfReady = () => {
     if (gotNotebooks && gotNotes) {
@@ -196,11 +209,25 @@ export function subscribeToUserVault(
   const unsubNotes = onSnapshot(
     notesQuery,
     (snapshot) => {
+      const seenDocIds = new Set<string>();
       latestNotes = snapshot.docs.map((d) => {
         const data = d.data();
-        const html = sanitizeHtml(String(data.contentHtml || '<p></p>'));
+        const noteId = String(data.id || d.id);
+        seenDocIds.add(noteId);
+        const rawHtml = String(data.contentHtml || '<p></p>');
+        const cached = sanitizedNoteHtmlCache.get(noteId);
+        let html: string;
+        if (cached && cached.raw === rawHtml) {
+          html = cached.clean;
+        } else {
+          html = sanitizeHtml(rawHtml);
+          if (sanitizedNoteHtmlCache.size >= 2000) {
+            sanitizedNoteHtmlCache.clear();
+          }
+          sanitizedNoteHtmlCache.set(noteId, { raw: rawHtml, clean: html });
+        }
         return {
-          id: String(data.id || d.id),
+          id: noteId,
           notebookId: String(data.notebookId || ''),
           title: String(data.title ?? ''),
           contentHtml: html,
@@ -225,6 +252,11 @@ export function subscribeToUserVault(
           updatedAt: timestampToIso(data.updatedAt),
         };
       });
+      for (const cachedId of sanitizedNoteHtmlCache.keys()) {
+        if (!seenDocIds.has(cachedId)) {
+          sanitizedNoteHtmlCache.delete(cachedId);
+        }
+      }
       if (snapshot.size >= 1500) {
         onLimitWarning?.(snapshot.size);
       }
@@ -348,7 +380,7 @@ export async function deleteFirestoreNotebook(
 export async function createFirestoreNote(uid: string, note: Note): Promise<void> {
   const safeId = sanitizeId(note.id);
   const path = `users/${uid}/notes/${safeId}`;
-  const cleanHtml = sanitizeHtml(note.contentHtml || '<p></p>').slice(0, 250000);
+  const cleanHtml = clampSafeHtml(note.contentHtml || '<p></p>', 250000);
   try {
     await setDoc(doc(db, path), {
       id: safeId,
@@ -384,7 +416,7 @@ export async function createFirestoreNote(uid: string, note: Note): Promise<void
 export async function updateFirestoreNote(uid: string, note: Note): Promise<void> {
   const safeId = sanitizeId(note.id);
   const path = `users/${uid}/notes/${safeId}`;
-  const cleanHtml = sanitizeHtml(note.contentHtml || '<p></p>').slice(0, 250000);
+  const cleanHtml = clampSafeHtml(note.contentHtml || '<p></p>', 250000);
   try {
     const payload: Record<string, unknown> = {
       notebookId: sanitizeId(note.notebookId),
@@ -511,21 +543,90 @@ export async function reorderFirestoreNotes(
 export async function deleteFirestoreNoteForever(uid: string, id: string): Promise<void> {
   const safeId = sanitizeId(id);
   const path = `users/${uid}/notes/${safeId}`;
+  const versionsPath = `${path}/versions`;
   try {
-    await deleteDoc(doc(db, path));
+    const batch = writeBatch(db);
+    try {
+      const verSnap = await getDocs(
+        query(collection(db, versionsPath), where('ownerId', '==', uid), limit(25))
+      );
+      for (const verDoc of verSnap.docs) {
+        batch.delete(verDoc.ref);
+      }
+    } catch {
+      // Proceed with note deletion even if versions query fails or is empty
+    }
+    batch.delete(doc(db, path));
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+function isFirestoreNotFoundError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = 'code' in error ? String((error as { code: unknown }).code) : '';
+  if (code === 'not-found' || code === 'firestore/not-found') return true;
+  const message = 'message' in error ? String((error as { message: unknown }).message) : '';
+  return message.includes('No document to update');
+}
+
+async function upsertSingletonDoc(
+  path: string,
+  docId: string,
+  uid: string,
+  data: Record<string, unknown>
+): Promise<void> {
+  const ref = doc(db, path);
+  try {
+    await updateDoc(ref, {
+      ...data,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    if (!isFirestoreNotFoundError(error)) {
+      throw error;
+    }
+    await setDoc(ref, {
+      id: docId,
+      ownerId: uid,
+      ...data,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
   }
 }
 
 export async function emptyTrashFirestoreNotes(uid: string, trashedNoteIds: string[]): Promise<void> {
   if (trashedNoteIds.length === 0) return;
   const notesPath = `users/${uid}/notes`;
+  const uniqueIds = Array.from(new Set(trashedNoteIds.map((id) => sanitizeId(id))));
   try {
-    for (let i = 0; i < trashedNoteIds.length; i += 250) {
+    for (let i = 0; i < uniqueIds.length; i += 10) {
+      const chunk = uniqueIds.slice(i, i + 10);
+      const versionRefsPerNote = await Promise.all(
+        chunk.map(async (safeId) => {
+          try {
+            const verSnap = await getDocs(
+              query(
+                collection(db, `${notesPath}/${safeId}/versions`),
+                where('ownerId', '==', uid),
+                limit(25)
+              )
+            );
+            return verSnap.docs.map((d) => d.ref);
+          } catch {
+            return [];
+          }
+        })
+      );
       const batch = writeBatch(db);
-      for (const id of trashedNoteIds.slice(i, i + 250)) {
-        batch.delete(doc(db, `${notesPath}/${sanitizeId(id)}`));
+      for (let idx = 0; idx < chunk.length; idx += 1) {
+        const safeId = chunk[idx];
+        for (const verRef of versionRefsPerNote[idx]) {
+          batch.delete(verRef);
+        }
+        batch.delete(doc(db, `${notesPath}/${safeId}`));
       }
       await batch.commit();
     }
@@ -573,7 +674,7 @@ export async function migrateLocalVaultToFirestore(uid: string, localVault: Vaul
         const safeNoteId = sanitizeId(note.id);
         const candidateNb = sanitizeId(note.notebookId);
         const finalNbId = validNbIds.has(candidateNb) ? candidateNb : fallbackNbId;
-        const cleanHtml = sanitizeHtml(note.contentHtml || '<p></p>').slice(0, 250000);
+        const cleanHtml = clampSafeHtml(note.contentHtml || '<p></p>', 250000);
         notesBatch.set(doc(db, `${notesPath}/${safeNoteId}`), {
           id: safeNoteId,
           ownerId: uid,
@@ -641,23 +742,8 @@ export async function saveFirestoreSecurityPin(uid: string, pinHash: string): Pr
     throw new Error('Hash de PIN inválido.');
   }
   const path = `users/${uid}/security/pin`;
-  const ref = doc(db, path);
   try {
-    const existingSnap = await getDoc(ref);
-    if (existingSnap.exists()) {
-      await updateDoc(ref, {
-        pinHash,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(ref, {
-        id: 'pin',
-        ownerId: uid,
-        pinHash,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
+    await upsertSingletonDoc(path, 'pin', uid, { pinHash });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -794,24 +880,9 @@ export async function saveFirestoreUserSettings(
   prefs: SyncedUserPreferences
 ): Promise<void> {
   const path = `users/${uid}/preferences/settings`;
-  const ref = doc(db, path);
   const clean = sanitizeSyncedSettings(prefs as unknown as Record<string, unknown>);
   try {
-    const existingSnap = await getDoc(ref);
-    if (existingSnap.exists()) {
-      await updateDoc(ref, {
-        ...clean,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(ref, {
-        id: 'settings',
-        ownerId: uid,
-        ...clean,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
+    await upsertSingletonDoc(path, 'settings', uid, clean as unknown as Record<string, unknown>);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -858,7 +929,7 @@ export async function saveFirestoreNoteVersion(
   const savedAt = snapshot?.savedAt || new Date().toISOString();
   const safeVersionId = sanitizeId(snapshot?.id || `ver-${Date.now()}`);
   const path = `users/${uid}/notes/${safeNoteId}/versions/${safeVersionId}`;
-  const cleanHtml = sanitizeHtml(note.contentHtml || '<p></p>').slice(0, 250000);
+  const cleanHtml = clampSafeHtml(note.contentHtml || '<p></p>', 250000);
   const cleanTitle = (note.title || '').slice(0, 300);
   const cleanText = (note.contentText || '').slice(0, 150000);
   try {
@@ -996,7 +1067,7 @@ function sanitizeWorkspaceStatePayload(raw: Partial<SyncedWorkspaceState>): Sync
           id: sanitizeId(String(s.id || crypto.randomUUID())),
           name: String(s.name || 'Snippet').slice(0, 80),
           shortcut: String(s.shortcut || '').slice(0, 32),
-          html: sanitizeHtml(String(s.html || '<p></p>')).slice(0, 8000),
+          html: clampSafeHtml(String(s.html || '<p></p>'), 8000),
         }))
     : [];
 
@@ -1005,7 +1076,7 @@ function sanitizeWorkspaceStatePayload(raw: Partial<SyncedWorkspaceState>): Sync
         .filter((t): t is CustomUserTemplate => Boolean(t && typeof t === 'object'))
         .slice(0, 15)
         .map((t) => {
-          const cleanHtml = sanitizeHtml(String(t.contentHtml || '<p></p>')).slice(0, 30000);
+          const cleanHtml = clampSafeHtml(String(t.contentHtml || '<p></p>'), 30000);
           return {
             id: sanitizeId(String(t.id || crypto.randomUUID())),
             label: String(t.label || 'Modelo').slice(0, 80),
@@ -1062,24 +1133,9 @@ export async function saveFirestoreWorkspaceState(
   state: SyncedWorkspaceState
 ): Promise<void> {
   const path = `users/${uid}/workspace/state`;
-  const ref = doc(db, path);
   const clean = sanitizeWorkspaceStatePayload(state);
   try {
-    const existingSnap = await getDoc(ref);
-    if (existingSnap.exists()) {
-      await updateDoc(ref, {
-        ...clean,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(ref, {
-        id: 'state',
-        ownerId: uid,
-        ...clean,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
+    await upsertSingletonDoc(path, 'state', uid, clean as unknown as Record<string, unknown>);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

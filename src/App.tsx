@@ -31,15 +31,9 @@ import { type KanbanStatusKey } from './components/KanbanBoard';
 import { type MiniMediaPlayerTarget } from './components/MediaAndImageToolsModal';
 import { NoteListPane, type QuickSearchFilter } from './components/NoteListPane';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import {
-  PinChallengeModal,
-  PinConfigModal,
-  PinLockScreen,
-  ShortcutsModal,
-} from './components/PrivacyAndShortcutsModals';
 import type { CompleteReminderOptions } from './components/RemindersHubModal';
-import { RichEditor } from './components/RichEditor';
 import { Sidebar } from './components/Sidebar';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { toggleChecklistItemInHtml } from './utils/checklistHelpers';
 import { getNoteCoverTheme } from './utils/noteAppearance';
 import { auth, googleProvider } from './firebase';
@@ -94,9 +88,7 @@ import {
   isNoteEncryptedHtml,
 } from './utils/noteCrypto';
 import {
-  parseUniversalImportFiles,
-} from './utils/importers';
-import {
+  clearNoteVersions,
   clearPrivacyPin,
   getDaysSince,
   getStoredPinHash,
@@ -137,6 +129,7 @@ import {
   type SnippetItem,
 } from './utils/editorPowerTools';
 import {
+  clearNoteReminderMeta,
   computeNextDueDateStr,
   computeNextRecurrenceIso,
   formatCountdownShort,
@@ -301,6 +294,21 @@ const TimelineAndStreakModal = lazy(() =>
 const VaultSecurityAuditModal = lazy(() =>
   import('./components/WorkspacePowerModals').then((m) => ({ default: m.VaultSecurityAuditModal }))
 );
+const PinLockScreen = lazy(() =>
+  import('./components/PrivacyAndShortcutsModals').then((m) => ({ default: m.PinLockScreen }))
+);
+const PinConfigModal = lazy(() =>
+  import('./components/PrivacyAndShortcutsModals').then((m) => ({ default: m.PinConfigModal }))
+);
+const PinChallengeModal = lazy(() =>
+  import('./components/PrivacyAndShortcutsModals').then((m) => ({ default: m.PinChallengeModal }))
+);
+const ShortcutsModal = lazy(() =>
+  import('./components/PrivacyAndShortcutsModals').then((m) => ({ default: m.ShortcutsModal }))
+);
+const RichEditor = lazy(() =>
+  import('./components/RichEditor').then((m) => ({ default: m.RichEditor }))
+);
 
 const LOCAL_ENTRY_KEY = 'notaviva_local_entry_v1';
 
@@ -352,6 +360,7 @@ function formatCaptureBodyToHtml(
 }
 
 export default function App() {
+  const isOnline = useOnlineStatus();
   const initialSession = useMemo(() => loadLastSession(), []);
 
   const [rawUser, setRawUser] = useState<User | null>(null);
@@ -565,8 +574,18 @@ export default function App() {
   const lastSyncedCloudHashRef = useRef<string | null>(null);
   const lastSyncedPrefsHashRef = useRef<string | null>(null);
   const cloudPrefsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingPrefsSyncRef = useRef<{
+    uid: string;
+    synced: ReturnType<typeof extractSyncedPreferences>;
+    hash: string;
+  } | null>(null);
   const lastSyncedWorkspaceHashRef = useRef<string | null>(null);
   const cloudWorkspaceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingWorkspaceSyncRef = useRef<{
+    uid: string;
+    payload: SyncedWorkspaceState;
+    hash: string;
+  } | null>(null);
   const workspaceInitializedRef = useRef(false);
   const currentUidRef = useRef<string | null>(null);
   currentUidRef.current = user?.uid ?? null;
@@ -575,6 +594,7 @@ export default function App() {
   const triggeredPreAlertKeysRef = useRef<Set<string>>(new Set());
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
+  const customShortcutsRef = useRef(loadCustomShortcuts());
   const lastActivityAtRef = useRef<number>(Date.now());
   const shortcutActionsRef = useRef<{
     reopenClosedTab: () => void;
@@ -612,7 +632,10 @@ export default function App() {
         const hash = JSON.stringify(synced);
         if (hash !== lastSyncedPrefsHashRef.current) {
           if (cloudPrefsTimerRef.current) clearTimeout(cloudPrefsTimerRef.current);
+          pendingPrefsSyncRef.current = { uid, synced, hash };
           cloudPrefsTimerRef.current = setTimeout(() => {
+            cloudPrefsTimerRef.current = null;
+            pendingPrefsSyncRef.current = null;
             lastSyncedPrefsHashRef.current = hash;
             void saveFirestoreUserSettings(uid, synced).catch(() => {});
           }, 1100);
@@ -708,12 +731,25 @@ export default function App() {
   }, [activeView, selectedNoteId, sortBy]);
 
   // Track recently opened notes & keep open tabs synchronized
+  const selectedNoteRecord = useMemo(
+    () => (selectedNoteId ? vault.notes.find((n) => n.id === selectedNoteId) ?? null : null),
+    [vault.notes, selectedNoteId]
+  );
+  const activeTabSignature = useMemo(
+    () =>
+      vault.notes
+        .filter((n) => !n.isTrashed)
+        .map((n) => n.id)
+        .join('\0'),
+    [vault.notes]
+  );
+
   useEffect(() => {
-    if (!selectedNoteId) return;
-    const exists = vault.notes.some((n) => n.id === selectedNoteId);
-    if (!exists) return;
-    if (vault.notes.some((n) => n.id === selectedNoteId && !n.isTrashed)) {
-      setRecentIds(pushRecentNoteId(selectedNoteId));
+    if (!selectedNoteId || !selectedNoteRecord) return;
+    if (!selectedNoteRecord.isTrashed) {
+      setRecentIds((prev) =>
+        prev[0] === selectedNoteId ? prev : pushRecentNoteId(selectedNoteId)
+      );
     }
     setOpenTabIds((prev) => {
       if (prev.includes(selectedNoteId)) return prev;
@@ -728,10 +764,10 @@ export default function App() {
       setNavIndex(0);
       return [selectedNoteId];
     });
-  }, [selectedNoteId, vault.notes]);
+  }, [selectedNoteId, selectedNoteRecord?.id, selectedNoteRecord?.isTrashed]);
 
   useEffect(() => {
-    const activeIds = new Set(vault.notes.filter((n) => !n.isTrashed).map((n) => n.id));
+    const activeIds = new Set(activeTabSignature ? activeTabSignature.split('\0') : []);
     setOpenTabIds((prev) => {
       const filtered = prev.filter((id) => activeIds.has(id) || id === selectedNoteId);
       return filtered.length === prev.length ? prev : filtered;
@@ -740,7 +776,7 @@ export default function App() {
       const filtered = prev.filter((id) => activeIds.has(id));
       return filtered.length === prev.length ? prev : filtered;
     });
-  }, [vault.notes, selectedNoteId]);
+  }, [activeTabSignature, selectedNoteId]);
 
   // Auto-dismiss transient action toast
   useEffect(() => {
@@ -770,8 +806,30 @@ export default function App() {
     return () => clearInterval(timer);
   }, [user, localSessionAllowed, isPinLocked, selectedNoteId, vault.notes]);
 
-  // Flush queued note edits when hiding/closing tab so recent edits are not stranded in timers
+  // Flush queued note edits, preferences, and workspace state when hiding/closing tab
   const flushPendingSaves = useCallback(() => {
+    if (cloudPrefsTimerRef.current) {
+      clearTimeout(cloudPrefsTimerRef.current);
+      cloudPrefsTimerRef.current = null;
+    }
+    if (pendingPrefsSyncRef.current) {
+      const { uid, synced, hash } = pendingPrefsSyncRef.current;
+      pendingPrefsSyncRef.current = null;
+      lastSyncedPrefsHashRef.current = hash;
+      void saveFirestoreUserSettings(uid, synced).catch(() => {});
+    }
+
+    if (cloudWorkspaceTimerRef.current) {
+      clearTimeout(cloudWorkspaceTimerRef.current);
+      cloudWorkspaceTimerRef.current = null;
+    }
+    if (pendingWorkspaceSyncRef.current) {
+      const { uid, payload, hash } = pendingWorkspaceSyncRef.current;
+      pendingWorkspaceSyncRef.current = null;
+      lastSyncedWorkspaceHashRef.current = hash;
+      void saveFirestoreWorkspaceState(uid, payload).catch(() => {});
+    }
+
     if (pendingSaveTimersRef.current.size === 0 && pendingRemoteNotesRef.current.size === 0) {
       return;
     }
@@ -1184,6 +1242,7 @@ export default function App() {
         clearTimeout(cloudPrefsTimerRef.current);
         cloudPrefsTimerRef.current = null;
       }
+      pendingPrefsSyncRef.current = null;
     };
   }, [authReady, currentUid]);
 
@@ -1252,6 +1311,7 @@ export default function App() {
         clearTimeout(cloudWorkspaceTimerRef.current);
         cloudWorkspaceTimerRef.current = null;
       }
+      pendingWorkspaceSyncRef.current = null;
     };
   }, [authReady, currentUid]);
 
@@ -1260,7 +1320,10 @@ export default function App() {
     const hash = JSON.stringify(workspaceExtrasPayload);
     if (hash === lastSyncedWorkspaceHashRef.current) return;
     if (cloudWorkspaceTimerRef.current) clearTimeout(cloudWorkspaceTimerRef.current);
+    pendingWorkspaceSyncRef.current = { uid: currentUid, payload: workspaceExtrasPayload, hash };
     cloudWorkspaceTimerRef.current = setTimeout(() => {
+      cloudWorkspaceTimerRef.current = null;
+      pendingWorkspaceSyncRef.current = null;
       lastSyncedWorkspaceHashRef.current = hash;
       void saveFirestoreWorkspaceState(currentUid, workspaceExtrasPayload).catch(() => {});
     }, 1000);
@@ -1307,10 +1370,24 @@ export default function App() {
     }
   }, [pendingUrlIntent]);
 
+  useEffect(() => {
+    customShortcutsRef.current = loadCustomShortcuts();
+  }, [showSnippetsModal]);
+
+  useEffect(() => {
+    const onStorage = (ev: StorageEvent) => {
+      if (!ev.key || ev.key === 'notaviva_custom_shortcuts_v1') {
+        customShortcutsRef.current = loadCustomShortcuts();
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   // Global shortcuts + user-customizable shortcuts
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      const custom = loadCustomShortcuts();
+      const custom = customShortcutsRef.current;
       const unlocked = !isPinLocked && (Boolean(user) || localSessionAllowed);
 
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
@@ -2629,6 +2706,30 @@ export default function App() {
     const fallbackId = remaining[0].id;
     const affectedNotes = vault.notes.filter((n) => n.notebookId === id);
 
+    // Prevent any debounced/dirty note saves from writing back the deleted notebookId
+    let touchedDirtyQueue = false;
+    for (const [noteId, queuedNote] of pendingRemoteNotesRef.current.entries()) {
+      if (queuedNote.notebookId === id) {
+        pendingRemoteNotesRef.current.set(noteId, {
+          ...queuedNote,
+          notebookId: fallbackId,
+          updatedAt: now,
+        });
+      }
+    }
+    for (const [noteId, dirty] of dirtyNotesRef.current.entries()) {
+      if (dirty.note.notebookId === id) {
+        dirtyNotesRef.current.set(noteId, {
+          ...dirty,
+          note: { ...dirty.note, notebookId: fallbackId, updatedAt: now },
+        });
+        touchedDirtyQueue = true;
+      }
+    }
+    if (touchedDirtyQueue) {
+      persistDirtyQueue();
+    }
+
     if (activeView.type === 'notebook' && activeView.notebookId === id) {
       setActiveView({ type: 'all' });
     }
@@ -3035,11 +3136,63 @@ export default function App() {
     await applyBatchPatch(ids, { isTrashed: false });
   }
 
+  function cleanupDeletedNotesLocalArtifacts(deletedIds: string[]) {
+    if (deletedIds.length === 0) return;
+    const deletedSet = new Set(deletedIds);
+    let latestMetaMap: Record<string, ReminderMeta> | null = null;
+    let touchedDirtyQueue = false;
+    for (const deletedId of deletedIds) {
+      const pendingTimer = pendingSaveTimersRef.current.get(deletedId);
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        pendingSaveTimersRef.current.delete(deletedId);
+      }
+      pendingRemoteNotesRef.current.delete(deletedId);
+      lastSavedHashRef.current.delete(deletedId);
+      if (dirtyNotesRef.current.delete(deletedId)) {
+        touchedDirtyQueue = true;
+      }
+      clearEmergencyDraft(deletedId);
+      clearBiometricNotePassword(deletedId);
+      clearNoteVersions(deletedId);
+      latestMetaMap = clearNoteReminderMeta(deletedId);
+    }
+    if (touchedDirtyQueue) {
+      persistDirtyQueue();
+    }
+    if (latestMetaMap) {
+      setReminderMetaMap(latestMetaMap);
+    }
+    setChecklistReminders((prev) => {
+      const next = prev.filter((item) => !deletedSet.has(item.noteId));
+      if (next.length !== prev.length) {
+        saveChecklistReminders(next);
+        return next;
+      }
+      return prev;
+    });
+    setPinnedMiniTabs((prev) => {
+      const next = prev.filter((id) => !deletedSet.has(id));
+      if (next.length !== prev.length) {
+        savePinnedMiniTabs(next);
+        return next;
+      }
+      return prev;
+    });
+    if (floatingNoteId && deletedSet.has(floatingNoteId)) {
+      setFloatingNoteId(null);
+    }
+    if (teleprompterNote && deletedSet.has(teleprompterNote.id)) {
+      setTeleprompterNote(null);
+    }
+  }
+
   async function executeDeleteForever(id: string) {
     const now = new Date().toISOString();
     setSelectedNoteId(null);
     setIsEditing(false);
     setMobileShowEditor(false);
+    cleanupDeletedNotesLocalArtifacts([id]);
 
     if (user) {
       try {
@@ -3093,6 +3246,7 @@ export default function App() {
       setIsEditing(false);
       setMobileShowEditor(false);
     }
+    cleanupDeletedNotesLocalArtifacts(trashedIds);
 
     if (user) {
       try {
@@ -3501,6 +3655,7 @@ export default function App() {
     if (fileArray.length === 0) return;
 
     const now = new Date().toISOString();
+    const { parseUniversalImportFiles } = await import('./utils/importers');
     const imported = await parseUniversalImportFiles(fileArray);
     if (imported.notes.length === 0) {
       setActionToast('Nenhuma nota compatível foi encontrada nos arquivos.');
@@ -4664,17 +4819,25 @@ export default function App() {
 
   if (isPinLocked) {
     return (
-      <PinLockScreen
-        onUnlock={() => {
-          setPinRecoveryVerified(false);
-          setIsPinLocked(false);
-        }}
-        userEmail={rawUser?.email}
-        cloudSynced={hasCloudPin || Boolean(rawUser)}
-        onSignOut={rawUser ? handleSignOut : undefined}
-        canResetPin={pinRecoveryVerified}
-        onResetPin={handleResetPinAfterRecovery}
-      />
+      <Suspense
+        fallback={
+          <div className="h-[100dvh] w-full flex items-center justify-center bg-[#0d3320] text-emerald-100 text-sm font-medium">
+            Carregando bloqueio por PIN...
+          </div>
+        }
+      >
+        <PinLockScreen
+          onUnlock={() => {
+            setPinRecoveryVerified(false);
+            setIsPinLocked(false);
+          }}
+          userEmail={rawUser?.email}
+          cloudSynced={hasCloudPin || Boolean(rawUser)}
+          onSignOut={rawUser ? handleSignOut : undefined}
+          canResetPin={pinRecoveryVerified}
+          onResetPin={handleResetPinAfterRecovery}
+        />
+      </Suspense>
     );
   }
 
@@ -5403,73 +5566,85 @@ export default function App() {
                 </div>
               )}
 
-              <RichEditor
-                note={selectedNote}
-                allNotes={vault.notes}
-                notebooks={vault.notebooks}
-                userEmail={emailSchedule.recipientEmail || user?.email}
-                searchQuery={searchQuery}
-                saveState={user && saveState === 'offline' ? 'saved' : saveState}
-                isEditing={isEditing}
-                isFocusMode={isFocusMode}
-                editorFontFamily={prefs.editorFontFamily}
-                editorLineHeight={prefs.editorLineHeight}
-                compactToolbar={prefs.compactToolbar}
-                spellcheck={prefs.spellcheck}
-                typewriterScroll={prefs.typewriterScroll}
-                simpleMode={prefs.simpleMode}
-                onToggleFocusMode={() => setIsFocusMode((v) => !v)}
-                onSetEditing={setIsEditing}
-                onSelectNote={handleSelectInternalNote}
-                onUpdateNote={handleUpdateNote}
-                onMoveToTrash={handleMoveToTrash}
-                onRestoreFromTrash={handleRestoreFromTrash}
-                onDeleteForever={handleDeleteForever}
-                onCreateNote={() => handleCreateNote('blank')}
-                onDuplicateNote={handleDuplicateNote}
-                onSaveAsTemplate={handleSaveNoteAsTemplate}
-                onOpenPresentation={() => {
-                  if (selectedNote) setIsPresentationOpen(true);
-                }}
-                onOpenEncryptModal={(mode, targetNote, currentPlainHtml) =>
-                  setEncryptModalTarget({ mode, note: targetNote, currentPlainHtml })
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center p-8 text-xs text-slate-400 dark:text-slate-500">
+                    Carregando editor...
+                  </div>
                 }
-                onOpenFloatingNote={(id) => setFloatingNoteId(id)}
-                onOpenMediaReader={(target) => handleOpenMediaReader(target)}
-                onOpenMiniPlayer={(target) => setMiniPlayerTarget(target)}
-                onOpenTeleprompter={(targetNote) => setTeleprompterNote(targetNote)}
-                onUpdateReminderMeta={handleUpdateNoteReminderMeta}
-                reminderMeta={selectedNote ? reminderMetaMap[selectedNote.id] : undefined}
-                noteTimeSeconds={selectedNote ? noteTimeMap[selectedNote.id] || 0 : 0}
-                openFindReplaceSignal={findReplaceSignal}
-                openReminderSignal={reminderSignal}
-                insertTimestampSignal={insertTimestampSignal}
-                onMobileBack={() => {
-                  setIsFocusMode(false);
-                  setMobileShowEditor(false);
-                  setKanbanShowEditor(false);
-                }}
-                hasPin={hasPrivacyPin()}
-                onQuickLock={handleQuickLock}
-                lockSignal={e2eeLockSignal}
-                onSaveConflictCopy={handleSaveConflictCopy}
-                cloudVersionsEnabled={Boolean(user)}
-                onLoadCloudVersions={(noteId) =>
-                  user ? listFirestoreNoteVersions(user.uid, noteId) : Promise.resolve([])
-                }
-                onSaveCloudVersionSnapshot={async (targetNote, snap) => {
-                  if (user) {
-                    await saveFirestoreNoteVersion(user.uid, targetNote, snap);
+              >
+                <RichEditor
+                  note={selectedNote}
+                  allNotes={vault.notes}
+                  notebooks={vault.notebooks}
+                  userEmail={emailSchedule.recipientEmail || user?.email}
+                  searchQuery={searchQuery}
+                  saveState={!isOnline ? 'offline' : user && saveState === 'offline' ? 'saved' : saveState}
+                  isEditing={isEditing}
+                  isFocusMode={isFocusMode}
+                  editorFontFamily={prefs.editorFontFamily}
+                  editorLineHeight={prefs.editorLineHeight}
+                  compactToolbar={prefs.compactToolbar}
+                  spellcheck={prefs.spellcheck}
+                  typewriterScroll={prefs.typewriterScroll}
+                  simpleMode={prefs.simpleMode}
+                  onToggleFocusMode={() => setIsFocusMode((v) => !v)}
+                  onSetEditing={setIsEditing}
+                  onSelectNote={handleSelectInternalNote}
+                  onUpdateNote={handleUpdateNote}
+                  onMoveToTrash={handleMoveToTrash}
+                  onRestoreFromTrash={handleRestoreFromTrash}
+                  onDeleteForever={handleDeleteForever}
+                  onCreateNote={() => handleCreateNote('blank')}
+                  onDuplicateNote={handleDuplicateNote}
+                  onSaveAsTemplate={handleSaveNoteAsTemplate}
+                  onOpenPresentation={() => {
+                    if (selectedNote) setIsPresentationOpen(true);
+                  }}
+                  onOpenEncryptModal={(mode, targetNote, currentPlainHtml) =>
+                    setEncryptModalTarget({ mode, note: targetNote, currentPlainHtml })
                   }
-                }}
-              />
+                  onOpenFloatingNote={(id) => setFloatingNoteId(id)}
+                  onOpenMediaReader={(target) => handleOpenMediaReader(target)}
+                  onOpenMiniPlayer={(target) => setMiniPlayerTarget(target)}
+                  onOpenTeleprompter={(targetNote) => setTeleprompterNote(targetNote)}
+                  onUpdateReminderMeta={handleUpdateNoteReminderMeta}
+                  reminderMeta={selectedNote ? reminderMetaMap[selectedNote.id] : undefined}
+                  noteTimeSeconds={selectedNote ? noteTimeMap[selectedNote.id] || 0 : 0}
+                  openFindReplaceSignal={findReplaceSignal}
+                  openReminderSignal={reminderSignal}
+                  insertTimestampSignal={insertTimestampSignal}
+                  onMobileBack={() => {
+                    setIsFocusMode(false);
+                    setMobileShowEditor(false);
+                    setKanbanShowEditor(false);
+                  }}
+                  hasPin={hasPrivacyPin()}
+                  onQuickLock={handleQuickLock}
+                  lockSignal={e2eeLockSignal}
+                  onSaveConflictCopy={handleSaveConflictCopy}
+                  cloudVersionsEnabled={Boolean(user)}
+                  onLoadCloudVersions={(noteId) =>
+                    user ? listFirestoreNoteVersions(user.uid, noteId) : Promise.resolve([])
+                  }
+                  onSaveCloudVersionSnapshot={async (targetNote, snap) => {
+                    if (user) {
+                      await saveFirestoreNoteVersion(user.uid, targetNote, snap);
+                    }
+                  }}
+                />
+              </Suspense>
             </div>
           </>
         )}
       </div>
 
       {undoTrashToast && (
-        <div className="fixed bottom-4 right-4 z-40 flex items-center gap-3 px-4 py-2.5 rounded-lg bg-slate-900 dark:bg-slate-800 text-white text-xs shadow-xl border border-slate-700 print:hidden">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 right-4 z-40 flex items-center gap-3 px-4 py-2.5 rounded-lg bg-slate-900 dark:bg-slate-800 text-white text-xs shadow-xl border border-slate-700 print:hidden"
+        >
           <span>
             {undoTrashToast.items.length === 1
               ? 'Nota movida para a lixeira.'
@@ -5493,7 +5668,11 @@ export default function App() {
       )}
 
       {actionToast && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-lg bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium shadow-xl border border-slate-700 print:hidden">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-lg bg-slate-900 dark:bg-slate-800 text-white text-xs font-medium shadow-xl border border-slate-700 print:hidden"
+        >
           {actionToast}
         </div>
       )}
@@ -5525,22 +5704,30 @@ export default function App() {
           />
         )}
 
-        <PinConfigModal
-          isOpen={isPinConfigOpen}
-          onClose={() => setIsPinConfigOpen(false)}
-          onLockNow={() => setIsPinLocked(true)}
-          userLabel={user?.email || user?.displayName || undefined}
-          cloudSynced={Boolean(user)}
-          onSavePin={handleSavePinConfig}
-          onRemovePin={handleRemovePinConfig}
-          autoLockMinutes={prefs.autoLockMinutes}
-          onChangeAutoLockMinutes={(mins) => updatePrefs({ autoLockMinutes: mins })}
-        />
+        {isPinConfigOpen && (
+          <Suspense fallback={null}>
+            <PinConfigModal
+              isOpen={isPinConfigOpen}
+              onClose={() => setIsPinConfigOpen(false)}
+              onLockNow={() => setIsPinLocked(true)}
+              userLabel={user?.email || user?.displayName || undefined}
+              cloudSynced={Boolean(user)}
+              onSavePin={handleSavePinConfig}
+              onRemovePin={handleRemovePinConfig}
+              autoLockMinutes={prefs.autoLockMinutes}
+              onChangeAutoLockMinutes={(mins) => updatePrefs({ autoLockMinutes: mins })}
+            />
+          </Suspense>
+        )}
 
-        <ShortcutsModal
-          isOpen={isShortcutsOpen}
-          onClose={() => setIsShortcutsOpen(false)}
-        />
+        {isShortcutsOpen && (
+          <Suspense fallback={null}>
+            <ShortcutsModal
+              isOpen={isShortcutsOpen}
+              onClose={() => setIsShortcutsOpen(false)}
+            />
+          </Suspense>
+        )}
 
         {editingNotebook && (
           <EditNotebookModal
@@ -5816,30 +6003,42 @@ export default function App() {
           </div>
         )}
 
-        <PinChallengeModal
-          isOpen={Boolean(pinChallenge)}
-          title={pinChallenge?.title || 'Protegido por PIN'}
-          description={pinChallenge?.description || 'Digite seu PIN para continuar.'}
-          onSuccess={() => {
-            const cb = pinChallenge?.onVerified;
-            setPinChallenge(null);
-            cb?.();
-          }}
-          onClose={() => setPinChallenge(null)}
-        />
+        {pinChallenge && (
+          <Suspense fallback={null}>
+            <PinChallengeModal
+              isOpen={Boolean(pinChallenge)}
+              title={pinChallenge.title || 'Protegido por PIN'}
+              description={pinChallenge.description || 'Digite seu PIN para continuar.'}
+              onSuccess={() => {
+                const cb = pinChallenge.onVerified;
+                setPinChallenge(null);
+                cb?.();
+              }}
+              onClose={() => setPinChallenge(null)}
+            />
+          </Suspense>
+        )}
 
         {isPinLocked && (
-          <PinLockScreen
-            onUnlock={() => {
-              setPinRecoveryVerified(false);
-              setIsPinLocked(false);
-            }}
-            userEmail={user?.email}
-            cloudSynced={hasCloudPin || Boolean(user)}
-            onSignOut={user ? handleSignOut : undefined}
-            canResetPin={pinRecoveryVerified}
-            onResetPin={handleResetPinAfterRecovery}
-          />
+          <Suspense
+            fallback={
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0d3320]/95 text-emerald-100 text-sm font-medium">
+                Carregando bloqueio por PIN...
+              </div>
+            }
+          >
+            <PinLockScreen
+              onUnlock={() => {
+                setPinRecoveryVerified(false);
+                setIsPinLocked(false);
+              }}
+              userEmail={user?.email}
+              cloudSynced={hasCloudPin || Boolean(user)}
+              onSignOut={user ? handleSignOut : undefined}
+              canResetPin={pinRecoveryVerified}
+              onResetPin={handleResetPinAfterRecovery}
+            />
+          </Suspense>
         )}
 
         {showRemindersHub && (

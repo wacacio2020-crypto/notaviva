@@ -118,7 +118,6 @@ import {
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Note, Notebook, NotePriority, NoteRecurrence } from '../types';
 import type { MediaReaderTarget } from '../utils/documentReader';
-import { sendNoteByEmail } from '../utils/emailExport';
 import {
   analyzeTextClarity,
   buildSpecialTemplateHtml,
@@ -184,7 +183,10 @@ import {
 } from '../utils/noteAppearance';
 import type { MiniMediaPlayerTarget } from './MediaAndImageToolsModal';
 import { PomodoroWidget } from './PomodoroWidget';
-import { NoteRichPreviews } from './RichBlocksViewer';
+
+const NoteRichPreviews = lazy(() =>
+  import('./RichBlocksViewer').then((m) => ({ default: m.NoteRichPreviews }))
+);
 
 const CompareNotesModal = lazy(() =>
   import('./EditorToolsModals').then((m) => ({ default: m.CompareNotesModal }))
@@ -462,6 +464,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const activeTableCellRef = useRef<HTMLTableCellElement | null>(null);
   const activeAnchorRef = useRef<HTMLAnchorElement | null>(null);
   const activeLinkPopoverRef = useRef<HTMLDivElement | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const isEditingActiveLinkRef = useRef(false);
   const hoveredPreRef = useRef<HTMLPreElement | null>(null);
   const speechRecRef = useRef<{ stop: () => void } | null>(null);
@@ -819,6 +822,38 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   }, [note]);
 
   useEffect(() => {
+    if (!showExportMenu) return;
+    function onPointerDown(e: MouseEvent) {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setShowExportMenu(false);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setShowExportMenu(false);
+      }
+    }
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showExportMenu]);
+
+  useEffect(() => {
+    if (!showLinkPopover) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setShowLinkPopover(false);
+        setEditorError(null);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showLinkPopover]);
+
+  useEffect(() => {
     if (openFindReplaceSignal > 0 && note) {
       setShowFindBar(true);
       requestAnimationFrame(() => {
@@ -1117,15 +1152,20 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     }
 
     const htmlToLoad = decryptedSessionMap[note.id] || note.contentHtml || '<p></p>';
-    const sanitizedRemoteHtml = sanitizeHtml(htmlToLoad);
     const isDifferentNote = lastLoadedNoteIdRef.current !== note.id;
     const isEditorFocused = document.activeElement === el;
-    const currentDomHtml = sanitizeHtml(el.innerHTML);
+
+    if (!isDifferentNote && isEditorFocused && htmlToLoad === lastEmittedHtmlRef.current) {
+      lastLoadedUpdatedAtRef.current = note.updatedAt;
+      return;
+    }
+
+    const sanitizedRemoteHtml = sanitizeHtml(htmlToLoad);
     const isRemoteChange =
       !isDifferentNote &&
       lastLoadedUpdatedAtRef.current !== note.updatedAt &&
       sanitizedRemoteHtml !== lastEmittedHtmlRef.current &&
-      sanitizedRemoteHtml !== currentDomHtml;
+      sanitizedRemoteHtml !== sanitizeHtml(el.innerHTML);
 
     if (!isDifferentNote && isEditorFocused && isRemoteChange) {
       setPendingRemoteConflict({
@@ -3776,6 +3816,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   async function handleSendByEmail() {
     if (!note) return;
     setShowExportMenu(false);
+    const { sendNoteByEmail } = await import('../utils/emailExport');
     const result = await sendNoteByEmail(
       note,
       currentNotebook?.name || 'Geral',
@@ -4239,7 +4280,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
           )}
 
           {/* Export & More Menu */}
-          <div className="relative">
+          <div ref={exportMenuRef} className="relative">
             {!isSealedEncryptedView && (
               <button
                 type="button"
@@ -4254,6 +4295,9 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             <button
               type="button"
               onClick={() => setShowExportMenu((v) => !v)}
+              aria-expanded={showExportMenu}
+              aria-haspopup="menu"
+              aria-label="Menu de exportação"
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
@@ -4261,7 +4305,11 @@ export const RichEditor: React.FC<RichEditorProps> = ({
               <ChevronDown className="w-3 h-3 opacity-60" />
             </button>
             {showExportMenu && (
-              <div className="absolute right-0 mt-1.5 w-60 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg py-1 z-30">
+              <div
+                role="menu"
+                aria-label="Opções de exportação"
+                className="absolute right-0 mt-1.5 w-60 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg py-1 z-30"
+              >
                 {!isSealedEncryptedView && (
                   <button
                     type="button"
@@ -6622,7 +6670,14 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                   onPaste={handlePaste}
                   className={`notaviva-editor nv-font-${fontSize} nv-family-${editorFontFamily} nv-leading-${editorLineHeight} min-h-[360px] text-slate-800 dark:text-slate-200 print:text-slate-900`}
                 />
-                <NoteRichPreviews contentHtml={effectiveContentHtml} />
+                {(effectiveContentHtml.includes('nv-mermaid') ||
+                  effectiveContentHtml.includes('data-lang="mermaid"') ||
+                  effectiveContentHtml.includes('nv-math') ||
+                  /\$\$[^$]{2,400}\$\$/.test(effectiveContentHtml)) && (
+                  <Suspense fallback={null}>
+                    <NoteRichPreviews contentHtml={effectiveContentHtml} />
+                  </Suspense>
+                )}
               </>
             )}
 

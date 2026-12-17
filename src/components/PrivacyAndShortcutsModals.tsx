@@ -298,7 +298,15 @@ export const PinConfigModal: React.FC<{
     setFeedback(null);
     setFeedbackError(false);
     isBiometricsSupported().then(setBioSupported);
-  }, [isOpen]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -661,12 +669,25 @@ export const ShortcutsModal: React.FC<{
   isOpen: boolean;
   onClose: () => void;
 }> = ({ isOpen, onClose }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const keyboardList = [
     { keys: 'Alt + N', desc: 'Abrir Captura Rápida flutuante sem sair da nota' },
     { keys: 'Ctrl + Shift + T', desc: 'Reabrir última aba fechada' },
     { keys: 'Alt + ← / →', desc: 'Voltar ou avançar no histórico de notas' },
+    { keys: 'Alt + Clique no link', desc: 'Editar texto e URL de um link no modo edição' },
     { keys: 'Ctrl + Shift + L', desc: 'Trancar o NotaViva imediatamente (exige PIN)' },
     { keys: 'Ctrl + Shift + P', desc: 'Abrir Paleta de Comandos global' },
     { keys: 'Ctrl + K', desc: 'Buscar notas (aceita tag:, -excluir, "frase exata")' },
@@ -694,7 +715,7 @@ export const ShortcutsModal: React.FC<{
       <div
         role="dialog"
         aria-modal="true"
-        className="w-full max-w-md bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden"
+        className="w-full max-w-md max-h-[85vh] flex flex-col bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden"
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2 font-display font-bold text-sm text-slate-900 dark:text-white">
@@ -711,7 +732,7 @@ export const ShortcutsModal: React.FC<{
           </button>
         </div>
 
-        <div className="p-5 space-y-4 text-xs">
+        <div className="p-5 space-y-4 text-xs overflow-y-auto">
           <div>
             <h3 className="font-semibold text-slate-900 dark:text-white mb-2">Atalhos de Teclado</h3>
             <div className="space-y-1.5">
@@ -774,10 +795,18 @@ export const PinChallengeModal: React.FC<{
     } else {
       setBioReady(false);
     }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
     return () => {
       mounted = false;
+      window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isOpen]);
+  }, [isOpen, onClose]);
 
   useEffect(() => {
     if (!isOpen || lockoutSeconds <= 0) return;

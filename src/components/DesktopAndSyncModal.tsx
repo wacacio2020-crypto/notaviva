@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { getDesktopBundleFiles } from '../../desktopEngineFiles';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { VaultData } from '../types';
 import {
   buildBackupZipBlob,
@@ -115,6 +116,8 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
       setRestorePassword('');
     }
   }, [isOpen, initialTab]);
+
+  useEscapeKey(isOpen, onClose);
 
   if (!isOpen) return null;
 

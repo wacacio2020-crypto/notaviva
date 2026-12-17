@@ -24,13 +24,23 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   render() {
     if (this.state.hasError) {
+      const msg = this.state.message || '';
+      const lower = msg.toLowerCase();
       let friendlyMessage = 'Ocorreu um erro ao carregar ou sincronizar seus dados.';
-      if (this.state.message.includes('Missing or insufficient permissions')) {
+      if (msg.includes('Missing or insufficient permissions')) {
         friendlyMessage =
           'Permissão insuficiente no Firestore. Verifique se você entrou com uma conta Google verificada.';
-      } else if (this.state.message.includes('Quota exceeded')) {
+      } else if (msg.includes('Quota exceeded')) {
         friendlyMessage =
           'A cota gratuita diária do Firestore foi atingida. Ela será redefinida automaticamente no próximo ciclo.';
+      } else if (
+        lower.includes('dynamically imported module') ||
+        lower.includes('chunkloaderror') ||
+        lower.includes('loading chunk') ||
+        lower.includes('importing a module script failed')
+      ) {
+        friendlyMessage =
+          'Uma nova versão do NotaViva foi publicada ou você ficou sem conexão ao abrir este recurso. Recarregue o aplicativo para continuar.';
       }
 
       return (

@@ -52,7 +52,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ActiveView, Note, Notebook } from '../types';
 import { exportNotebookZip, hasPrivacyPin } from '../utils/noteExtras';
 import { getChecklistProgress } from '../utils/noteHelpers';
@@ -222,6 +222,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [smartFolderName, setSmartFolderName] = useState('');
   const [smartFolderQuery, setSmartFolderQuery] = useState('');
   const textImportInputRef = useRef<HTMLInputElement>(null);
+  const templatesMenuContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showTemplatesMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        templatesMenuContainerRef.current &&
+        !templatesMenuContainerRef.current.contains(e.target as Node)
+      ) {
+        setShowTemplatesMenu(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowTemplatesMenu(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showTemplatesMenu]);
 
   function hasNoteDrag(e: React.DragEvent): boolean {
     const types = Array.from(e.dataTransfer.types || []);
@@ -244,25 +268,69 @@ export const Sidebar: React.FC<SidebarProps> = ({
     [notebooks]
   );
 
-  const rawActiveNotes = notes.filter((n) => !n.isTrashed && !n.isArchived);
-  const activeNotes = rawActiveNotes.filter((n) => !privateNotebookIds.has(n.notebookId));
-  const allCount = activeNotes.length;
-  const favCount = activeNotes.filter((n) => n.isFavorite).length;
-  const tasksCount = activeNotes.filter((n) => n.hasChecklist).length;
-  const pendingTasksCount = useMemo(() => {
+  const activeNotes = useMemo(
+    () => notes.filter((n) => !n.isTrashed && !n.isArchived && !privateNotebookIds.has(n.notebookId)),
+    [notes, privateNotebookIds]
+  );
+
+  const {
+    allCount,
+    favCount,
+    tasksCount,
+    pendingTasksCount,
+    dueCount,
+    remindersCount,
+    recentCount,
+    archivedCount,
+    trashCount,
+    notebookCounts,
+  } = useMemo(() => {
+    let fav = 0;
+    let tasks = 0;
     let pending = 0;
+    let due = 0;
+    let reminders = 0;
+    const activeIdSet = new Set<string>();
     for (const n of activeNotes) {
-      if (!n.hasChecklist) continue;
-      const p = getChecklistProgress(n.contentHtml);
-      if (p) pending += Math.max(0, p.total - p.done);
+      activeIdSet.add(n.id);
+      if (n.isFavorite) fav += 1;
+      if (n.hasChecklist) {
+        tasks += 1;
+        const p = getChecklistProgress(n.contentHtml);
+        if (p) pending += Math.max(0, p.total - p.done);
+      }
+      if (n.dueDate) due += 1;
+      if (n.reminderAt) reminders += 1;
     }
-    return pending;
-  }, [activeNotes]);
-  const dueCount = activeNotes.filter((n) => Boolean(n.dueDate)).length;
-  const remindersCount = activeNotes.filter((n) => Boolean(n.reminderAt)).length;
-  const recentCount = recentIds.filter((id) => activeNotes.some((n) => n.id === id)).length;
-  const archivedCount = notes.filter((n) => !n.isTrashed && n.isArchived).length;
-  const trashCount = notes.filter((n) => n.isTrashed).length;
+    let recent = 0;
+    for (const id of recentIds) {
+      if (activeIdSet.has(id)) recent += 1;
+    }
+    let archived = 0;
+    let trash = 0;
+    const nbCounts = new Map<string, number>();
+    for (const n of notes) {
+      if (n.isTrashed) {
+        trash += 1;
+      } else if (n.isArchived) {
+        archived += 1;
+      } else {
+        nbCounts.set(n.notebookId, (nbCounts.get(n.notebookId) || 0) + 1);
+      }
+    }
+    return {
+      allCount: activeNotes.length,
+      favCount: fav,
+      tasksCount: tasks,
+      pendingTasksCount: pending,
+      dueCount: due,
+      remindersCount: reminders,
+      recentCount: recent,
+      archivedCount: archived,
+      trashCount: trash,
+      notebookCounts: nbCounts,
+    };
+  }, [activeNotes, notes, recentIds]);
 
   const sortedNotebooks = useMemo(() => {
     return [...notebooks].sort((a, b) => {
@@ -429,7 +497,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Primary Action + Templates Split Button */}
-      <div className="p-3 shrink-0 relative">
+      <div ref={templatesMenuContainerRef} className="p-3 shrink-0 relative">
         <div className="flex items-stretch rounded-lg overflow-hidden bg-emerald-600">
           <button
             type="button"
@@ -448,6 +516,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => setShowTemplatesMenu((v) => !v)}
             title="Criar a partir de um modelo pronto"
             aria-label="Modelos de nota"
+            aria-expanded={showTemplatesMenu}
+            aria-haspopup="menu"
             className="px-2.5 border-l border-emerald-500/50 hover:bg-emerald-700 active:bg-emerald-800 text-white flex items-center justify-center transition-colors cursor-pointer"
           >
             <ChevronDown className="w-4 h-4" />
@@ -560,7 +630,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
 
         {showTemplatesMenu && (
-          <div className="absolute left-3 right-3 mt-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg py-1 z-30 max-h-80 overflow-y-auto">
+          <div
+            role="menu"
+            aria-label="Modelos de nota"
+            className="absolute left-3 right-3 mt-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg py-1 z-30 max-h-80 overflow-y-auto"
+          >
             <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
               Modelos prontos
             </div>
@@ -1161,7 +1235,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <div className="space-y-0.5">
             {hierarchicalNotebooks.map(({ nb, depth }) => {
-              const count = rawActiveNotes.filter((n) => n.notebookId === nb.id).length;
+              const count = notebookCounts.get(nb.id) || 0;
               const isSelected = activeView.type === 'notebook' && activeView.notebookId === nb.id;
 
               if (confirmDeleteNbId === nb.id) {

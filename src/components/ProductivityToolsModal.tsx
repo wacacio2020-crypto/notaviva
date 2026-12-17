@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { Note, Notebook } from '../types';
 import {
   extractChecklistItems,
@@ -506,6 +507,8 @@ export const FlashcardsModal: React.FC<FlashcardsModalProps> = ({
     resetDeck(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, scope, dueOnly]);
+
+  useEscapeKey(isOpen, onClose);
 
   if (!isOpen) return null;
 

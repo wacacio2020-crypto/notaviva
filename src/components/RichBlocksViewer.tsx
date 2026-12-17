@@ -1,3 +1,4 @@
+import DOMPurify from 'dompurify';
 import React, { useEffect, useId, useMemo, useState } from 'react';
 
 interface MermaidBlockProps {
@@ -9,6 +10,19 @@ export const MermaidDiagram: React.FC<MermaidBlockProps> = ({ code }) => {
   const safeId = `nv-mmd-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() =>
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => {
+      setIsDarkTheme(root.classList.contains('dark'));
+    });
+    observer.observe(root, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -22,15 +36,17 @@ export const MermaidDiagram: React.FC<MermaidBlockProps> = ({ code }) => {
       try {
         const mermaidMod = await import('mermaid');
         const mermaid = mermaidMod.default;
-        const isDark = document.documentElement.classList.contains('dark');
         mermaid.initialize({
           startOnLoad: false,
-          theme: isDark ? 'dark' : 'default',
+          theme: isDarkTheme ? 'dark' : 'default',
           securityLevel: 'strict',
         });
         const rendered = await mermaid.render(`${safeId}-${Date.now()}`, trimmed);
+        const safeSvg = DOMPurify.sanitize(rendered.svg, {
+          USE_PROFILES: { svg: true, svgFilters: true },
+        });
         if (!cancelled) {
-          setSvg(rendered.svg);
+          setSvg(safeSvg);
           setError(null);
         }
       } catch (err) {
@@ -44,7 +60,7 @@ export const MermaidDiagram: React.FC<MermaidBlockProps> = ({ code }) => {
     return () => {
       cancelled = true;
     };
-  }, [code, safeId]);
+  }, [code, safeId, isDarkTheme]);
 
   if (error) {
     return (
@@ -142,7 +158,15 @@ export interface ExtractedRichBlocks {
 }
 
 export function extractRichBlocksFromHtml(contentHtml: string): ExtractedRichBlocks {
-  if (!contentHtml) return { diagrams: [], formulas: [] };
+  if (
+    !contentHtml ||
+    (!contentHtml.includes('nv-mermaid') &&
+      !contentHtml.includes('data-lang="mermaid"') &&
+      !contentHtml.includes('nv-math') &&
+      !contentHtml.includes('$$'))
+  ) {
+    return { diagrams: [], formulas: [] };
+  }
   const parser = new DOMParser();
   const doc = parser.parseFromString(contentHtml, 'text/html');
 
