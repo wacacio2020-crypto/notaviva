@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import type JSZip from 'jszip';
 import { sanitizeHtml } from './noteHelpers';
 
 export type MediaFormatKind =
@@ -452,6 +452,7 @@ function htmlToTextQuick(html: string): string {
 }
 
 async function parseOdtBuffer(buf: ArrayBuffer): Promise<ParsedMediaPayload> {
+  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(buf);
   const contentXml = await zip.file('content.xml')?.async('string');
   if (!contentXml) {
@@ -514,6 +515,7 @@ function normalizeGridRows(rawRows: string[][]): string[][] {
 }
 
 async function parseOdsBuffer(buf: ArrayBuffer): Promise<ParsedMediaPayload> {
+  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(buf);
   const contentXml = await zip.file('content.xml')?.async('string');
   if (!contentXml) {
@@ -578,6 +580,7 @@ async function parseOdsBuffer(buf: ArrayBuffer): Promise<ParsedMediaPayload> {
 }
 
 async function parseOdpBuffer(buf: ArrayBuffer): Promise<ParsedMediaPayload> {
+  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(buf);
   const contentXml = await zip.file('content.xml')?.async('string');
   if (!contentXml) {
@@ -695,6 +698,7 @@ function renderDocxRun(rEl: Element): string {
 }
 
 async function parseDocxBuffer(buf: ArrayBuffer): Promise<ParsedMediaPayload> {
+  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(buf);
   const docXml = await zip.file('word/document.xml')?.async('string');
   if (!docXml) {
@@ -780,6 +784,7 @@ function resolveZipRelativePath(baseFilePath: string, relativeRef: string): stri
 }
 
 async function parseEpubBuffer(buf: ArrayBuffer): Promise<ParsedMediaPayload> {
+  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(buf);
   const parser = new DOMParser();
 
@@ -910,6 +915,7 @@ function colRefToIndex(ref: string): number {
 }
 
 async function parseXlsxBuffer(buf: ArrayBuffer): Promise<ParsedMediaPayload> {
+  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(buf);
   const parser = new DOMParser();
 
@@ -1158,6 +1164,7 @@ export async function parseMediaForReader(target: MediaReaderTarget): Promise<Pa
   }
   if (kind === 'zip') {
     const buf = await resolveTargetBuffer(target);
+    const { default: JSZip } = await import('jszip');
     const zip = await JSZip.loadAsync(buf);
     const allEntries = Object.values(zip.files).filter((f) => !f.dir);
     const entries: ZipEntrySummary[] = await Promise.all(

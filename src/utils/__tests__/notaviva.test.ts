@@ -7,10 +7,31 @@ import {
   safeEvaluateMathExpression,
   tryEvaluateTrailingEquation,
 } from '../editorPowerTools';
+import {
+  getNoteBgSurfaceClass,
+  getNoteBgSwatch,
+  getNoteCoverTheme,
+  NOTE_BG_THEMES,
+  NOTE_COVER_THEMES,
+  NOTE_ICON_PRESETS,
+} from '../noteAppearance';
 import { shiftDueDate } from '../noteExtras';
 import {
+  countWords,
+  getChecklistProgress,
+  getDueDateStatus,
+  readingTimeMinutes,
+} from '../noteHelpers';
+import {
+  buildNoteIcsContent,
   computeNextDueDateStr,
   computeNextRecurrenceIso,
+  computeSnoozeTarget,
+  DEFAULT_REMINDER_SETTINGS,
+  findConflictingReminders,
+  formatCountdownShort,
+  formatMorningDigest,
+  isWithinQuietHours,
   parseNaturalReminderPtBr,
   toFirestoreCompatRecurrence,
 } from '../reminders';
@@ -112,6 +133,79 @@ describe('NotaViva Recurrence & Reminders Engine', () => {
 
     const tomorrow = parseNaturalReminderPtBr('amanhã 14:15', ref);
     expect(tomorrow?.localIso).toBe('2026-05-16T14:15');
+  });
+
+  it('computes snooze targets, countdown labels, quiet hours, conflicts, digest, and ICS export', () => {
+    const ref = new Date(2026, 4, 15, 22, 30, 0);
+    expect(computeSnoozeTarget('15m', ref)).toBe('2026-05-15T22:45');
+    expect(computeSnoozeTarget('tomorrow9', ref)).toBe('2026-05-16T09:00');
+
+    const plus10MinIso = new Date(ref.getTime() + 10 * 60_000).toISOString();
+    expect(formatCountdownShort(plus10MinIso, ref.getTime())).toBe('em 10 min');
+    const minus2HrIso = new Date(ref.getTime() - 120 * 60_000).toISOString();
+    expect(formatCountdownShort(minus2HrIso, ref.getTime())).toBe('há 2h');
+
+    expect(
+      isWithinQuietHours(
+        { ...DEFAULT_REMINDER_SETTINGS, quietHoursEnabled: true, quietStart: '22:00', quietEnd: '07:00' },
+        ref
+      )
+    ).toBe(true);
+    expect(
+      isWithinQuietHours(
+        { ...DEFAULT_REMINDER_SETTINGS, quietHoursEnabled: true, quietStart: '22:00', quietEnd: '07:00' },
+        new Date(2026, 4, 15, 14, 0, 0)
+      )
+    ).toBe(false);
+
+    const n1 = makeSampleNote({ id: 'n1', reminderAt: '2026-05-15T09:00' });
+    const n2 = makeSampleNote({ id: 'n2', reminderAt: '2026-05-15T09:20' });
+    const n3 = makeSampleNote({ id: 'n3', reminderAt: '2026-05-15T14:00', isTrashed: false });
+    expect(findConflictingReminders('2026-05-15T09:10', [n1, n2, n3], 'n1').map((n) => n.id)).toEqual(['n2']);
+
+    const ics = buildNoteIcsContent([n1]);
+    expect(ics).toContain('BEGIN:VCALENDAR');
+    expect(ics).toContain('SUMMARY:Planejamento Semanal Q3');
+    expect(ics).toContain('END:VCALENDAR');
+
+    const digest = formatMorningDigest([n1], new Map([['nb-1', 'Trabalho']]), new Date(2026, 4, 15, 8, 0, 0));
+    expect(digest).toContain('Para Hoje (1)');
+    expect(digest).toContain('Planejamento Semanal Q3 [Trabalho]');
+  });
+});
+
+describe('Note Appearance & Pure Note Helpers', () => {
+  it('resolves note background surface classes, swatches, and cover themes safely', () => {
+    expect(NOTE_BG_THEMES.length).toBeGreaterThanOrEqual(7);
+    expect(NOTE_COVER_THEMES.length).toBeGreaterThanOrEqual(7);
+    expect(NOTE_ICON_PRESETS.length).toBeGreaterThanOrEqual(10);
+
+    expect(getNoteBgSurfaceClass(null)).toContain('bg-white');
+    expect(getNoteBgSurfaceClass('mint')).toContain('#effaf3');
+    expect(getNoteBgSwatch('sky')).toBe('#bae6fd');
+    expect(getNoteBgSwatch(undefined)).toBeNull();
+
+    expect(getNoteCoverTheme(null)).toBeNull();
+    expect(getNoteCoverTheme('emerald')?.barClass).toBe('bg-emerald-500');
+  });
+
+  it('counts checklist progress, words, reading time, and due date badges', () => {
+    const html = '<input type="checkbox" checked /> A <input type="checkbox" /> B <input type="checkbox" checked="checked" /> C';
+    expect(getChecklistProgress(html)).toEqual({ done: 2, total: 3 });
+    expect(getChecklistProgress('<p>Sem tarefas</p>')).toBeNull();
+
+    expect(countWords('  um   dois tres  ')).toBe(3);
+    expect(countWords('   ')).toBe(0);
+    expect(readingTimeMinutes(0)).toBe(0);
+    expect(readingTimeMinutes(250)).toBe(2);
+
+    const today = new Date();
+    const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
+      today.getDate()
+    ).padStart(2, '0')}`;
+    expect(getDueDateStatus(todayStr)?.tone).toBe('today');
+    expect(getDueDateStatus('2000-01-01')?.tone).toBe('overdue');
+    expect(getDueDateStatus('invalid')).toBeNull();
   });
 });
 

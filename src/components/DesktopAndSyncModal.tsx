@@ -13,7 +13,6 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import JSZip from 'jszip';
 import React, { useEffect, useRef, useState } from 'react';
 import { getDesktopBundleFiles } from '../../desktopEngineFiles';
 import type { VaultData } from '../types';
@@ -138,6 +137,7 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
   async function handleDownloadDesktopBundle() {
     setIsBuildingDesktopZip(true);
     try {
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       const folder = zip.folder('NotaViva-Desktop-Nativo');
       if (folder) {
@@ -246,6 +246,7 @@ export const DesktopAndSyncModal: React.FC<DesktopAndSyncModalProps> = ({
       let jsonText = '';
       if (file.name.toLowerCase().endsWith('.zip') || file.type.includes('zip')) {
         const buffer = await file.arrayBuffer();
+        const { default: JSZip } = await import('jszip');
         const zip = await JSZip.loadAsync(buffer);
         const encEntry = zip.file('vault.nvbackup') || zip.file(/(?:^|\/)vault\.nvbackup$/i)[0] || null;
         if (encEntry) {

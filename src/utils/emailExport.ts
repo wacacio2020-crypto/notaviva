@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import type { Note, VaultData } from '../types';
 import { htmlToMarkdown } from './noteHelpers';
 
@@ -137,6 +136,7 @@ export async function sendNoteByEmail(
 export async function buildBackupZipBlob(
   vault: VaultData
 ): Promise<{ blob: Blob; filename: string }> {
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   zip.file('vault.json', JSON.stringify(vault, null, 2));
 

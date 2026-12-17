@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import type { Note, NoteBgColor, Notebook, VaultData } from '../types';
 import { htmlToPlainText, importedTextToHtml, sanitizeHtml } from './noteHelpers';
 
@@ -163,6 +162,7 @@ export async function parseMarkdownOrNotionZip(
 ): Promise<VaultData> {
   const now = new Date().toISOString();
   const buffer = await file.arrayBuffer();
+  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(buffer);
 
   const notebookMap = new Map<string, Notebook>();
@@ -603,6 +603,7 @@ export async function parseGoogleKeepFiles(files: File[]): Promise<VaultData> {
 export async function parseGoogleKeepTakeoutZip(file: File): Promise<VaultData> {
   const now = new Date().toISOString();
   const buffer = await file.arrayBuffer();
+  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(buffer);
   const notebookId = `nb-keep-${crypto.randomUUID().slice(0, 8)}`;
   const notebooks: Notebook[] = [
@@ -682,6 +683,7 @@ export async function parseUniversalImportFiles(filesInput: FileList | File[]): 
 
     if (lower.endsWith('.zip') || file.type.includes('zip')) {
       const buffer = await file.arrayBuffer();
+      const { default: JSZip } = await import('jszip');
       const zip = await JSZip.loadAsync(buffer);
       const vaultEntry = zip.file('vault.json') || zip.file(/(?:^|\/)vault\.json$/i)[0] || null;
       if (vaultEntry) {

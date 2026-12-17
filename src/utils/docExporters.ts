@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import type { Note } from '../types';
 import { htmlToPlainText, sanitizeHtml } from './noteHelpers';
 
@@ -78,6 +77,7 @@ function extractNoteBlocks(note: Note): ParsedBlock[] {
  * Generates an OpenDocument Text (.odt) file natively in the browser via JSZip.
  */
 export async function exportNoteAsOdt(note: Note, notebookName: string): Promise<void> {
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   zip.file('mimetype', 'application/vnd.oasis.opendocument.text', { compression: 'STORE' });
 
@@ -183,6 +183,7 @@ export async function exportNoteAsOdt(note: Note, notebookName: string): Promise
  * Generates a Microsoft Word OOXML (.docx) file natively in the browser via JSZip.
  */
 export async function exportNoteAsDocx(note: Note, notebookName: string): Promise<void> {
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   const title = note.title.trim() || 'Nota sem título';
   const blocks = extractNoteBlocks(note);

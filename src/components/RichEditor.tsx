@@ -118,7 +118,6 @@ import {
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Note, Notebook, NotePriority, NoteRecurrence } from '../types';
 import type { MediaReaderTarget } from '../utils/documentReader';
-import { exportNoteAsDocx, exportNoteAsOdt, exportNoteTablesAsCsv } from '../utils/docExporters';
 import { sendNoteByEmail } from '../utils/emailExport';
 import {
   analyzeTextClarity,
@@ -462,6 +461,8 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const activeTableRef = useRef<HTMLTableElement | null>(null);
   const activeTableCellRef = useRef<HTMLTableCellElement | null>(null);
   const activeAnchorRef = useRef<HTMLAnchorElement | null>(null);
+  const activeLinkPopoverRef = useRef<HTMLDivElement | null>(null);
+  const isEditingActiveLinkRef = useRef(false);
   const hoveredPreRef = useRef<HTMLPreElement | null>(null);
   const speechRecRef = useRef<{ stop: () => void } | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -507,6 +508,10 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     left: number;
   } | null>(null);
   const [linkCopiedNotice, setLinkCopiedNotice] = useState(false);
+  const [isEditingActiveLink, setIsEditingActiveLink] = useState(false);
+  const [activeLinkDraftText, setActiveLinkDraftText] = useState('');
+  const [activeLinkDraftUrl, setActiveLinkDraftUrl] = useState('');
+  const [activeLinkError, setActiveLinkError] = useState<string | null>(null);
   const [currentBlockLabel, setCurrentBlockLabel] = useState('P');
   const [selectedImgWidth, setSelectedImgWidth] = useState<string | null>(null);
   const [activeTodoText, setActiveTodoText] = useState<string | null>(null);
@@ -927,7 +932,21 @@ export const RichEditor: React.FC<RichEditorProps> = ({
 
   // Track text selection stats, floating bubble menu, contextual table toolbar, active block & checklist context
   useEffect(() => {
+    isEditingActiveLinkRef.current = false;
+    setIsEditingActiveLink(false);
+    setActiveLinkError(null);
+  }, [note?.id, canEdit]);
+
+  useEffect(() => {
     function syncSelectionContext() {
+      if (
+        isEditingActiveLinkRef.current &&
+        activeLinkPopoverRef.current &&
+        document.activeElement &&
+        activeLinkPopoverRef.current.contains(document.activeElement)
+      ) {
+        return;
+      }
       const el = editorRef.current;
       const sel = window.getSelection();
       if (!el || !sel || !sel.rangeCount) {
@@ -935,6 +954,9 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         setSelectionBubble(null);
         setTableToolbarPos(null);
         setActiveLinkPopover(null);
+        isEditingActiveLinkRef.current = false;
+        setIsEditingActiveLink(false);
+        setActiveLinkError(null);
         activeTableRef.current = null;
         activeTableCellRef.current = null;
         activeAnchorRef.current = null;
@@ -946,6 +968,9 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         setSelectionBubble(null);
         setTableToolbarPos(null);
         setActiveLinkPopover(null);
+        isEditingActiveLinkRef.current = false;
+        setIsEditingActiveLink(false);
+        setActiveLinkError(null);
         activeTableRef.current = null;
         activeTableCellRef.current = null;
         activeAnchorRef.current = null;
@@ -1003,6 +1028,11 @@ export const RichEditor: React.FC<RichEditorProps> = ({
           !linkHref.startsWith('#')
       );
       if (isExternalAnchor && linkNode) {
+        if (activeAnchorRef.current !== linkNode) {
+          isEditingActiveLinkRef.current = false;
+          setIsEditingActiveLink(false);
+          setActiveLinkError(null);
+        }
         activeAnchorRef.current = linkNode;
         const aRect = linkNode.getBoundingClientRect();
         const top = aRect.bottom + 8 < window.innerHeight - 52 ? aRect.bottom + 8 : Math.max(58, aRect.top - 44);
@@ -1011,6 +1041,9 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       } else {
         activeAnchorRef.current = null;
         setActiveLinkPopover(null);
+        isEditingActiveLinkRef.current = false;
+        setIsEditingActiveLink(false);
+        setActiveLinkError(null);
       }
 
       const blockEl = anchorEl?.closest('h1, h2, h3, blockquote, pre, p, li, div');
@@ -4415,7 +4448,9 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                   type="button"
                   onClick={() => {
                     setShowExportMenu(false);
-                    void exportNoteAsDocx(note, currentNotebook?.name || 'Geral');
+                    void import('../utils/docExporters').then(({ exportNoteAsDocx }) =>
+                      exportNoteAsDocx(note, currentNotebook?.name || 'Geral')
+                    );
                   }}
                   className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
@@ -4425,7 +4460,9 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                   type="button"
                   onClick={() => {
                     setShowExportMenu(false);
-                    void exportNoteAsOdt(note, currentNotebook?.name || 'Geral');
+                    void import('../utils/docExporters').then(({ exportNoteAsOdt }) =>
+                      exportNoteAsOdt(note, currentNotebook?.name || 'Geral')
+                    );
                   }}
                   className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
@@ -4438,7 +4475,9 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                     if (!(note.contentHtml || '').includes('<table')) {
                       setEditorError('Esta nota não possui tabelas para exportar em CSV.');
                     } else {
-                      exportNoteTablesAsCsv(note);
+                      void import('../utils/docExporters').then(({ exportNoteTablesAsCsv }) =>
+                        exportNoteTablesAsCsv(note)
+                      );
                     }
                   }}
                   className="w-full text-left px-3 py-2 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -7090,59 +7129,207 @@ export const RichEditor: React.FC<RichEditorProps> = ({
       {/* Floating Quick Bar when Caret is Inside an External Link (via Alt+Click or arrow keys) */}
       {canEdit && activeLinkPopover && !selectionBubble && !isSealedEncryptedView && (
         <div
+          ref={activeLinkPopoverRef}
           style={{
             top: `${activeLinkPopover.top}px`,
-            left: `${activeLinkPopover.left}px`,
+            left: `${
+              isEditingActiveLink
+                ? Math.max(175, Math.min(window.innerWidth - 175, activeLinkPopover.left))
+                : activeLinkPopover.left
+            }px`,
             transform: 'translateX(-50%)',
           }}
-          className="fixed z-40 flex items-center gap-1 max-w-[92vw] px-2 py-1 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 shadow-xl text-[11px] print:hidden"
+          className="fixed z-40 max-w-[92vw] px-2 py-1.5 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 shadow-xl text-[11px] print:hidden"
         >
-          <span className="max-w-[180px] truncate font-mono text-slate-500 dark:text-slate-400 px-1">
-            {activeLinkPopover.href.replace(/^https?:\/\//i, '')}
-          </span>
-          <a
-            href={activeLinkPopover.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Abrir link em nova aba"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
-          >
-            <ExternalLink className="w-3 h-3" />
-            <span>Abrir</span>
-          </a>
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              void navigator.clipboard.writeText(activeLinkPopover.href).then(() => {
-                setLinkCopiedNotice(true);
-                setTimeout(() => setLinkCopiedNotice(false), 1500);
-              }).catch(() => {});
-            }}
-            title="Copiar URL"
-            className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <Copy className="w-3 h-3" />
-            <span>{linkCopiedNotice ? 'Copiado' : 'Copiar'}</span>
-          </button>
-          <button
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              const anchorNode = activeAnchorRef.current;
-              if (!anchorNode || !anchorNode.parentNode) return;
-              const txt = document.createTextNode(anchorNode.textContent || activeLinkPopover.href);
-              anchorNode.parentNode.replaceChild(txt, anchorNode);
-              activeAnchorRef.current = null;
-              setActiveLinkPopover(null);
-              emitContentChange();
-            }}
-            title="Remover link (manter texto)"
-            className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
-          >
-            <Unlink className="w-3 h-3" />
-            <span>Remover</span>
-          </button>
+          {isEditingActiveLink ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const anchorNode = activeAnchorRef.current;
+                if (!anchorNode || !anchorNode.isConnected) {
+                  isEditingActiveLinkRef.current = false;
+                  setIsEditingActiveLink(false);
+                  setActiveLinkPopover(null);
+                  return;
+                }
+                const rawUrl = activeLinkDraftUrl.trim();
+                if (!rawUrl) {
+                  setActiveLinkError('Informe uma URL válida.');
+                  return;
+                }
+                const normalizedHref = rawUrl.startsWith('//')
+                  ? `https:${rawUrl}`
+                  : !/^[a-z][a-z0-9+.-]*:/i.test(rawUrl) && !rawUrl.startsWith('/') && rawUrl.includes('.')
+                  ? `https://${rawUrl}`
+                  : rawUrl;
+                let parsedUrl: URL;
+                try {
+                  parsedUrl = new URL(normalizedHref);
+                } catch {
+                  setActiveLinkError('Endereço inválido. Verifique a URL informada.');
+                  return;
+                }
+                if (!['http:', 'https:', 'mailto:', 'tel:'].includes(parsedUrl.protocol)) {
+                  setActiveLinkError('Use um endereço http://, https://, mailto: ou tel:.');
+                  return;
+                }
+                const nextText = activeLinkDraftText.trim() || parsedUrl.href;
+                anchorNode.setAttribute('href', parsedUrl.href);
+                anchorNode.setAttribute('target', '_blank');
+                anchorNode.setAttribute('rel', 'noopener noreferrer');
+                anchorNode.textContent = nextText;
+                const aRect = anchorNode.getBoundingClientRect();
+                const top =
+                  aRect.bottom + 8 < window.innerHeight - 52 ? aRect.bottom + 8 : Math.max(58, aRect.top - 44);
+                const left = Math.max(150, Math.min(window.innerWidth - 150, aRect.left + aRect.width / 2));
+                isEditingActiveLinkRef.current = false;
+                setIsEditingActiveLink(false);
+                setActiveLinkError(null);
+                setActiveLinkPopover({ href: parsedUrl.href, top, left });
+                emitContentChange();
+                const sel = window.getSelection();
+                if (sel && editorRef.current) {
+                  editorRef.current.focus();
+                  const range = document.createRange();
+                  range.selectNodeContents(anchorNode);
+                  range.collapse(false);
+                  sel.removeAllRanges();
+                  sel.addRange(range);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  isEditingActiveLinkRef.current = false;
+                  setIsEditingActiveLink(false);
+                  setActiveLinkError(null);
+                  editorRef.current?.focus();
+                }
+              }}
+              className="flex flex-col gap-1.5 w-[min(320px,86vw)] p-1"
+            >
+              <div className="flex items-center gap-1.5">
+                <label className="w-10 text-[10px] font-medium text-slate-500 dark:text-slate-400 shrink-0">
+                  Texto
+                </label>
+                <input
+                  type="text"
+                  value={activeLinkDraftText}
+                  onChange={(e) => setActiveLinkDraftText(e.target.value)}
+                  placeholder="Texto exibido"
+                  className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-800 dark:text-slate-100 outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <label className="w-10 text-[10px] font-medium text-slate-500 dark:text-slate-400 shrink-0">
+                  URL
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={activeLinkDraftUrl}
+                  onChange={(e) => {
+                    setActiveLinkDraftUrl(e.target.value);
+                    if (activeLinkError) setActiveLinkError(null);
+                  }}
+                  placeholder="https://exemplo.com"
+                  className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-xs text-slate-800 dark:text-slate-100 outline-none focus:border-emerald-500"
+                />
+              </div>
+              {activeLinkError && (
+                <p className="text-[10px] text-red-600 dark:text-red-400 px-0.5">{activeLinkError}</p>
+              )}
+              <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    isEditingActiveLinkRef.current = false;
+                    setIsEditingActiveLink(false);
+                    setActiveLinkError(null);
+                    editorRef.current?.focus();
+                  }}
+                  className="px-2 py-1 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                >
+                  <Check className="w-3 h-3" />
+                  <span>Salvar</span>
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="flex items-center gap-1">
+              <span className="max-w-[165px] truncate font-mono text-slate-500 dark:text-slate-400 px-1">
+                {activeLinkPopover.href.replace(/^https?:\/\//i, '')}
+              </span>
+              <a
+                href={activeLinkPopover.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Abrir link em nova aba"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>Abrir</span>
+              </a>
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  const anchorNode = activeAnchorRef.current;
+                  setActiveLinkDraftText(anchorNode?.textContent || '');
+                  setActiveLinkDraftUrl(anchorNode?.getAttribute('href') || activeLinkPopover.href);
+                  setActiveLinkError(null);
+                  isEditingActiveLinkRef.current = true;
+                  setIsEditingActiveLink(true);
+                }}
+                title="Editar texto e endereço do link"
+                className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Pencil className="w-3 h-3" />
+                <span>Editar</span>
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  void navigator.clipboard.writeText(activeLinkPopover.href).then(() => {
+                    setLinkCopiedNotice(true);
+                    setTimeout(() => setLinkCopiedNotice(false), 1500);
+                  }).catch(() => {});
+                }}
+                title="Copiar URL"
+                className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Copy className="w-3 h-3" />
+                <span>{linkCopiedNotice ? 'Copiado' : 'Copiar'}</span>
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  const anchorNode = activeAnchorRef.current;
+                  if (!anchorNode || !anchorNode.parentNode) return;
+                  const txt = document.createTextNode(anchorNode.textContent || activeLinkPopover.href);
+                  anchorNode.parentNode.replaceChild(txt, anchorNode);
+                  activeAnchorRef.current = null;
+                  isEditingActiveLinkRef.current = false;
+                  setIsEditingActiveLink(false);
+                  setActiveLinkPopover(null);
+                  emitContentChange();
+                }}
+                title="Remover link (manter texto)"
+                className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+              >
+                <Unlink className="w-3 h-3" />
+                <span>Remover</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 

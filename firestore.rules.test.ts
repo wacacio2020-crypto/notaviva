@@ -59,7 +59,12 @@ describe('Firestore Rules Security Specification (Eight Pillars)', () => {
     expect(rules).toContain("match /users/{userId}/security/{securityId}");
     expect(rules).toContain("match /users/{userId}/preferences/{prefId}");
     expect(rules).toContain("match /users/{userId}/workspace/{docId}");
+    expect(rules).toContain('match /versions/{versionId}');
     expect(rules).toContain('allow update: if false;');
+    expect(rules).toContain("'wordGoal', 'bgColor', 'icon', 'coverColor', 'updatedAt'");
+    expect(rules).toContain('data.trashAutoEmptyDays in [0, 7, 15, 30]');
+    expect(rules).toContain('data.smartFolders is list && data.smartFolders.size() <= 15');
+    expect(rules).toContain('isValidReminderSettingsMap(data.reminderSettings)');
     expect(DIRTY_DOZEN_CASES.length).toBeGreaterThanOrEqual(20);
   });
 });
