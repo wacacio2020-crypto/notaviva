@@ -19,8 +19,8 @@ import type { Note, Notebook, NotePriority } from '../types';
 import { formatShortDate } from '../utils/noteHelpers';
 import { formatLocalDateStr } from '../utils/reminders';
 import type { ListViewLayout } from '../utils/userPrefs';
-import { getNoteCoverTheme } from './EditorToolsModals';
-import { extractChecklistItems } from './ProductivityToolsModal';
+import { getNoteCoverTheme } from '../utils/noteAppearance';
+import { extractChecklistItems } from '../utils/checklistHelpers';
 
 export type KanbanGroupMode = 'priority' | 'status';
 

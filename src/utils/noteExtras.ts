@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import type { Note, Notebook, NoteRecurrence, VaultData } from '../types';
 import {
   countWords,
@@ -109,6 +108,7 @@ function safeSlug(text: string, fallback = 'nota'): string {
 }
 
 export async function exportNotebookZip(notebook: Notebook, notes: Note[]): Promise<void> {
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   const nbNotes = notes.filter((n) => n.notebookId === notebook.id && !n.isTrashed);
 
@@ -153,6 +153,7 @@ export async function exportSelectedNotesZip(
   notebooks: Notebook[]
 ): Promise<void> {
   if (selectedNotes.length === 0) return;
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   const nbMap = new Map(notebooks.map((nb) => [nb.id, nb]));
 

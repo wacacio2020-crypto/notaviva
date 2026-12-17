@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type QuickCommandItem } from './components/AdvancedWorkspaceModals';
-import { getNoteCoverTheme } from './components/EditorToolsModals';
 import {
   EmailVerificationScreen,
   EntryGateScreen,
@@ -38,13 +37,11 @@ import {
   PinLockScreen,
   ShortcutsModal,
 } from './components/PrivacyAndShortcutsModals';
-import { toggleChecklistItemInHtml } from './components/ProductivityToolsModal';
-import {
-  HeaderRemindersPopover,
-  type CompleteReminderOptions,
-} from './components/RemindersHubModal';
+import type { CompleteReminderOptions } from './components/RemindersHubModal';
 import { RichEditor } from './components/RichEditor';
 import { Sidebar } from './components/Sidebar';
+import { toggleChecklistItemInHtml } from './utils/checklistHelpers';
+import { getNoteCoverTheme } from './utils/noteAppearance';
 import { auth, googleProvider } from './firebase';
 import {
   batchUpdateFirestoreNotes,
@@ -255,6 +252,9 @@ const CriticalReminderModal = lazy(() =>
 );
 const RemindersHubModal = lazy(() =>
   import('./components/RemindersHubModal').then((m) => ({ default: m.RemindersHubModal }))
+);
+const HeaderRemindersPopover = lazy(() =>
+  import('./components/RemindersHubModal').then((m) => ({ default: m.HeaderRemindersPopover }))
 );
 const ThemePickerModal = lazy(() =>
   import('./components/ThemePickerModal').then((m) => ({ default: m.ThemePickerModal }))
@@ -5384,17 +5384,21 @@ export default function App() {
                         <span>Lembretes</span>
                       )}
                     </button>
-                    <HeaderRemindersPopover
-                      isOpen={showHeaderRemindersPopover}
-                      dueNotes={dueReminders}
-                      upcomingNotes={upcomingReminders}
-                      presenterPrivacy={presenterPrivacyMode}
-                      onClose={() => setShowHeaderRemindersPopover(false)}
-                      onOpenHub={() => setShowRemindersHub(true)}
-                      onSelectNote={(id) => handleSelectInternalNote(id)}
-                      onComplete={(noteId) => handleCompleteNoteReminder({ noteId })}
-                      onSnooze={(noteId, nextIso) => handleSnoozeReminderCustom(noteId, nextIso)}
-                    />
+                    {showHeaderRemindersPopover && (
+                      <Suspense fallback={null}>
+                        <HeaderRemindersPopover
+                          isOpen={showHeaderRemindersPopover}
+                          dueNotes={dueReminders}
+                          upcomingNotes={upcomingReminders}
+                          presenterPrivacy={presenterPrivacyMode}
+                          onClose={() => setShowHeaderRemindersPopover(false)}
+                          onOpenHub={() => setShowRemindersHub(true)}
+                          onSelectNote={(id) => handleSelectInternalNote(id)}
+                          onComplete={(noteId) => handleCompleteNoteReminder({ noteId })}
+                          onSnooze={(noteId, nextIso) => handleSnoozeReminderCustom(noteId, nextIso)}
+                        />
+                      </Suspense>
+                    )}
                   </div>
                 </div>
               )}

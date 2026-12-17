@@ -51,7 +51,7 @@ import {
   type ReminderMeta,
 } from '../utils/reminders';
 import type { ListDensity, ListViewLayout } from '../utils/userPrefs';
-import { getNoteBgSwatch, getNoteCoverTheme } from './EditorToolsModals';
+import { getNoteBgSwatch, getNoteCoverTheme } from '../utils/noteAppearance';
 
 export type QuickSearchFilter = 'none' | 'image' | 'link' | 'untagged' | 'today' | 'overdue' | 'priority';
 
@@ -543,6 +543,41 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  if (searchQuery) {
+                    e.preventDefault();
+                    onSearchChange('');
+                  } else if (showSearchTips) {
+                    e.preventDefault();
+                    setShowSearchTips(false);
+                  }
+                  return;
+                }
+                if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && notes.length > 0) {
+                  e.preventDefault();
+                  const curIdx = selectedNoteId
+                    ? notes.findIndex((n) => n.id === selectedNoteId)
+                    : -1;
+                  const nextIdx =
+                    e.key === 'ArrowDown'
+                      ? curIdx < 0 || curIdx >= notes.length - 1
+                        ? 0
+                        : curIdx + 1
+                      : curIdx <= 0
+                      ? notes.length - 1
+                      : curIdx - 1;
+                  const nextNote = notes[nextIdx];
+                  if (nextNote) {
+                    onSelectNote(nextNote.id);
+                    requestAnimationFrame(() => {
+                      document
+                        .querySelector<HTMLElement>(`[data-note-card-id="${nextNote.id}"]`)
+                        ?.scrollIntoView({ block: 'nearest' });
+                    });
+                  }
+                }
+              }}
               placeholder='Buscar notas (ex: tag:trabalho "frase" -rascunho)...'
               className="w-full pl-9 pr-20 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 transition-colors"
             />
@@ -1390,11 +1425,29 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                     }}
                     role="button"
                     tabIndex={0}
+                    data-note-card-id={note.id}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         if (selectMode) toggleSelectId(note.id);
                         else onSelectNote(note.id);
+                      } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && notes.length > 1) {
+                        e.preventDefault();
+                        const nextIdx =
+                          e.key === 'ArrowDown'
+                            ? Math.min(notes.length - 1, index + 1)
+                            : Math.max(0, index - 1);
+                        const nextNote = notes[nextIdx];
+                        if (nextNote && nextNote.id !== note.id) {
+                          if (!selectMode) onSelectNote(nextNote.id);
+                          requestAnimationFrame(() => {
+                            const nextEl = document.querySelector<HTMLElement>(
+                              `[data-note-card-id="${nextNote.id}"]`
+                            );
+                            nextEl?.focus();
+                            nextEl?.scrollIntoView({ block: 'nearest' });
+                          });
+                        }
                       }
                     }}
                     className={`group relative flex items-stretch gap-2 cursor-pointer transition-[background-color,transform] duration-150 ${

@@ -14,7 +14,6 @@ import {
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createWorker } from 'tesseract.js';
 import type { Note } from '../types';
 import { buildNoteCardPngBlob, exportNoteAsPng } from '../utils/noteExtras';
 
@@ -92,8 +91,9 @@ export const OcrExtractModal: React.FC<{
       setErrorMsg(null);
       setStatusLabel('Preparando leitor de texto...');
 
-      let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
+      let worker: { recognize: (src: string) => Promise<{ data?: { text?: string } }>; terminate: () => Promise<unknown> } | null = null;
       try {
+        const { createWorker } = await import('tesseract.js');
         worker = await createWorker(ocrLang, undefined, {
           logger: (m) => {
             if (typeof m.progress === 'number') {

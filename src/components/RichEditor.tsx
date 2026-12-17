@@ -32,6 +32,7 @@ import {
   Copy,
   Download,
   Eraser,
+  ExternalLink,
   Eye,
   FileCode2,
   Film,
@@ -107,6 +108,7 @@ import {
   Type,
   Underline,
   Undo2,
+  Unlink,
   Unlock,
   Volume2,
   VolumeX,
@@ -180,11 +182,10 @@ import {
   NOTE_ICON_PRESETS,
   getNoteBgSurfaceClass,
   getNoteCoverTheme,
-} from './EditorToolsModals';
+} from '../utils/noteAppearance';
 import type { MiniMediaPlayerTarget } from './MediaAndImageToolsModal';
-import { ReminderQuickPopover } from './RemindersHubModal';
+import { PomodoroWidget } from './PomodoroWidget';
 import { NoteRichPreviews } from './RichBlocksViewer';
-import { PomodoroWidget } from './WorkspaceExtrasModals';
 
 const CompareNotesModal = lazy(() =>
   import('./EditorToolsModals').then((m) => ({ default: m.CompareNotesModal }))
@@ -209,6 +210,9 @@ const ShareNoteModal = lazy(() =>
 );
 const ImageQuickEditorModal = lazy(() =>
   import('./MediaAndImageToolsModal').then((m) => ({ default: m.ImageQuickEditorModal }))
+);
+const ReminderQuickPopover = lazy(() =>
+  import('./RemindersHubModal').then((m) => ({ default: m.ReminderQuickPopover }))
 );
 
 function formatGCalUtc(date: Date): string {
@@ -457,6 +461,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const activeTodoRowRef = useRef<HTMLElement | null>(null);
   const activeTableRef = useRef<HTMLTableElement | null>(null);
   const activeTableCellRef = useRef<HTMLTableCellElement | null>(null);
+  const activeAnchorRef = useRef<HTMLAnchorElement | null>(null);
   const hoveredPreRef = useRef<HTMLPreElement | null>(null);
   const speechRecRef = useRef<{ stop: () => void } | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -496,6 +501,12 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     rowCount: number;
     colCount: number;
   } | null>(null);
+  const [activeLinkPopover, setActiveLinkPopover] = useState<{
+    href: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const [linkCopiedNotice, setLinkCopiedNotice] = useState(false);
   const [currentBlockLabel, setCurrentBlockLabel] = useState('P');
   const [selectedImgWidth, setSelectedImgWidth] = useState<string | null>(null);
   const [activeTodoText, setActiveTodoText] = useState<string | null>(null);
@@ -923,8 +934,10 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         setSelectionStats(null);
         setSelectionBubble(null);
         setTableToolbarPos(null);
+        setActiveLinkPopover(null);
         activeTableRef.current = null;
         activeTableCellRef.current = null;
+        activeAnchorRef.current = null;
         return;
       }
       const anchor = sel.anchorNode;
@@ -932,8 +945,10 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         setSelectionStats(null);
         setSelectionBubble(null);
         setTableToolbarPos(null);
+        setActiveLinkPopover(null);
         activeTableRef.current = null;
         activeTableCellRef.current = null;
+        activeAnchorRef.current = null;
         activeTodoRowRef.current = null;
         setActiveTodoText(null);
         return;
@@ -973,6 +988,29 @@ export const RichEditor: React.FC<RichEditorProps> = ({
         activeTableRef.current = null;
         activeTableCellRef.current = null;
         setTableToolbarPos(null);
+      }
+
+      // Contextual floating toolbar when caret is inside an external link
+      const linkNode = anchorEl?.closest<HTMLAnchorElement>('a') ?? null;
+      const linkHref = (linkNode?.getAttribute('href') || '').trim();
+      const isExternalAnchor = Boolean(
+        canEdit &&
+          linkNode &&
+          el.contains(linkNode) &&
+          !linkNode.classList.contains('nv-attachment') &&
+          !linkNode.hasAttribute('data-note-id') &&
+          linkHref &&
+          !linkHref.startsWith('#')
+      );
+      if (isExternalAnchor && linkNode) {
+        activeAnchorRef.current = linkNode;
+        const aRect = linkNode.getBoundingClientRect();
+        const top = aRect.bottom + 8 < window.innerHeight - 52 ? aRect.bottom + 8 : Math.max(58, aRect.top - 44);
+        const left = Math.max(150, Math.min(window.innerWidth - 150, aRect.left + aRect.width / 2));
+        setActiveLinkPopover({ href: linkHref, top, left });
+      } else {
+        activeAnchorRef.current = null;
+        setActiveLinkPopover(null);
       }
 
       const blockEl = anchorEl?.closest('h1, h2, h3, blockquote, pre, p, li, div');
@@ -2978,6 +3016,70 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     }
   }
 
+  function tryAutoLinkBeforeCaret(appendTrailingSpace: boolean): boolean {
+    if (!canEdit) return false;
+    const sel = window.getSelection();
+    if (!sel || !sel.isCollapsed || !sel.rangeCount) return false;
+    const range = sel.getRangeAt(0);
+    if (range.startContainer.nodeType !== Node.TEXT_NODE) return false;
+    const textNode = range.startContainer as Text;
+    if (textNode.parentElement?.closest('a, pre, code')) return false;
+
+    const fullVal = textNode.nodeValue || '';
+    const fullBefore = fullVal.slice(0, range.startOffset);
+    const urlMatch = fullBefore.match(/(^|\s)((?:https?:\/\/|www\.)[^\s<>"{}|\\^`]+)$/i);
+    if (!urlMatch) return false;
+
+    let rawToken = urlMatch[2];
+    let trailingPunct = '';
+    while (/[.,;!?:\])]$/.test(rawToken)) {
+      if (rawToken.endsWith(')') && (rawToken.match(/\(/g)?.length || 0) >= (rawToken.match(/\)/g)?.length || 0)) {
+        break;
+      }
+      trailingPunct = rawToken.slice(-1) + trailingPunct;
+      rawToken = rawToken.slice(0, -1);
+    }
+    if (rawToken.length < 4) return false;
+
+    const hrefCandidate = /^www\./i.test(rawToken) ? `https://${rawToken}` : rawToken;
+    try {
+      const parsed = new URL(hrefCandidate);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+
+      const tokenStart = fullBefore.length - urlMatch[2].length;
+      const prefix = fullBefore.slice(0, tokenStart);
+      const suffix = fullVal.slice(range.startOffset);
+
+      const parent = textNode.parentNode;
+      if (!parent) return false;
+
+      const beforeNode = prefix ? document.createTextNode(prefix) : null;
+      const anchorNode = document.createElement('a');
+      anchorNode.href = parsed.href;
+      anchorNode.target = '_blank';
+      anchorNode.rel = 'noopener noreferrer';
+      anchorNode.textContent = rawToken;
+      const tailText = `${trailingPunct}${appendTrailingSpace ? '\u00A0' : ''}${suffix}`;
+      const afterNode = document.createTextNode(tailText);
+
+      if (beforeNode) parent.insertBefore(beforeNode, textNode);
+      parent.insertBefore(anchorNode, textNode);
+      parent.insertBefore(afterNode, textNode);
+      parent.removeChild(textNode);
+
+      const nextRange = document.createRange();
+      const cursorOffset = trailingPunct.length + (appendTrailingSpace ? 1 : 0);
+      nextRange.setStart(afterNode, cursorOffset);
+      nextRange.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(nextRange);
+      emitContentChange();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function handleEditorKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (typewriterAudio && canEdit && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       playTypewriterKeyClick();
@@ -3167,6 +3269,12 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             return;
           }
 
+          // Auto-link typed URLs (https://... or www....) on Space
+          if (tryAutoLinkBeforeCaret(true)) {
+            e.preventDefault();
+            return;
+          }
+
           const parentEl = textNode.parentElement;
           const blockEl = parentEl?.closest('p, div, h1, h2, h3, li');
           if (blockEl && !blockEl.classList.contains('nv-todo') && !blockEl.closest('pre, table')) {
@@ -3240,6 +3348,9 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     }
 
     if (e.key === 'Enter' && !e.shiftKey) {
+      if (canEdit) {
+        tryAutoLinkBeforeCaret(false);
+      }
       const sel = window.getSelection();
       if (!sel || !sel.rangeCount) return;
       const anchor = sel.anchorNode;
@@ -6325,20 +6436,22 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                       )}
 
                       {showQuickReminder && (
-                        <ReminderQuickPopover
-                          noteId={note.id}
-                          reminderAt={note.reminderAt}
-                          meta={reminderMeta ?? getNoteReminderMeta(note.id, note.recurrence)}
-                          allNotes={allNotes}
-                          onClose={() => setShowQuickReminder(false)}
-                          onApply={(reminderAt, nextMeta) => {
-                            if (onUpdateReminderMeta) {
-                              onUpdateReminderMeta(note.id, reminderAt, nextMeta);
-                            } else {
-                              onUpdateNote(note.id, { reminderAt });
-                            }
-                          }}
-                        />
+                        <Suspense fallback={null}>
+                          <ReminderQuickPopover
+                            noteId={note.id}
+                            reminderAt={note.reminderAt}
+                            meta={reminderMeta ?? getNoteReminderMeta(note.id, note.recurrence)}
+                            allNotes={allNotes}
+                            onClose={() => setShowQuickReminder(false)}
+                            onApply={(reminderAt, nextMeta) => {
+                              if (onUpdateReminderMeta) {
+                                onUpdateReminderMeta(note.id, reminderAt, nextMeta);
+                              } else {
+                                onUpdateNote(note.id, { reminderAt });
+                              }
+                            }}
+                          />
+                        </Suspense>
                       )}
                     </div>
                   )}
@@ -6970,6 +7083,65 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
           >
             <RemoveFormatting className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Floating Quick Bar when Caret is Inside an External Link (via Alt+Click or arrow keys) */}
+      {canEdit && activeLinkPopover && !selectionBubble && !isSealedEncryptedView && (
+        <div
+          style={{
+            top: `${activeLinkPopover.top}px`,
+            left: `${activeLinkPopover.left}px`,
+            transform: 'translateX(-50%)',
+          }}
+          className="fixed z-40 flex items-center gap-1 max-w-[92vw] px-2 py-1 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 shadow-xl text-[11px] print:hidden"
+        >
+          <span className="max-w-[180px] truncate font-mono text-slate-500 dark:text-slate-400 px-1">
+            {activeLinkPopover.href.replace(/^https?:\/\//i, '')}
+          </span>
+          <a
+            href={activeLinkPopover.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Abrir link em nova aba"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+          >
+            <ExternalLink className="w-3 h-3" />
+            <span>Abrir</span>
+          </a>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              void navigator.clipboard.writeText(activeLinkPopover.href).then(() => {
+                setLinkCopiedNotice(true);
+                setTimeout(() => setLinkCopiedNotice(false), 1500);
+              }).catch(() => {});
+            }}
+            title="Copiar URL"
+            className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <Copy className="w-3 h-3" />
+            <span>{linkCopiedNotice ? 'Copiado' : 'Copiar'}</span>
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              const anchorNode = activeAnchorRef.current;
+              if (!anchorNode || !anchorNode.parentNode) return;
+              const txt = document.createTextNode(anchorNode.textContent || activeLinkPopover.href);
+              anchorNode.parentNode.replaceChild(txt, anchorNode);
+              activeAnchorRef.current = null;
+              setActiveLinkPopover(null);
+              emitContentChange();
+            }}
+            title="Remover link (manter texto)"
+            className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+          >
+            <Unlink className="w-3 h-3" />
+            <span>Remover</span>
           </button>
         </div>
       )}
