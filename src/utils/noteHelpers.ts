@@ -29,6 +29,8 @@ function ensureSafeStyleHook() {
           SAFE_COLOR_RE.test(val)
         ) {
           safeRules.push(`${prop}: ${val.toLowerCase()}`);
+        } else if (prop === 'font-size' && /^\d+(\.\d+)?(pt|px)$/i.test(val)) {
+          safeRules.push(`font-size: ${val.toLowerCase()}`);
         }
       }
       if (safeRules.length > 0) {
@@ -45,18 +47,6 @@ function ensureSafeStyleHook() {
       }
     }
   });
-  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-    if (node.tagName === 'A') {
-      const href = (node.getAttribute('href') || '').trim();
-      const isInternalNote = node.hasAttribute('data-note-id') || href.startsWith('#nv-note:');
-      const isAttachment = node.classList.contains('nv-attachment') || node.hasAttribute('download');
-      const isDangerousScheme = /^(javascript|data|vbscript):/i.test(href);
-      if (!isInternalNote && !isAttachment && !isDangerousScheme && href && !href.startsWith('#')) {
-        node.setAttribute('target', '_blank');
-        node.setAttribute('rel', 'noopener noreferrer');
-      }
-    }
-  });
 }
 
 export function sanitizeHtml(dirty: string): string {
@@ -66,15 +56,15 @@ export function sanitizeHtml(dirty: string): string {
     ALLOWED_TAGS: [
       'h1', 'h2', 'h3', 'h4', 'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's',
       'strike', 'del', 'mark', 'sub', 'sup', 'ul', 'ol', 'li', 'blockquote',
-      'pre', 'code', 'hr', 'a', 'img', 'audio', 'video', 'source', 'div', 'span', 'input',
+      'pre', 'code', 'hr', 'a', 'img', 'audio', 'source', 'div', 'span', 'input',
       'details', 'summary', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
     ],
     ALLOWED_ATTR: [
       'href', 'target', 'rel', 'download', 'src', 'alt', 'class', 'type', 'checked', 'controls',
-      'playsinline', 'poster', 'data-checked', 'open', 'style', 'align', 'colspan', 'rowspan',
+      'data-checked', 'open', 'style', 'align', 'colspan', 'rowspan',
     ],
     ALLOWED_URI_REGEXP:
-      /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|#nv-note:|data:(?:image\/(?:png|jpeg|jpg|gif|webp)|audio\/(?:webm|ogg|mp4|mpeg|wav)|video\/(?:mp4|webm|ogg)|application\/(?:pdf|json|zip|msword|vnd\.oasis\.opendocument\.[a-z-]+|vnd\.[^\s;,]+|octet-stream)|text\/(?:plain|csv|markdown))|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
+      /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp):|#nv-note:|data:(?:image\/(?:png|jpeg|jpg|gif|webp)|audio\/(?:webm|ogg|mp4|mpeg|wav)|application\/(?:pdf|json|zip|msword|vnd\.[^\s;,]+|octet-stream)|text\/(?:plain|csv|markdown))|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
     ALLOW_DATA_ATTR: true,
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
     FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
@@ -133,7 +123,7 @@ export interface NoteHeadingItem {
 }
 
 export function extractNoteHeadings(html: string): NoteHeadingItem[] {
-  if (!html || !/<h[1-3]\b/i.test(html)) return [];
+  if (!html) return [];
   const parser = new DOMParser();
   const doc = parser.parseFromString(sanitizeHtml(html), 'text/html');
   const els = doc.querySelectorAll('h1, h2, h3');
