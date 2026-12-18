@@ -15,7 +15,7 @@ export const NOTE_TEMPLATES: NoteTemplate[] = [
     id: 'blank',
     label: 'Nota em branco',
     description: 'Página limpa para escrever livremente',
-    defaultTitle: 'Nova nota',
+    defaultTitle: '',
     tags: [],
     hasChecklist: false,
     contentHtml: '<p></p>',

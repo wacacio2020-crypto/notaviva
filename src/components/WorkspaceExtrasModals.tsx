@@ -1,52 +1,35 @@
 import {
   BarChart3,
-  Bell,
   BookOpen,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
-  Cloud,
   Copy,
   FilePlus2,
   Hash,
   Info,
-  Lock,
   NotebookPen,
   Palette,
+  Pause,
   Pin,
+  Play,
+  RotateCcw,
   Sparkles,
   Trash2,
   X,
-  Zap,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import type { Note, Notebook, VaultData } from '../types';
-import { computeVaultStats, hasPrivacyPin } from '../utils/noteExtras';
+import { computeVaultStats } from '../utils/noteExtras';
 import { formatShortDate } from '../utils/noteHelpers';
 import {
-  getReminderNotificationPermission,
-  type ReminderNotificationPermission,
-  requestReminderNotificationPermission,
-} from '../utils/notifications';
-import {
-  ACCENT_PALETTES,
-  AUTO_LOCK_OPTIONS,
-  type AccentColorId,
-  type AppThemeMode,
-  type AutoLockMinutes,
   type EditorFontFamily,
   type EditorLineHeight,
   loadScratchpad,
   saveScratchpad,
-  TRASH_AUTO_EMPTY_OPTIONS,
-  type TrashAutoEmptyDays,
   type UserPreferences,
 } from '../utils/userPrefs';
-import { getAppThemeById } from '../utils/themes';
-import {
-  getQuickReminderPresets,
-  parseNaturalReminderPtBr,
-} from '../utils/reminders';
+import { NOTAVIVA_THEMES } from '../utils/themes';
 
 const NOTEBOOK_COLORS = ['#16a34a', '#0284c7', '#d97706', '#dc2626', '#7c3aed', '#475569'];
 const NOTEBOOK_ICONS = ['', '📒', '💼', '🏠', '💡', '📚', '🎯', '✈️', '🧪', '🛒', '💰', '❤️'];
@@ -61,8 +44,7 @@ export const EditNotebookModal: React.FC<{
     color: string,
     icon: string,
     isPinned: boolean,
-    parentId?: string | null,
-    isPrivate?: boolean
+    parentId?: string | null
   ) => void;
   onDuplicate: (id: string) => void;
 }> = ({ notebook, allNotebooks = [], onClose, onSave, onDuplicate }) => {
@@ -70,7 +52,6 @@ export const EditNotebookModal: React.FC<{
   const [color, setColor] = useState(notebook?.color || '#16a34a');
   const [icon, setIcon] = useState(notebook?.icon || '');
   const [isPinned, setIsPinned] = useState(Boolean(notebook?.isPinned));
-  const [isPrivate, setIsPrivate] = useState(Boolean(notebook?.isPrivate));
   const [parentId, setParentId] = useState<string>(notebook?.parentId || '');
 
   useEffect(() => {
@@ -79,7 +60,6 @@ export const EditNotebookModal: React.FC<{
       setColor(notebook.color);
       setIcon(notebook.icon || '');
       setIsPinned(Boolean(notebook.isPinned));
-      setIsPrivate(Boolean(notebook.isPrivate));
       setParentId(notebook.parentId || '');
     }
   }, [notebook]);
@@ -113,8 +93,7 @@ export const EditNotebookModal: React.FC<{
       color,
       icon,
       isPinned,
-      parentId.trim() || null,
-      isPrivate
+      parentId.trim() || null
     );
     onClose();
   }
@@ -231,26 +210,6 @@ export const EditNotebookModal: React.FC<{
               checked={isPinned}
               onChange={(e) => setIsPinned(e.target.checked)}
               className="w-4 h-4 accent-emerald-600"
-            />
-          </label>
-
-          <label className="flex items-start justify-between gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 cursor-pointer">
-            <span className="flex items-start gap-2">
-              <Lock className="w-3.5 h-3.5 text-amber-600 mt-0.5 shrink-0" />
-              <span>
-                <span className="block font-medium text-slate-800 dark:text-slate-200">
-                  Caderno privado (oculto e protegido)
-                </span>
-                <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                  Oculta estas notas de “Todas as Notas” e exige PIN ao abrir o caderno.
-                </span>
-              </span>
-            </span>
-            <input
-              type="checkbox"
-              checked={isPrivate}
-              onChange={(e) => setIsPrivate(e.target.checked)}
-              className="w-4 h-4 mt-0.5 accent-emerald-600 shrink-0"
             />
           </label>
 
@@ -761,358 +720,13 @@ export const ScratchpadModal: React.FC<{
   );
 };
 
-export const QuickCaptureModal: React.FC<{
-  isOpen: boolean;
-  onClose: () => void;
-  notebooks: Notebook[];
-  defaultNotebookId: string;
-  activeNoteTitle?: string | null;
-  onSaveNewNote: (payload: {
-    title: string;
-    body: string;
-    tags: string[];
-    notebookId: string;
-    asChecklist: boolean;
-    openAfterSave: boolean;
-    reminderAt?: string | null;
-  }) => void;
-  onAppendToCurrentNote?: (payload: {
-    title: string;
-    body: string;
-    asChecklist: boolean;
-  }) => void;
-}> = ({
-  isOpen,
-  onClose,
-  notebooks,
-  defaultNotebookId,
-  activeNoteTitle,
-  onSaveNewNote,
-  onAppendToCurrentNote,
-}) => {
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
-  const [tagsRaw, setTagsRaw] = useState('');
-  const [targetNotebookId, setTargetNotebookId] = useState(defaultNotebookId);
-  const [targetMode, setTargetMode] = useState<'new' | 'append'>('new');
-  const [asChecklist, setAsChecklist] = useState(false);
-  const [quickReminderNlp, setQuickReminderNlp] = useState('');
-  const [quickReminderAt, setQuickReminderAt] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (isOpen) {
-      setTargetNotebookId(defaultNotebookId || notebooks[0]?.id || '');
-      if (!activeNoteTitle) {
-        setTargetMode('new');
-      }
-    }
-  }, [isOpen, defaultNotebookId, notebooks, activeNoteTitle]);
-
-  if (!isOpen) return null;
-
-  const canSubmit = Boolean(title.trim() || body.trim());
-  const quickPresets = getQuickReminderPresets().slice(0, 4);
-
-  function parsedTagsList(): string[] {
-    return Array.from(
-      new Set(
-        tagsRaw
-          .split(/[\s,]+/)
-          .map((t) => t.replace(/^#/, '').trim().toLowerCase())
-          .filter(Boolean)
-      )
-    ).slice(0, 10);
-  }
-
-  function resetAndClose() {
-    setTitle('');
-    setBody('');
-    setTagsRaw('');
-    setAsChecklist(false);
-    setQuickReminderNlp('');
-    setQuickReminderAt(null);
-    setTargetMode('new');
-    onClose();
-  }
-
-  function handleSave(openAfterSave: boolean) {
-    if (!canSubmit) return;
-    if (targetMode === 'append' && onAppendToCurrentNote) {
-      onAppendToCurrentNote({ title: title.trim(), body, asChecklist });
-      resetAndClose();
-      return;
-    }
-    const parsedNlp = !quickReminderAt && quickReminderNlp.trim()
-      ? parseNaturalReminderPtBr(quickReminderNlp)
-      : null;
-    onSaveNewNote({
-      title: title.trim(),
-      body,
-      tags: parsedTagsList(),
-      notebookId: targetNotebookId || defaultNotebookId || notebooks[0]?.id || '',
-      asChecklist,
-      openAfterSave,
-      reminderAt: quickReminderAt || parsedNlp?.localIso || null,
-    });
-    resetAndClose();
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Captura Rápida"
-        className="w-full max-w-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden"
-      >
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
-          <div className="flex items-center gap-2 font-display font-bold text-sm text-slate-900 dark:text-white">
-            <Zap className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Captura Rápida</span>
-            <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono text-[10px] text-slate-500">
-              Alt+N
-            </kbd>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar"
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-800 dark:hover:text-white"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleSave(false);
-          }}
-          className="p-5 space-y-3 text-xs"
-        >
-          {activeNoteTitle && onAppendToCurrentNote && (
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-slate-100 dark:bg-slate-900">
-              <button
-                type="button"
-                onClick={() => setTargetMode('new')}
-                className={`py-1.5 px-2.5 rounded-md font-semibold transition-colors ${
-                  targetMode === 'new'
-                    ? 'bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                Nova nota sem sair daqui
-              </button>
-              <button
-                type="button"
-                onClick={() => setTargetMode('append')}
-                className={`py-1.5 px-2.5 rounded-md font-semibold truncate transition-colors ${
-                  targetMode === 'append'
-                    ? 'bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                Anexar em: {activeNoteTitle.trim() || 'Nota atual'}
-              </button>
-            </div>
-          )}
-
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Título curto (opcional)..."
-            autoFocus
-            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-sm font-medium focus:outline-none focus:border-emerald-600"
-          />
-
-          <textarea
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && canSubmit) {
-                e.preventDefault();
-                handleSave(false);
-              }
-            }}
-            rows={5}
-            placeholder="Escreva uma ideia, link, lembrete ou lista de tarefas (Ctrl+Enter para salvar rápido)..."
-            className="w-full p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:border-emerald-600 resize-y"
-          />
-
-          <div className="flex flex-wrap items-center gap-2">
-            {targetMode === 'new' && (
-              <select
-                value={targetNotebookId}
-                onChange={(e) => setTargetNotebookId(e.target.value)}
-                aria-label="Caderno de destino"
-                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
-              >
-                {notebooks.map((nb) => (
-                  <option key={nb.id} value={nb.id}>
-                    {nb.icon ? `${nb.icon} ` : ''}
-                    {nb.name}
-                    {nb.isPrivate ? ' (Privado)' : ''}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {targetMode === 'new' && (
-              <input
-                type="text"
-                value={tagsRaw}
-                onChange={(e) => setTagsRaw(e.target.value)}
-                placeholder="#tags (ex: ideia trabalho)"
-                className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
-              />
-            )}
-
-            <label className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={asChecklist}
-                onChange={(e) => setAsChecklist(e.target.checked)}
-                className="w-3.5 h-3.5 accent-emerald-600"
-              />
-              <span>Transformar linhas em checklist</span>
-            </label>
-          </div>
-
-          {targetMode === 'new' && (
-            <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-1">
-                <Bell className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                <span className="font-medium text-slate-700 dark:text-slate-300 mr-1">Lembrete rápido:</span>
-                {quickPresets.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      setQuickReminderAt(quickReminderAt === p.localIso ? null : p.localIso);
-                      setQuickReminderNlp('');
-                    }}
-                    className={`px-2 py-0.5 rounded border text-[11px] font-medium whitespace-nowrap ${
-                      quickReminderAt === p.localIso
-                        ? 'border-amber-500 bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
-                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-                {quickReminderAt && (
-                  <button
-                    type="button"
-                    onClick={() => setQuickReminderAt(null)}
-                    className="ml-auto text-[11px] text-slate-400 hover:text-red-600"
-                  >
-                    Limpar
-                  </button>
-                )}
-              </div>
-              <input
-                type="text"
-                value={quickReminderNlp}
-                onChange={(e) => {
-                  setQuickReminderNlp(e.target.value);
-                  if (e.target.value.trim()) {
-                    const m = parseNaturalReminderPtBr(e.target.value);
-                    if (m) setQuickReminderAt(m.localIso);
-                  }
-                }}
-                placeholder="Ou digite: 'amanhã 14h', 'em 45min', 'segunda 9h'..."
-                className="w-full px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
-              />
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <button
-              type="button"
-              onClick={resetAndClose}
-              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900"
-            >
-              Cancelar
-            </button>
-            <div className="flex items-center gap-2">
-              {targetMode === 'new' && (
-                <button
-                  type="button"
-                  disabled={!canSubmit}
-                  onClick={() => handleSave(true)}
-                  className="px-3 py-1.5 rounded-lg border border-emerald-600 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 disabled:opacity-45 font-semibold"
-                >
-                  Salvar e abrir
-                </button>
-              )}
-              <button
-                type="submit"
-                disabled={!canSubmit}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 text-white font-semibold"
-              >
-                <Zap className="w-3.5 h-3.5" />
-                <span>{targetMode === 'append' ? 'Anexar agora' : 'Salvar sem sair daqui'}</span>
-              </button>
-            </div>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-};
-
 export const AppearanceAndPrintModal: React.FC<{
   isOpen: boolean;
   onClose: () => void;
   prefs: UserPreferences;
   onUpdatePrefs: (patch: Partial<UserPreferences>) => void;
-  onOpenPinConfig?: () => void;
-  onOpenThemePicker?: () => void;
-  cloudSynced?: boolean;
-}> = ({
-  isOpen,
-  onClose,
-  prefs,
-  onUpdatePrefs,
-  onOpenPinConfig,
-  onOpenThemePicker,
-  cloudSynced = false,
-}) => {
-  const [notifPermission, setNotifPermission] = useState<ReminderNotificationPermission>(() =>
-    getReminderNotificationPermission()
-  );
-  const [notifBusy, setNotifBusy] = useState(false);
-
-  useEffect(() => {
-    if (isOpen) {
-      setNotifPermission(getReminderNotificationPermission());
-    }
-  }, [isOpen]);
-
+}> = ({ isOpen, onClose, prefs, onUpdatePrefs }) => {
   if (!isOpen) return null;
-
-  const pinReady = hasPrivacyPin();
-
-  async function handleEnableNotifications() {
-    setNotifBusy(true);
-    try {
-      const next = await requestReminderNotificationPermission();
-      setNotifPermission(next);
-      if (next === 'granted') {
-        onUpdatePrefs({ notificationsEnabled: true });
-      }
-    } finally {
-      setNotifBusy(false);
-    }
-  }
-
-  const themes: Array<{ id: AppThemeMode; label: string }> = [
-    { id: 'dark', label: 'Escuro' },
-    { id: 'light', label: 'Claro' },
-    { id: 'sepia', label: 'Sépia' },
-    { id: 'contrast', label: 'Alto Contraste' },
-  ];
 
   const fonts: Array<{ id: EditorFontFamily; label: string }> = [
     { id: 'sans', label: 'Moderna (Sans)' },
@@ -1131,12 +745,12 @@ export const AppearanceAndPrintModal: React.FC<{
       <div
         role="dialog"
         aria-modal="true"
-        className="w-full max-w-md bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+        className="w-full max-w-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 shrink-0">
           <div className="flex items-center gap-2 font-display font-bold text-sm text-slate-900 dark:text-white">
             <Palette className="w-4 h-4 text-emerald-600" />
-            <span>Configurações, Aparência & Segurança</span>
+            <span>Aparência, Leitura & Impressão</span>
           </div>
           <button
             type="button"
@@ -1149,236 +763,74 @@ export const AppearanceAndPrintModal: React.FC<{
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4 text-xs">
-          {cloudSynced && (
-            <div className="px-3 py-2 rounded-lg bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/70 flex items-center gap-2 text-[11px] text-emerald-800 dark:text-emerald-300 font-medium">
-              <Cloud className="w-3.5 h-3.5 shrink-0" />
-              <span>Preferências sincronizadas automaticamente entre Web e Android na sua conta.</span>
-            </div>
-          )}
-
-          <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
-                <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Segurança & Bloqueio por Inatividade</span>
-              </div>
-              {onOpenPinConfig && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenPinConfig();
-                  }}
-                  className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline shrink-0"
-                >
-                  {pinReady ? 'Gerenciar PIN' : 'Criar PIN'}
-                </button>
-              )}
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-slate-600 dark:text-slate-300">
-                Tempo sem uso para trancar:
-              </span>
-              <select
-                value={prefs.autoLockMinutes}
-                onChange={(e) =>
-                  onUpdatePrefs({
-                    autoLockMinutes: Number(e.target.value) as AutoLockMinutes,
-                  })
-                }
-                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100"
-              >
-                {AUTO_LOCK_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <label className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/80 dark:border-slate-800 cursor-pointer">
-              <span className="text-slate-700 dark:text-slate-300">
-                Ocultar notas ao minimizar ou trocar de janela
-              </span>
-              <input
-                type="checkbox"
-                checked={prefs.autoPrivacyCurtain}
-                onChange={(e) => onUpdatePrefs({ autoPrivacyCurtain: e.target.checked })}
-                className="w-4 h-4 accent-emerald-600 shrink-0"
-              />
-            </label>
-            <div className="flex items-center justify-between gap-3 pt-1 border-t border-slate-200/80 dark:border-slate-800">
-              <span className="text-slate-600 dark:text-slate-300">
-                Limpeza automática da Lixeira:
-              </span>
-              <select
-                value={prefs.trashAutoEmptyDays}
-                onChange={(e) =>
-                  onUpdatePrefs({
-                    trashAutoEmptyDays: Number(e.target.value) as TrashAutoEmptyDays,
-                  })
-                }
-                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100"
-              >
-                {TRASH_AUTO_EMPTY_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <label className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/80 dark:border-slate-800 cursor-pointer">
-              <span className="text-slate-700 dark:text-slate-300">
-                Exigir PIN para abrir ou esvaziar a Lixeira
-              </span>
-              <input
-                type="checkbox"
-                checked={prefs.protectTrashWithPin}
-                onChange={(e) => onUpdatePrefs({ protectTrashWithPin: e.target.checked })}
-                className="w-4 h-4 accent-emerald-600 shrink-0"
-              />
-            </label>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {pinReady
-                ? prefs.autoLockMinutes > 0
-                  ? `Ativo: seu caderno será bloqueado automaticamente após ${prefs.autoLockMinutes} min de inatividade (inclusive ao minimizar ou suspender a tela).`
-                  : 'Bloqueio por inatividade desativado no momento.'
-                : 'Crie um PIN de entrada para que o bloqueio automático proteja suas notas.'}
-            </p>
-          </div>
-
-          <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
-                <Bell className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span>Notificações de Lembretes</span>
-              </div>
-              {notifPermission === 'granted' && (
-                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                  Permitidas
-                </span>
-              )}
-            </div>
-            {notifPermission === 'unsupported' ? (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Este navegador não suporta notificações do sistema; os avisos aparecerão dentro do NotaViva.
-              </p>
-            ) : notifPermission === 'denied' ? (
-              <p className="text-[11px] text-amber-700 dark:text-amber-400">
-                As notificações foram bloqueadas no navegador/aparelho. Libere a permissão nas configurações do site para receber alertas fora da aba.
-              </p>
-            ) : notifPermission === 'default' ? (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-slate-600 dark:text-slate-300">
-                  Receba alertas no celular e computador quando um lembrete vencer.
-                </span>
-                <button
-                  type="button"
-                  disabled={notifBusy}
-                  onClick={() => void handleEnableNotifications()}
-                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold shrink-0"
-                >
-                  {notifBusy ? 'Ativando...' : 'Ativar alertas'}
-                </button>
-              </div>
-            ) : (
-              <label className="flex items-center justify-between gap-2 cursor-pointer">
-                <span className="text-slate-700 dark:text-slate-300">
-                  Enviar notificação do aparelho nos horários programados
-                </span>
-                <input
-                  type="checkbox"
-                  checked={prefs.notificationsEnabled}
-                  onChange={(e) => onUpdatePrefs({ notificationsEnabled: e.target.checked })}
-                  className="w-4 h-4 accent-emerald-600 shrink-0"
-                />
-              </label>
-            )}
-          </div>
           <div>
-            <div className="flex items-center justify-between gap-2 mb-1.5">
-              <div className="font-semibold text-slate-700 dark:text-slate-200">Tema visual</div>
-              {onOpenThemePicker && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenThemePicker();
-                  }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors"
-                >
-                  <Palette className="w-3.5 h-3.5" />
-                  <span>Escolher entre 50 temas</span>
-                </button>
-              )}
+            <div className="flex items-baseline justify-between gap-2 mb-1.5">
+              <div className="font-semibold text-slate-700 dark:text-slate-200">
+                Tema visual — 50 temas harmoniosos
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {NOTAVIVA_THEMES.find((t) => t.id === prefs.themeId)?.name || 'Escuro Verde'}
+              </div>
             </div>
-            {prefs.colorTheme && (() => {
-              const activeCurated = getAppThemeById(prefs.colorTheme);
-              if (!activeCurated) return null;
-              return (
-                <div className="mb-2 px-3 py-2 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/40 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="font-semibold text-emerald-800 dark:text-emerald-300 truncate">
-                      Tema harmonioso ativo: {activeCurated.name}
-                    </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                      {activeCurated.subtitle}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onUpdatePrefs({ colorTheme: null })}
-                    className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:underline shrink-0"
-                  >
-                    Usar padrão
-                  </button>
-                </div>
-              );
-            })()}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-              {themes.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => onUpdatePrefs({ themeMode: t.id, colorTheme: null })}
-                  className={`py-2 px-2 rounded-lg border font-medium transition-colors ${
-                    !prefs.colorTheme && prefs.themeMode === t.id
-                      ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div className="font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-              Cor de destaque dos links e checklists
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {(Object.keys(ACCENT_PALETTES) as AccentColorId[]).map((id) => {
-                const pal = ACCENT_PALETTES[id];
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 max-h-[46vh] overflow-y-auto pr-1 pb-1">
+              {NOTAVIVA_THEMES.map((theme) => {
+                const selected = prefs.themeId === theme.id;
                 return (
                   <button
-                    key={id}
+                    key={theme.id}
                     type="button"
-                    onClick={() => onUpdatePrefs({ accentColor: id })}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-medium ${
-                      prefs.accentColor === id
-                        ? 'border-slate-900 dark:border-white bg-slate-100 dark:bg-slate-800'
-                        : 'border-slate-200 dark:border-slate-800'
-                    }`}
+                    aria-pressed={selected}
+                    onClick={() =>
+                      onUpdatePrefs({
+                        themeId: theme.id,
+                        themeMode:
+                          theme.id === 'sepia-papel'
+                            ? 'sepia'
+                            : theme.id === 'alto-contraste'
+                            ? 'contrast'
+                            : theme.mode,
+                      })
+                    }
+                    className="text-left rounded-xl border-2 overflow-hidden transition-transform hover:-translate-y-0.5"
+                    style={{
+                      borderColor: selected ? theme.accent : theme.line,
+                      backgroundColor: theme.paper,
+                      color: theme.text,
+                    }}
                   >
-                    <span
-                      className="w-3 h-3 rounded-full"
-                      style={{ backgroundColor: pal.hex }}
-                    />
-                    <span>{pal.label}</span>
+                    <span className="flex h-14" aria-hidden="true">
+                      <span className="w-1/4 p-1.5 space-y-1" style={{ backgroundColor: theme.side }}>
+                        <span className="block h-1.5 rounded" style={{ backgroundColor: theme.sideText }} />
+                        <span className="block h-1.5 w-2/3 rounded" style={{ backgroundColor: theme.sideMuted }} />
+                        <span className="block h-3 rounded" style={{ backgroundColor: theme.accent }} />
+                      </span>
+                      <span className="w-1/4 p-1.5 space-y-1" style={{ backgroundColor: theme.list }}>
+                        <span className="block h-3 rounded" style={{ backgroundColor: theme.card }} />
+                        <span className="block h-3 rounded" style={{ backgroundColor: theme.accentSoft }} />
+                      </span>
+                      <span className="flex-1 p-1.5 space-y-1" style={{ backgroundColor: theme.paper }}>
+                        <span className="block h-2 w-3/4 rounded" style={{ backgroundColor: theme.text }} />
+                        <span className="block h-1.5 rounded" style={{ backgroundColor: theme.muted }} />
+                        <span className="block h-1.5 w-5/6 rounded" style={{ backgroundColor: theme.muted }} />
+                        <span
+                          className="inline-block px-1 rounded text-[8px] font-bold"
+                          style={{ backgroundColor: theme.tagBg, color: theme.tagText }}
+                        >
+                          etiqueta
+                        </span>
+                      </span>
+                    </span>
+                    <span className="flex items-center justify-between gap-1 px-2 py-1.5">
+                      <span className="font-semibold truncate">{theme.name}</span>
+                      <span style={{ color: theme.muted }}>{theme.mode === 'dark' ? 'escuro' : 'claro'}</span>
+                    </span>
                   </button>
                 );
               })}
             </div>
+            <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              Cada tema muda o aplicativo inteiro — lateral, lista, nota, botões, avisos e tela de bloqueio.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1442,15 +894,6 @@ export const AppearanceAndPrintModal: React.FC<{
                   })
                 }
                 className="w-4 h-4 mt-0.5 accent-emerald-600 shrink-0"
-              />
-            </label>
-            <label className="flex items-center justify-between gap-2 cursor-pointer">
-              <span>Barra de formatação compacta</span>
-              <input
-                type="checkbox"
-                checked={prefs.compactToolbar}
-                onChange={(e) => onUpdatePrefs({ compactToolbar: e.target.checked })}
-                className="w-4 h-4 accent-emerald-600"
               />
             </label>
             <label className="flex items-center justify-between gap-2 cursor-pointer">
@@ -1566,3 +1009,67 @@ export const WhatsNewModal: React.FC<{
   );
 };
 
+export const PomodoroWidget: React.FC = () => {
+  const [mode, setMode] = useState<'work' | 'break'>('work');
+  const [secondsLeft, setSecondsLeft] = useState(25 * 60);
+  const [running, setRunning] = useState(false);
+
+  useEffect(() => {
+    if (!running) return;
+    const id = setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          const nextMode = mode === 'work' ? 'break' : 'work';
+          setMode(nextMode);
+          setRunning(false);
+          return nextMode === 'work' ? 25 * 60 : 5 * 60;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [running, mode]);
+
+  const mins = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
+  const secs = String(secondsLeft % 60).padStart(2, '0');
+
+  return (
+    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs">
+      <button
+        type="button"
+        onClick={() => {
+          const next = mode === 'work' ? 'break' : 'work';
+          setMode(next);
+          setRunning(false);
+          setSecondsLeft(next === 'work' ? 25 * 60 : 5 * 60);
+        }}
+        title="Alternar Foco (25m) / Pausa (5m)"
+        className="font-semibold text-emerald-700 dark:text-emerald-400"
+      >
+        {mode === 'work' ? 'Foco' : 'Pausa'}
+      </button>
+      <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-white">
+        {mins}:{secs}
+      </span>
+      <button
+        type="button"
+        onClick={() => setRunning((r) => !r)}
+        title={running ? 'Pausar cronômetro' : 'Iniciar cronômetro'}
+        className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+      >
+        {running ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setRunning(false);
+          setSecondsLeft(mode === 'work' ? 25 * 60 : 5 * 60);
+        }}
+        title="Reiniciar cronômetro"
+        className="p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-500"
+      >
+        <RotateCcw className="w-3 h-3" />
+      </button>
+    </div>
+  );
+};

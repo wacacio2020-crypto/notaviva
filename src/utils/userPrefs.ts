@@ -7,40 +7,17 @@ export type EditorFontFamily = 'sans' | 'serif' | 'mono';
 export type EditorLineHeight = 'compact' | 'normal' | 'relaxed';
 export type ListDensity = 'detailed' | 'compact';
 export type ListViewLayout = 'list' | 'grid' | 'kanban';
-export type AutoLockMinutes = 0 | 1 | 2 | 5 | 10 | 15 | 30 | 60;
-export type TrashAutoEmptyDays = 0 | 7 | 15 | 30;
-
-export const AUTO_LOCK_OPTIONS: Array<{ value: AutoLockMinutes; label: string }> = [
-  { value: 0, label: 'Desativado' },
-  { value: 1, label: 'Após 1 minuto' },
-  { value: 2, label: 'Após 2 minutos' },
-  { value: 5, label: 'Após 5 minutos' },
-  { value: 10, label: 'Após 10 minutos' },
-  { value: 15, label: 'Após 15 minutos' },
-  { value: 30, label: 'Após 30 minutos' },
-  { value: 60, label: 'Após 1 hora' },
-];
-
-export const TRASH_AUTO_EMPTY_OPTIONS: Array<{ value: TrashAutoEmptyDays; label: string }> = [
-  { value: 0, label: 'Desativada (manual)' },
-  { value: 7, label: 'Após 7 dias' },
-  { value: 15, label: 'Após 15 dias' },
-  { value: 30, label: 'Após 30 dias' },
-];
 
 export interface UserPreferences {
+  themeId: string;
   themeMode: AppThemeMode;
   accentColor: AccentColorId;
-  colorTheme: string | null;
   listDensity: ListDensity;
   privacyBlur: boolean;
-  autoPrivacyCurtain: boolean;
   viewLayout: ListViewLayout;
   simpleMode: boolean;
   compactToolbar: boolean;
-  autoLockMinutes: AutoLockMinutes;
-  trashAutoEmptyDays: TrashAutoEmptyDays;
-  protectTrashWithPin: boolean;
+  autoLockMinutes: 0 | 5 | 15 | 30;
   sidebarWidth: number;
   listWidth: number;
   editorFontFamily: EditorFontFamily;
@@ -49,33 +26,6 @@ export interface UserPreferences {
   typewriterScroll: boolean;
   printIncludeMeta: boolean;
   printHideDoneChecklist: boolean;
-  notificationsEnabled: boolean;
-}
-
-export type SyncedUserPreferences = Omit<UserPreferences, 'sidebarWidth' | 'listWidth'>;
-
-export function extractSyncedPreferences(prefs: UserPreferences): SyncedUserPreferences {
-  return {
-    themeMode: prefs.themeMode,
-    accentColor: prefs.accentColor,
-    colorTheme: prefs.colorTheme ?? null,
-    listDensity: prefs.listDensity,
-    privacyBlur: prefs.privacyBlur,
-    autoPrivacyCurtain: prefs.autoPrivacyCurtain,
-    viewLayout: prefs.viewLayout,
-    simpleMode: prefs.simpleMode,
-    compactToolbar: prefs.compactToolbar,
-    autoLockMinutes: prefs.autoLockMinutes,
-    trashAutoEmptyDays: prefs.trashAutoEmptyDays,
-    protectTrashWithPin: prefs.protectTrashWithPin,
-    editorFontFamily: prefs.editorFontFamily,
-    editorLineHeight: prefs.editorLineHeight,
-    spellcheck: prefs.spellcheck,
-    typewriterScroll: prefs.typewriterScroll,
-    printIncludeMeta: prefs.printIncludeMeta,
-    printHideDoneChecklist: prefs.printHideDoneChecklist,
-    notificationsEnabled: prefs.notificationsEnabled,
-  };
 }
 
 export interface LastSessionState {
@@ -85,25 +35,21 @@ export interface LastSessionState {
 }
 
 const PREFS_KEY = 'notaviva_prefs_v2';
-const AUTOLOCK_DEFAULT_MIGRATED_KEY = 'notaviva_autolock_v1';
 const SESSION_KEY = 'notaviva_last_session_v1';
 const RECENT_KEY = 'notaviva_recent_notes_v1';
 const SCRATCHPAD_KEY = 'notaviva_scratchpad_v1';
 const CUSTOM_TEMPLATES_KEY = 'notaviva_custom_templates_v1';
 
 export const DEFAULT_PREFS: UserPreferences = {
+  themeId: 'escuro-verde',
   themeMode: 'dark',
   accentColor: 'emerald',
-  colorTheme: null,
   listDensity: 'detailed',
   privacyBlur: false,
-  autoPrivacyCurtain: true,
   viewLayout: 'list',
   simpleMode: false,
   compactToolbar: false,
-  autoLockMinutes: 5,
-  trashAutoEmptyDays: 0,
-  protectTrashWithPin: false,
+  autoLockMinutes: 0,
   sidebarWidth: 256,
   listWidth: 336,
   editorFontFamily: 'sans',
@@ -112,7 +58,6 @@ export const DEFAULT_PREFS: UserPreferences = {
   typewriterScroll: false,
   printIncludeMeta: true,
   printHideDoneChecklist: false,
-  notificationsEnabled: true,
 };
 
 export const ACCENT_PALETTES: Record<
@@ -132,19 +77,21 @@ export function loadUserPreferences(): UserPreferences {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<UserPreferences>;
       const merged = { ...DEFAULT_PREFS, ...parsed };
-      if (localStorage.getItem(AUTOLOCK_DEFAULT_MIGRATED_KEY) !== '1') {
-        localStorage.setItem(AUTOLOCK_DEFAULT_MIGRATED_KEY, '1');
-        if (!parsed.autoLockMinutes) {
-          merged.autoLockMinutes = 5;
-          saveUserPreferences(merged);
-        }
+      if (!parsed.themeId) {
+        // Migração dos 4 temas + 5 cores antigos para a grade de 50 temas.
+        if (parsed.themeMode === 'sepia') merged.themeId = 'sepia-papel';
+        else if (parsed.themeMode === 'contrast') merged.themeId = 'alto-contraste';
+        else if (parsed.accentColor === 'blue') merged.themeId = parsed.themeMode === 'light' ? 'ceu-azul' : 'marinho';
+        else if (parsed.accentColor === 'violet') merged.themeId = parsed.themeMode === 'light' ? 'lavanda' : 'violeta';
+        else if (parsed.accentColor === 'amber') merged.themeId = parsed.themeMode === 'light' ? 'ambar' : 'cafe';
+        else if (parsed.accentColor === 'slate') merged.themeId = parsed.themeMode === 'light' ? 'prata' : 'grafite';
+        else merged.themeId = parsed.themeMode === 'light' ? 'claro-quente' : 'escuro-verde';
       }
       return merged;
     }
-    localStorage.setItem(AUTOLOCK_DEFAULT_MIGRATED_KEY, '1');
     const legacyTheme = localStorage.getItem('notaviva_theme_v1');
     if (legacyTheme === 'light') {
-      return { ...DEFAULT_PREFS, themeMode: 'light' };
+      return { ...DEFAULT_PREFS, themeId: 'claro-quente', themeMode: 'light' };
     }
     return DEFAULT_PREFS;
   } catch {
@@ -246,16 +193,6 @@ export function saveCustomTemplate(tpl: CustomUserTemplate): CustomUserTemplate[
 
 export function deleteCustomTemplate(id: string): CustomUserTemplate[] {
   const next = loadCustomTemplates().filter((t) => t.id !== id);
-  try {
-    localStorage.setItem(CUSTOM_TEMPLATES_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage errors
-  }
-  return next;
-}
-
-export function replaceCustomTemplates(items: CustomUserTemplate[]): CustomUserTemplate[] {
-  const next = items.slice(0, 15);
   try {
     localStorage.setItem(CUSTOM_TEMPLATES_KEY, JSON.stringify(next));
   } catch {

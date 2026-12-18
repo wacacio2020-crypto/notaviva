@@ -430,16 +430,16 @@ export function createDefaultLocalVault(): VaultData {
       {
         id: 'note-boas-vindas',
         notebookId: 'nb-pessoal',
-        title: 'Bem-vindo ao NotaViva (Web + Firestore + Desktop)',
+        title: 'Bem-vindo ao NotaViva',
         contentHtml:
           '<h2>Suas anotações sincronizadas na nuvem e offline</h2>' +
-          '<p>Entre com sua conta Google na barra lateral para salvar e sincronizar seus cadernos automaticamente no <strong>Cloud Firestore</strong>.</p>' +
+          '<p>Depois de desbloquear, conecte sua conta Google dentro do aplicativo para sincronizar seus cadernos na nuvem.</p>' +
           '<div class="nv-todo" data-checked="true"><input type="checkbox" checked /> <span class="nv-todo-text">Criar cadernos e notas ricas com checklists</span></div>' +
           '<div class="nv-todo" data-checked="false"><input type="checkbox" /> <span class="nv-todo-text">Conectar sua conta Google para sincronização no Firestore</span></div>' +
-          '<div class="nv-todo" data-checked="false"><input type="checkbox" /> <span class="nv-todo-text">Publicar o build estático (dist/) no Netlify</span></div>',
+          '<div class="nv-todo" data-checked="false"><input type="checkbox" /> <span class="nv-todo-text">Ligar a Ponte entre cadernos, se quiser as mesmas notas nos outros cadernos</span></div>',
         contentText:
           'Suas anotações sincronizadas na nuvem e offline. Entre com sua conta Google na barra lateral para salvar no Cloud Firestore.',
-        tags: ['guia', 'firestore', 'netlify'],
+        tags: ['guia'],
         isFavorite: true,
         isPinned: true,
         isTrashed: false,

@@ -69,6 +69,8 @@ import {
   updateFirestoreNotebook,
 } from './services/firestoreVault';
 import { Ponte } from './ponte';
+import { applyNotaVivaTheme, getNotaVivaTheme } from './utils/themes';
+import { APP_VERSION } from './version';
 import type { ActiveView, Note, Notebook, NotePriority, SortOption, VaultData } from './types';
 import {
   clearBiometricNotePassword,
@@ -123,7 +125,6 @@ import {
   type NoteTemplateId,
 } from './utils/noteTemplates';
 import {
-  ACCENT_PALETTES,
   type CustomUserTemplate,
   deleteCustomTemplate,
   deleteSavedSearch,
@@ -248,6 +249,8 @@ export default function App() {
   const [cloudPinCheckedForUid, setCloudPinCheckedForUid] = useState<string | null>(null);
   const [hasCloudPin, setHasCloudPin] = useState(false);
   const [pinRecoveryVerified, setPinRecoveryVerified] = useState(false);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const notifiedReminderKeysRef = useRef<Set<string>>(new Set());
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const pendingSaveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
@@ -452,23 +455,18 @@ export default function App() {
     Ponte.notifyVaultChanged();
   }, [vault]);
 
-  // Apply themeMode & custom accent palette to <html>
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.remove('dark', 'theme-sepia', 'theme-contrast');
-    if (prefs.themeMode === 'dark') {
-      root.classList.add('dark');
-    } else if (prefs.themeMode === 'sepia') {
-      root.classList.add('theme-sepia');
-    } else if (prefs.themeMode === 'contrast') {
-      root.classList.add('theme-contrast');
-    }
+  const activeTheme = getNotaVivaTheme(prefs.themeId);
 
-    const palette = ACCENT_PALETTES[prefs.accentColor] || ACCENT_PALETTES.emerald;
-    root.style.setProperty('--nv-accent', palette.hex);
-    root.style.setProperty('--nv-accent-hover', palette.hoverHex);
-    root.style.setProperty('--nv-accent-soft', palette.softBg);
-  }, [prefs.themeMode, prefs.accentColor]);
+  // Aplica a paleta inteira do tema ativo (50 temas harmoniosos).
+  useEffect(() => {
+    applyNotaVivaTheme(activeTheme);
+  }, [activeTheme]);
+
+  useEffect(() => {
+    const onUpdate = () => setUpdateAvailable(true);
+    window.addEventListener('notaviva:update-available', onUpdate);
+    return () => window.removeEventListener('notaviva:update-available', onUpdate);
+  }, []);
 
   // Persist last active session (view, note, sort)
   useEffect(() => {
@@ -2512,6 +2510,51 @@ export default function App() {
       .sort((a, b) => (a.reminderAt || '').localeCompare(b.reminderAt || ''));
   }, [vault.notes, nowTick, dismissedReminderKeys]);
 
+  // Lembrete vencido também avisa pelo navegador (uma vez por lembrete).
+  // Com o aplicativo bloqueado, a notificação é genérica, sem título/texto.
+  useEffect(() => {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    for (const note of dueReminders) {
+      if (!note.reminderAt) continue;
+      const key = `${note.id}:${note.reminderAt}`;
+      let already = notifiedReminderKeysRef.current.has(key);
+      try {
+        const stored = JSON.parse(localStorage.getItem('notaviva_notified_reminders_v1') || '[]') as string[];
+        already = already || stored.includes(key);
+        if (!already) {
+          localStorage.setItem(
+            'notaviva_notified_reminders_v1',
+            JSON.stringify([...stored, key].slice(-80))
+          );
+        }
+      } catch {
+        // Sem armazenamento, a memória da sessão ainda evita repetir.
+      }
+      if (already) continue;
+      notifiedReminderKeysRef.current.add(key);
+      try {
+        const notification = new Notification(
+          isPinLocked ? '⏰ Você tem um lembrete' : `⏰ ${note.title.trim() || 'Lembrete do NotaViva'}`,
+          {
+            body: isPinLocked
+              ? 'Desbloqueie o NotaViva para ver.'
+              : 'Toque para abrir a nota no NotaViva.',
+            tag: `notaviva-reminder-${key}`,
+          }
+        );
+        notification.onclick = () => {
+          window.focus();
+          if (!isPinLocked) handleSelectInternalNote(note.id);
+          notification.close();
+        };
+      } catch {
+        // A faixa interna do lembrete continua visível.
+      }
+    }
+    // handleSelectInternalNote é estável o bastante para este aviso.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dueReminders, isPinLocked]);
+
   function handleSnoozeReminder(note: Note) {
     const next = new Date(Date.now() + 60 * 60 * 1000);
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -2621,9 +2664,14 @@ export default function App() {
       },
       {
         id: 'toggle-theme',
-        label: prefs.themeMode === 'dark' ? 'Mudar para Tema Claro' : 'Mudar para Tema Escuro',
+        label: activeTheme.mode === 'dark' ? 'Mudar para Tema Claro' : 'Mudar para Tema Escuro',
         hint: 'Aparência',
-        run: () => updatePrefs({ themeMode: prefs.themeMode === 'dark' ? 'light' : 'dark' }),
+        run: () =>
+          updatePrefs(
+            activeTheme.mode === 'dark'
+              ? { themeId: 'claro-quente', themeMode: 'light' }
+              : { themeId: 'escuro-verde', themeMode: 'dark' }
+          ),
       },
       {
         id: 'toggle-simple-mode',
@@ -2672,14 +2720,35 @@ export default function App() {
         run: () => setShowWelcomeModal(true),
       },
     ],
-    [prefs.viewLayout, prefs.themeMode, prefs.simpleMode, selectedNote]
+    [prefs.viewLayout, activeTheme.mode, prefs.simpleMode, selectedNote]
   );
 
   const isCheckingCloudPin = Boolean(user && cloudPinCheckedForUid !== user.uid);
 
+  const updateBar = updateAvailable ? (
+    <div className="nv-update-bar fixed top-0 left-0 right-0 z-[70] px-4 py-2 text-xs font-semibold flex flex-wrap items-center justify-center gap-2 print:hidden">
+      <span>Nova versão do NotaViva disponível — {APP_VERSION}</span>
+      <button
+        type="button"
+        onClick={() => window.dispatchEvent(new CustomEvent('notaviva:apply-update'))}
+        className="px-3 py-1 rounded-lg font-bold"
+      >
+        Atualizar agora
+      </button>
+      <button
+        type="button"
+        onClick={() => setUpdateAvailable(false)}
+        className="px-2 py-1 rounded-lg bg-transparent underline"
+        style={{ backgroundColor: 'transparent', color: 'inherit' }}
+      >
+        Depois
+      </button>
+    </div>
+  ) : null;
+
   if (!authReady) {
     return (
-      <div className="h-[100dvh] w-full max-w-full overflow-x-hidden flex items-center justify-center bg-[#0d3320] text-emerald-100">
+      <div className="h-[100dvh] w-full max-w-full overflow-x-hidden flex items-center justify-center nv-entry-bg">
         <div className="text-sm font-medium">Carregando NotaViva...</div>
       </div>
     );
@@ -2687,7 +2756,9 @@ export default function App() {
 
   if (!rawUser && !localSessionAllowed) {
     return (
-      <EntryGateScreen
+      <>
+        {updateBar}
+        <EntryGateScreen
         onRecoverPinWithGoogle={handleRecoverPinWithGoogle}
         onRecoverPinWithEmail={handleRecoverPinWithEmail}
         onSignInEmail={handleSignInWithEmail}
@@ -2696,14 +2767,17 @@ export default function App() {
         onPinEnter={handlePinEnter}
         onCreatePinAndEnter={handleCreatePinAndEnter}
         onBiometricEnter={handleBiometricEnter}
-        errorMessage={cloudBannerError}
-      />
+          errorMessage={cloudBannerError}
+        />
+      </>
     );
   }
 
   if (isPinLocked) {
     return (
-      <PinLockScreen
+      <>
+        {updateBar}
+        <PinLockScreen
         onUnlock={() => {
           setPinRecoveryVerified(false);
           setIsPinLocked(false);
@@ -2711,14 +2785,15 @@ export default function App() {
         userEmail={rawUser?.email}
         onSignOut={rawUser ? handleSignOut : undefined}
         canResetPin={pinRecoveryVerified}
-        onResetPin={handleResetPinAfterRecovery}
-      />
+          onResetPin={handleResetPinAfterRecovery}
+        />
+      </>
     );
   }
 
   if (isCheckingCloudPin) {
     return (
-      <div className="h-[100dvh] w-full max-w-full overflow-x-hidden flex items-center justify-center bg-[#0d3320] text-emerald-100">
+      <div className="h-[100dvh] w-full max-w-full overflow-x-hidden flex items-center justify-center nv-entry-bg">
         <div className="text-sm font-medium">Verificando proteção da conta...</div>
       </div>
     );
@@ -2755,7 +2830,9 @@ export default function App() {
 
   if (!user && !localSessionAllowed) {
     return (
-      <EntryGateScreen
+      <>
+        {updateBar}
+        <EntryGateScreen
         onRecoverPinWithGoogle={handleRecoverPinWithGoogle}
         onRecoverPinWithEmail={handleRecoverPinWithEmail}
         onSignInEmail={handleSignInWithEmail}
@@ -2764,8 +2841,9 @@ export default function App() {
         onPinEnter={handlePinEnter}
         onCreatePinAndEnter={handleCreatePinAndEnter}
         onBiometricEnter={handleBiometricEnter}
-        errorMessage={cloudBannerError}
-      />
+          errorMessage={cloudBannerError}
+        />
+      </>
     );
   }
 
@@ -2783,6 +2861,7 @@ export default function App() {
         !prefs.printIncludeMeta ? 'nv-print-hide-meta' : ''
       } ${prefs.printHideDoneChecklist ? 'nv-print-hide-done' : ''}`}
     >
+      {updateBar}
       {cloudBannerError && (
         <div className="px-4 py-2 bg-red-50 dark:bg-red-950/50 border-b border-red-200 dark:border-red-900 text-xs text-red-800 dark:text-red-200 flex items-center justify-between gap-3 shrink-0 print:hidden">
           <span>{cloudBannerError}</span>
@@ -2950,7 +3029,7 @@ export default function App() {
                 if (!user) syncWithLocalOrSelfHostedServer();
               }}
               isSyncing={isSyncing}
-              isDark={prefs.themeMode === 'dark'}
+              isDark={activeTheme.mode === 'dark'}
               simpleMode={prefs.simpleMode}
               onToggleSimpleMode={() =>
                 updatePrefs({
@@ -2961,7 +3040,11 @@ export default function App() {
                 })
               }
               onToggleTheme={() =>
-                updatePrefs({ themeMode: prefs.themeMode === 'dark' ? 'light' : 'dark' })
+                updatePrefs(
+                  activeTheme.mode === 'dark'
+                    ? { themeId: 'claro-quente', themeMode: 'light' }
+                    : { themeId: 'escuro-verde', themeMode: 'dark' }
+                )
               }
               isOpenMobile={isMobileSidebarOpen}
               onCloseMobile={() => setIsMobileSidebarOpen(false)}

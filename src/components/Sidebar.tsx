@@ -48,6 +48,7 @@ import { getChecklistProgress } from '../utils/noteHelpers';
 import { NOTE_TEMPLATES, type NoteTemplateId } from '../utils/noteTemplates';
 import type { CustomUserTemplate, SavedSearchItem } from '../utils/userPrefs';
 import { PWAInstallButton } from './PWAInstallButton';
+import { APP_VERSION } from '../version';
 
 interface SidebarProps {
   widthPx?: number;
@@ -147,6 +148,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [confirmDeleteNbId, setConfirmDeleteNbId] = useState<string | null>(null);
   const [avatarLoadError, setAvatarLoadError] = useState(false);
   const [showTemplatesMenu, setShowTemplatesMenu] = useState(false);
+  const [showMoreTools, setShowMoreTools] = useState(false);
   const textImportInputRef = useRef<HTMLInputElement>(null);
 
   const activeNotes = notes.filter((n) => !n.isTrashed && !n.isArchived);
@@ -255,7 +257,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const sidebarContent = (
     <aside
       style={{ '--nv-sidebar-w': `${widthPx}px` } as React.CSSProperties}
-      className="nv-responsive-sidebar flex flex-col h-full shrink-0 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none max-w-[85vw]"
+      className="nv-sidebar nv-responsive-sidebar flex flex-col h-full shrink-0 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none max-w-[85vw]"
     >
       {/* Top Brand & Utility Row */}
       <div className="flex items-center justify-between px-4 h-14 border-b border-slate-200 dark:border-slate-800 shrink-0">
@@ -941,85 +943,45 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
         ) : (
-          /* Compact Productivity & Customization Strip */
-          <div className="grid grid-cols-7 gap-1">
+          <div>
             <button
               type="button"
-              onClick={() => {
-                onOpenScratchpad();
-                onCloseMobile();
-              }}
-              title="Rascunho Rápido"
-              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
+              aria-expanded={showMoreTools}
+              onClick={() => setShowMoreTools((v) => !v)}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:border-emerald-500"
             >
-              <NotebookPen className="w-3.5 h-3.5" />
+              <span className="inline-flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                Mais ferramentas
+              </span>
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMoreTools ? 'rotate-180' : ''}`} />
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                onOpenFlashcards();
-                onCloseMobile();
-              }}
-              title="Revisão em Flashcards"
-              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-            >
-              <Layers className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onOpenKnowledgeGraph();
-                onCloseMobile();
-              }}
-              title="Grafo de Conhecimento"
-              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-            >
-              <Network className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onOpenInsightsModal('stats');
-                onCloseMobile();
-              }}
-              title="Estatísticas do Cofre"
-              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onOpenInsightsModal('calendar');
-                onCloseMobile();
-              }}
-              title="Calendário de Notas e Prazos"
-              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-            >
-              <CalendarDays className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onOpenAppearanceModal();
-                onCloseMobile();
-              }}
-              title="Temas, fontes, leitura e Modo Simples"
-              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-            >
-              <Palette className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onOpenWhatsNewModal();
-                onCloseMobile();
-              }}
-              title="Recursos e novidades do NotaViva"
-              className="flex items-center justify-center py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500 hover:text-emerald-600"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-            </button>
+            {showMoreTools && (
+              <div className="grid grid-cols-2 gap-1.5 mt-1.5">
+                {[
+                  { label: 'Rascunho', icon: NotebookPen, run: onOpenScratchpad },
+                  { label: 'Flashcards', icon: Layers, run: onOpenFlashcards },
+                  { label: 'Grafo', icon: Network, run: onOpenKnowledgeGraph },
+                  { label: 'Estatísticas', icon: BarChart3, run: () => onOpenInsightsModal('stats') },
+                  { label: 'Calendário', icon: CalendarDays, run: () => onOpenInsightsModal('calendar') },
+                  { label: 'Aparência', icon: Palette, run: onOpenAppearanceModal },
+                  { label: 'Novidades', icon: Sparkles, run: onOpenWhatsNewModal },
+                ].map(({ label, icon: Icon, run }) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => {
+                      run();
+                      onCloseMobile();
+                    }}
+                    className="flex items-center gap-1.5 px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 text-xs font-medium hover:border-emerald-500"
+                  >
+                    <Icon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -1107,6 +1069,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <MonitorDown className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span className="truncate">Apps & Backup</span>
           </button>
+        </div>
+        <div className="pt-0.5 text-center text-[10px] text-slate-500 dark:text-slate-400">
+          NotaViva {APP_VERSION}
         </div>
       </div>
     </aside>

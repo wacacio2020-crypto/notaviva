@@ -78,76 +78,6 @@
   html.theme-contrast .border-slate-200 {
     border-color: #000000 !important;
   }
-
-  /* Harmonious 50-Theme Custom Surface & Accent Tokens */
-  html[data-nv-custom-theme="true"],
-  html[data-nv-custom-theme="true"] body,
-  html[data-nv-custom-theme="true"] #root {
-    background-color: var(--nv-bg-canvas);
-  }
-
-  html[data-nv-custom-theme="true"] aside.nv-pane-sidebar,
-  html[data-nv-custom-theme="true"] [data-nv-tab-strip="true"] {
-    background-color: var(--nv-bg-sidebar) !important;
-  }
-
-  html[data-nv-custom-theme="true"] section.nv-pane-list,
-  html[data-nv-custom-theme="true"] main.nv-pane-list,
-  html[data-nv-custom-theme="true"] main.nv-pane-editor:not([data-nv-note-bg="true"]) {
-    background-color: var(--nv-bg-canvas) !important;
-  }
-
-  html[data-nv-custom-theme="true"] aside.nv-pane-sidebar .bg-white,
-  html[data-nv-custom-theme="true"] aside.nv-pane-sidebar .dark\:bg-slate-950,
-  html[data-nv-custom-theme="true"] section.nv-pane-list .bg-slate-50,
-  html[data-nv-custom-theme="true"] section.nv-pane-list .dark\:bg-slate-900,
-  html[data-nv-custom-theme="true"] main.nv-pane-editor:not([data-nv-note-bg="true"]) .bg-slate-50,
-  html[data-nv-custom-theme="true"] main.nv-pane-editor:not([data-nv-note-bg="true"]) .dark\:bg-slate-900 {
-    background-color: var(--nv-bg-elevated) !important;
-  }
-
-  html[data-nv-custom-theme="true"] .nv-themed-border,
-  html[data-nv-custom-theme="true"] aside.nv-pane-sidebar .border-slate-200,
-  html[data-nv-custom-theme="true"] aside.nv-pane-sidebar .dark\:border-slate-800,
-  html[data-nv-custom-theme="true"] section.nv-pane-list .border-slate-200,
-  html[data-nv-custom-theme="true"] section.nv-pane-list .dark\:border-slate-800,
-  html[data-nv-custom-theme="true"] main.nv-pane-editor .border-slate-200,
-  html[data-nv-custom-theme="true"] main.nv-pane-editor .dark\:border-slate-800,
-  html[data-nv-custom-theme="true"] [data-nv-tab-strip="true"] {
-    border-color: var(--nv-border-subtle) !important;
-  }
-
-  html[data-nv-custom-theme="true"] .bg-emerald-600 {
-    background-color: var(--nv-accent) !important;
-  }
-
-  html[data-nv-custom-theme="true"] .hover\:bg-emerald-700:hover {
-    background-color: var(--nv-accent-hover) !important;
-  }
-
-  html[data-nv-custom-theme="true"] .text-emerald-600,
-  html[data-nv-custom-theme="true"] .text-emerald-700,
-  html[data-nv-custom-theme="true"] .text-emerald-800,
-  html[data-nv-custom-theme="true"] .dark\:text-emerald-300,
-  html[data-nv-custom-theme="true"] .dark\:text-emerald-400 {
-    color: var(--nv-accent-text) !important;
-  }
-
-  html[data-nv-custom-theme="true"] .bg-emerald-50,
-  html[data-nv-custom-theme="true"] .dark\:bg-emerald-950\/60,
-  html[data-nv-custom-theme="true"] .dark\:bg-emerald-950\/50,
-  html[data-nv-custom-theme="true"] .dark\:bg-emerald-950\/40 {
-    background-color: var(--nv-accent-soft) !important;
-  }
-
-  html[data-nv-custom-theme="true"] .border-emerald-300,
-  html[data-nv-custom-theme="true"] .border-emerald-500,
-  html[data-nv-custom-theme="true"] .border-emerald-600,
-  html[data-nv-custom-theme="true"] .focus\:border-emerald-600:focus,
-  html[data-nv-custom-theme="true"] .hover\:border-emerald-500:hover,
-  html[data-nv-custom-theme="true"] .dark\:border-emerald-800 {
-    border-color: var(--nv-accent) !important;
-  }
 }
 
 /* Rich Editor Typography, Callouts & Checklists */
@@ -297,84 +227,6 @@
   height: 36px;
 }
 
-.notaviva-editor .nv-video-block {
-  margin: 0.875rem 0;
-  padding: 0.65rem 0.875rem;
-  border-radius: 0.625rem;
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  background-color: rgba(15, 23, 42, 0.04);
-}
-
-.notaviva-editor .nv-video-block video {
-  width: 100%;
-  max-height: 380px;
-  border-radius: 0.5rem;
-  background-color: #020617;
-}
-
-/* Inline Masked Secret ([segredo]) & Study Cloze ({{cloze}}) */
-.notaviva-editor .nv-secret {
-  display: inline-block;
-  padding: 0.05rem 0.4rem;
-  margin: 0 0.1rem;
-  border-radius: 0.35rem;
-  border: 1px dashed rgba(245, 158, 11, 0.55);
-  background-color: rgba(245, 158, 11, 0.14);
-  filter: blur(5px);
-  cursor: pointer;
-  transition: filter 0.15s ease, background-color 0.15s ease;
-  user-select: none;
-}
-
-.notaviva-editor .nv-secret[data-revealed="true"] {
-  filter: none;
-  user-select: text;
-  background-color: rgba(245, 158, 11, 0.08);
-}
-
-.notaviva-editor .nv-cloze {
-  display: inline-block;
-  padding: 0.05rem 0.45rem;
-  margin: 0 0.1rem;
-  border-radius: 0.35rem;
-  border: 1px solid rgba(16, 185, 129, 0.45);
-  background-color: rgba(16, 185, 129, 0.14);
-  color: transparent !important;
-  text-shadow: 0 0 8px rgba(15, 23, 42, 0.55);
-  cursor: pointer;
-  transition: color 0.15s ease, text-shadow 0.15s ease, background-color 0.15s ease;
-}
-
-.dark .notaviva-editor .nv-cloze {
-  text-shadow: 0 0 8px rgba(248, 250, 252, 0.65);
-}
-
-.notaviva-editor .nv-cloze[data-revealed="true"] {
-  color: inherit !important;
-  text-shadow: none;
-  background-color: rgba(16, 185, 129, 0.18);
-}
-
-/* Clickable Media Timestamps */
-.notaviva-editor .nv-timestamp {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.05rem 0.4rem;
-  margin: 0 0.12rem;
-  border-radius: 0.35rem;
-  border: 1px solid rgba(16, 185, 129, 0.4);
-  background-color: rgba(16, 185, 129, 0.12);
-  color: var(--nv-accent);
-  font-family: var(--font-mono);
-  font-size: 0.85em;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.notaviva-editor .nv-timestamp:hover {
-  background-color: rgba(16, 185, 129, 0.24);
-}
-
 .notaviva-editor .nv-math {
   font-family: var(--font-mono);
   font-size: 0.875rem;
@@ -432,7 +284,6 @@
   color: var(--nv-accent);
   text-decoration: underline;
   text-underline-offset: 2px;
-  cursor: pointer;
 }
 
 .notaviva-editor a.nv-attachment {
@@ -518,11 +369,6 @@
   color: inherit;
 }
 
-::highlight(nv-search-active) {
-  background-color: rgba(16, 185, 129, 0.58);
-  color: #ffffff;
-}
-
 /* Interactive Checklist Blocks */
 .notaviva-editor .nv-todo {
   display: flex;
@@ -582,15 +428,6 @@
     display: none !important;
   }
 
-  .notaviva-editor .nv-secret {
-    filter: none !important;
-  }
-
-  .notaviva-editor .nv-cloze {
-    color: #0f172a !important;
-    text-shadow: none !important;
-  }
-
   .notaviva-editor,
   .notaviva-editor * {
     color: #0f172a !important;
@@ -622,4 +459,261 @@
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
+}
+
+/* ===== 50 temas harmoniosos do NotaViva =====
+   A paleta ativa chega por variáveis (utils/themes.ts). As escalas do
+   Tailwind são remapeadas lá; aqui ficam as superfícies com nome próprio. */
+html[data-nv-theme] body {
+  background-color: var(--nv-bg);
+  color: var(--nv-text);
+}
+
+html[data-nv-theme] .bg-white {
+  background-color: var(--nv-paper);
+}
+
+html[data-nv-theme] .bg-emerald-500,
+html[data-nv-theme] .bg-emerald-600,
+html[data-nv-theme] .bg-emerald-700,
+html[data-nv-theme] .hover\:bg-emerald-500:hover,
+html[data-nv-theme] .hover\:bg-emerald-600:hover,
+html[data-nv-theme] .hover\:bg-emerald-700:hover {
+  color: var(--nv-on-accent);
+}
+
+html[data-nv-theme] input,
+html[data-nv-theme] select,
+html[data-nv-theme] textarea {
+  accent-color: var(--nv-accent);
+}
+
+html[data-nv-theme] :focus-visible {
+  outline-color: var(--nv-focus);
+}
+
+/* Lateral com a cor própria do tema, sem perder a cara do NotaViva. */
+.nv-sidebar {
+  background-color: var(--nv-side) !important;
+  color: var(--nv-side-text) !important;
+  border-color: color-mix(in srgb, var(--nv-side-text) 18%, transparent) !important;
+}
+.nv-sidebar [class*='border-slate-'] {
+  border-color: color-mix(in srgb, var(--nv-side-text) 18%, transparent) !important;
+}
+.nv-sidebar .text-slate-900,
+.nv-sidebar .text-slate-800,
+.nv-sidebar .text-slate-700,
+.nv-sidebar .dark\:text-white,
+.nv-sidebar .dark\:text-slate-100,
+.nv-sidebar .dark\:text-slate-200,
+.nv-sidebar .dark\:text-slate-300 {
+  color: var(--nv-side-text) !important;
+}
+.nv-sidebar .text-slate-600,
+.nv-sidebar .text-slate-500,
+.nv-sidebar .text-slate-400,
+.nv-sidebar .dark\:text-slate-400,
+.nv-sidebar .dark\:text-slate-500 {
+  color: var(--nv-side-muted) !important;
+}
+.nv-sidebar .bg-white,
+.nv-sidebar .bg-slate-50,
+.nv-sidebar .bg-slate-100,
+.nv-sidebar .dark\:bg-slate-950,
+.nv-sidebar .dark\:bg-slate-900 {
+  background-color: var(--nv-side-hover) !important;
+}
+.nv-sidebar .hover\:bg-slate-100:hover,
+.nv-sidebar .hover\:bg-slate-200\/60:hover,
+.nv-sidebar .dark\:hover\:bg-slate-800:hover,
+.nv-sidebar .dark\:hover\:bg-slate-800\/70:hover {
+  background-color: var(--nv-side-hover) !important;
+}
+.nv-sidebar .bg-emerald-50,
+.nv-sidebar .dark\:bg-emerald-950\/60 {
+  background-color: var(--nv-accent-soft) !important;
+}
+.nv-sidebar .text-emerald-800,
+.nv-sidebar .dark\:text-emerald-300 {
+  color: var(--nv-tag-text) !important;
+}
+.nv-sidebar input,
+.nv-sidebar select {
+  background-color: var(--nv-input) !important;
+  color: var(--nv-text) !important;
+}
+
+/* Entrada e bloqueio: mesma cara, cores do tema ativo. */
+.nv-entry-bg {
+  background:
+    radial-gradient(circle at top, color-mix(in srgb, var(--nv-accent) 22%, transparent), transparent 62%),
+    var(--nv-side) !important;
+  color: var(--nv-side-text);
+}
+.nv-entry-card {
+  background-color: var(--nv-paper) !important;
+  color: var(--nv-text) !important;
+  border-color: var(--nv-line) !important;
+  box-shadow: 0 24px 60px var(--nv-shadow);
+}
+.nv-entry-card .bg-slate-100\/90,
+.nv-entry-card .bg-slate-100,
+.nv-entry-card .bg-slate-200\/70 {
+  background-color: var(--nv-toolbar) !important;
+}
+.nv-entry-card input {
+  background-color: var(--nv-input) !important;
+  color: var(--nv-text) !important;
+  border-color: var(--nv-line) !important;
+}
+.nv-entry-card input::placeholder {
+  color: var(--nv-muted) !important;
+}
+.nv-entry-primary {
+  background-color: var(--nv-accent) !important;
+  color: var(--nv-on-accent) !important;
+}
+.nv-entry-primary:hover {
+  background-color: var(--nv-focus) !important;
+}
+.nv-entry-soft {
+  background-color: var(--nv-accent-soft) !important;
+  border-color: var(--nv-line) !important;
+  color: var(--nv-tag-text) !important;
+}
+.nv-entry-error {
+  background-color: var(--nv-danger-bg) !important;
+  border-color: var(--nv-line) !important;
+  color: var(--nv-danger-text) !important;
+}
+.nv-entry-info {
+  background-color: var(--nv-success-bg) !important;
+  border-color: var(--nv-line) !important;
+  color: var(--nv-success-text) !important;
+}
+
+/* Avisos e blocos do editor acompanham o tema. */
+.notaviva-editor .nv-callout,
+.notaviva-editor details,
+.notaviva-editor .nv-audio-block {
+  border-color: var(--nv-line);
+  background-color: var(--nv-toolbar);
+}
+.notaviva-editor .nv-callout-info,
+.notaviva-editor .nv-callout-tip {
+  border-color: var(--nv-line);
+  background-color: var(--nv-accent-soft);
+}
+.notaviva-editor .nv-callout-warn,
+.notaviva-editor .nv-e2e-locked {
+  border-color: var(--nv-line);
+  background-color: var(--nv-warn-bg);
+  color: var(--nv-warn-text);
+}
+.notaviva-editor .nv-callout-important {
+  border-color: var(--nv-line);
+  background-color: var(--nv-danger-bg);
+  color: var(--nv-danger-text);
+}
+.notaviva-editor .nv-math {
+  border-color: var(--nv-line);
+  background-color: var(--nv-accent-soft);
+}
+.notaviva-editor pre,
+.notaviva-editor pre.nv-mermaid {
+  background-color: var(--nv-side);
+  color: var(--nv-side-text);
+  border: 1px solid var(--nv-line);
+}
+.notaviva-editor code {
+  background-color: var(--nv-toolbar);
+}
+.notaviva-editor a {
+  color: var(--nv-tag-text);
+}
+.notaviva-editor a.nv-attachment {
+  border-color: var(--nv-line);
+  background-color: var(--nv-toolbar);
+}
+.notaviva-editor th {
+  background-color: var(--nv-toolbar);
+}
+.notaviva-editor th,
+.notaviva-editor td,
+.notaviva-editor hr,
+.notaviva-editor blockquote {
+  border-color: var(--nv-line);
+}
+::highlight(nv-find-all) {
+  background-color: var(--nv-warn-bg);
+  color: var(--nv-warn-text);
+}
+::highlight(nv-find-active) {
+  background-color: var(--nv-accent);
+  color: var(--nv-on-accent);
+}
+::highlight(nv-search-match) {
+  background-color: var(--nv-accent-soft);
+  color: var(--nv-tag-text);
+}
+
+/* Letra base em pt para o seletor por número bater com a tela:
+   normal = 12pt; as preferências P/G viram 11pt/14pt. */
+.notaviva-editor.nv-font-sm { font-size: 11pt; }
+.notaviva-editor.nv-font-md { font-size: 12pt; }
+.notaviva-editor.nv-font-lg { font-size: 14pt; }
+
+/* Barra de ferramentas: essencial visível, resto no menu Mais. */
+.nv-toolbar {
+  scrollbar-width: none;
+}
+.nv-toolbar::-webkit-scrollbar {
+  display: none;
+}
+.nv-more-menu {
+  background-color: var(--nv-paper);
+  color: var(--nv-text);
+  border-color: var(--nv-line);
+  box-shadow: 0 18px 45px var(--nv-shadow);
+}
+.nv-more-menu button:hover {
+  background-color: var(--nv-card-hover);
+}
+
+.nv-offline {
+  background-color: var(--nv-warn-bg) !important;
+  color: var(--nv-warn-text) !important;
+  border: 1px solid var(--nv-line);
+}
+
+.nv-update-bar {
+  background-color: var(--nv-accent-soft);
+  color: var(--nv-tag-text);
+  border-bottom: 1px solid var(--nv-line);
+}
+.nv-update-bar button {
+  background-color: var(--nv-accent);
+  color: var(--nv-on-accent);
+}
+.nv-more-menu .nv-divider { display: none; }
+html[data-nv-theme] .bg-red-500,
+html[data-nv-theme] .bg-red-600,
+html[data-nv-theme] .bg-red-700,
+html[data-nv-theme] .hover\:bg-red-600:hover,
+html[data-nv-theme] .hover\:bg-red-700:hover {
+  color: var(--nv-danger-bg);
+}
+html[data-nv-theme] .bg-amber-500,
+html[data-nv-theme] .bg-amber-600,
+html[data-nv-theme] .bg-amber-700,
+html[data-nv-theme] .hover\:bg-amber-600:hover,
+html[data-nv-theme] .hover\:bg-amber-700:hover {
+  color: var(--nv-warn-bg);
+}
+html[data-nv-theme] .bg-sky-500,
+html[data-nv-theme] .bg-sky-600,
+html[data-nv-theme] .bg-blue-500,
+html[data-nv-theme] .bg-blue-600 {
+  color: var(--nv-on-accent);
 }

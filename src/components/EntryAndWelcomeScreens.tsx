@@ -1,14 +1,13 @@
 import { Eye, EyeOff, Fingerprint, KeyRound, Lock, Mail, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
-import { useEscapeKey } from '../hooks/useEscapeKey';
 import {
   hasBiometricEnrollment,
   hasBiometricLoginCredentials,
   isBiometricsSupported,
 } from '../utils/biometrics';
-import { getPinLockoutState, hasPrivacyPin } from '../utils/noteExtras';
+import { hasPrivacyPin } from '../utils/noteExtras';
 
-function GreenNotebookEmblem({ className = 'w-10 h-10' }: { className?: string }) {
+export function GreenNotebookEmblem({ className = 'w-10 h-10' }: { className?: string }) {
   return (
     <svg
       viewBox="0 0 40 40"
@@ -16,10 +15,10 @@ function GreenNotebookEmblem({ className = 'w-10 h-10' }: { className?: string }
       aria-hidden="true"
       className={className}
     >
-      <rect x="7" y="4" width="26" height="32" rx="4" fill="#0f172a" />
-      <rect x="9" y="6" width="21" height="28" rx="2.5" fill="#16a34a" />
-      <rect x="9" y="6" width="4" height="28" rx="1.5" fill="#15803d" />
-      <rect x="29.5" y="9" width="2.5" height="22" rx="1" fill="#f8fafc" />
+      <rect x="7" y="4" width="26" height="32" rx="4" fill="var(--nv-side, #0f172a)" />
+      <rect x="9" y="6" width="21" height="28" rx="2.5" fill="var(--nv-accent, #16a34a)" />
+      <rect x="9" y="6" width="4" height="28" rx="1.5" fill="var(--nv-focus, #15803d)" />
+      <rect x="29.5" y="9" width="2.5" height="22" rx="1" fill="var(--nv-paper, #f8fafc)" />
     </svg>
   );
 }
@@ -64,14 +63,12 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
   const [localError, setLocalError] = useState<string | null>(null);
   const [localInfo, setLocalInfo] = useState<string | null>(null);
   const [showAccountPanel, setShowAccountPanel] = useState(false);
-  const [lockoutSeconds, setLockoutSeconds] = useState(() => getPinLockoutState().remainingSeconds);
 
   useEffect(() => {
     let active = true;
     setPinConfigured(hasPrivacyPin());
     setBioEnrolled(hasBiometricEnrollment());
     setBioHasCloudCreds(hasBiometricLoginCredentials());
-    setLockoutSeconds(getPinLockoutState().remainingSeconds);
     isBiometricsSupported().then((supported) => {
       if (active) setBioSupported(supported);
     });
@@ -79,18 +76,6 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
       active = false;
     };
   }, []);
-
-  useEffect(() => {
-    if (lockoutSeconds <= 0) return;
-    const id = setInterval(() => {
-      const next = getPinLockoutState().remainingSeconds;
-      setLockoutSeconds(next);
-      if (next <= 0) {
-        setLocalError((prev) => (prev && prev.includes('Aguarde') ? null : prev));
-      }
-    }, 1000);
-    return () => clearInterval(id);
-  }, [lockoutSeconds]);
 
   const displayedError = localError || errorMessage;
 
@@ -143,21 +128,11 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
       return;
     }
 
-    const currentLock = getPinLockoutState();
-    if (currentLock.remainingSeconds > 0) {
-      setLockoutSeconds(currentLock.remainingSeconds);
-      setLocalError(`Muitas tentativas incorretas. Aguarde ${currentLock.remainingSeconds}s para tentar novamente.`);
-      return;
-    }
-
     setBusyAction('pin');
     try {
       await onPinEnter(cleaned);
       setPinInput('');
-      setLockoutSeconds(0);
     } catch (err) {
-      const nextLock = getPinLockoutState();
-      setLockoutSeconds(nextLock.remainingSeconds);
       setLocalError(err instanceof Error ? err.message : 'PIN incorreto. Tente novamente.');
       setPinInput('');
     } finally {
@@ -239,8 +214,8 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
   }
 
   return (
-    <div className="min-h-[100dvh] w-full overflow-y-auto flex items-center justify-center p-4 py-6 bg-[#0d3320] bg-[radial-gradient(circle_at_top,_rgba(16,185,129,0.18),_transparent_62%)]">
-      <div className="w-full max-w-[430px] rounded-2xl bg-[#fbfaf6] text-slate-900 border border-black/10 shadow-2xl p-6 sm:p-8 text-center space-y-4">
+    <div className="min-h-[100dvh] w-full overflow-y-auto flex items-center justify-center p-4 py-6 nv-entry-bg">
+      <div className="w-full max-w-[430px] rounded-2xl nv-entry-card border shadow-2xl p-6 sm:p-8 text-center space-y-4">
         <div className="flex justify-center">
           <GreenNotebookEmblem className="w-10 h-10" />
         </div>
@@ -277,11 +252,10 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
                     inputMode="numeric"
                     maxLength={8}
                     autoComplete="current-password"
-                    disabled={lockoutSeconds > 0}
                     value={pinInput}
                     onChange={(e) => setPinInput(e.target.value)}
-                    placeholder={lockoutSeconds > 0 ? `Aguarde ${lockoutSeconds}s` : 'PIN (4 a 8 dígitos)'}
-                    className="w-full min-h-[40px] pl-3 pr-9 py-1.5 rounded-lg border border-slate-300 bg-white text-sm font-mono tracking-widest text-slate-900 placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-400 disabled:opacity-60 focus:outline-none focus:border-emerald-600"
+                    placeholder="PIN (4 a 8 dígitos)"
+                    className="w-full min-h-[40px] pl-3 pr-9 py-1.5 rounded-lg border border-slate-300 bg-white text-sm font-mono tracking-widest text-slate-900 placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-400 focus:outline-none focus:border-emerald-600"
                   />
                   <button
                     type="button"
@@ -294,14 +268,10 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
                 </div>
                 <button
                   type="submit"
-                  disabled={busyAction !== null || lockoutSeconds > 0 || !pinInput.trim()}
+                  disabled={busyAction !== null || !pinInput.trim()}
                   className="min-h-[40px] px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
                 >
-                  {lockoutSeconds > 0
-                    ? `${lockoutSeconds}s`
-                    : busyAction === 'pin'
-                    ? 'Abrindo...'
-                    : 'Entrar'}
+                  {busyAction === 'pin' ? 'Abrindo...' : 'Entrar'}
                 </button>
               </div>
             </form>
@@ -564,20 +534,13 @@ export const EntryGateScreen: React.FC<EntryGateScreenProps> = ({
         )}
 
         {localInfo && (
-          <p
-            role="status"
-            aria-live="polite"
-            className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 text-left leading-relaxed"
-          >
+          <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 text-left leading-relaxed">
             {localInfo}
           </p>
         )}
 
         {displayedError && (
-          <p
-            role="alert"
-            className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-left leading-relaxed"
-          >
+          <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-left leading-relaxed">
             {displayedError}
           </p>
         )}
@@ -643,8 +606,8 @@ export const EmailVerificationScreen: React.FC<EmailVerificationScreenProps> = (
   }
 
   return (
-    <div className="min-h-[100dvh] w-full flex items-center justify-center p-4 bg-[#0d3320] bg-[radial-gradient(circle_at_top,_rgba(16,185,129,0.18),_transparent_62%)]">
-      <div className="w-full max-w-[420px] rounded-2xl bg-[#fbfaf6] text-slate-900 border border-black/10 shadow-2xl p-7 text-center space-y-4">
+    <div className="min-h-[100dvh] w-full flex items-center justify-center p-4 nv-entry-bg">
+      <div className="w-full max-w-[420px] rounded-2xl nv-entry-card border shadow-2xl p-7 text-center space-y-4">
         <div className="flex justify-center">
           <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
             <Mail className="w-6 h-6" />
@@ -721,8 +684,6 @@ export const WelcomeOnboardingModal: React.FC<WelcomeOnboardingModalProps> = ({
   onStartEmpty,
   onClose,
 }) => {
-  useEscapeKey(isOpen, onClose);
-
   if (!isOpen) return null;
 
   return (
@@ -735,7 +696,7 @@ export const WelcomeOnboardingModal: React.FC<WelcomeOnboardingModalProps> = ({
         aria-modal="true"
         aria-label="Bem-vindo ao NotaViva"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-2xl bg-[#fbfaf6] dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 sm:p-7 space-y-5"
+        className="w-full max-w-lg rounded-2xl nv-entry-card border shadow-2xl p-6 sm:p-7 space-y-5"
       >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
