@@ -664,12 +664,52 @@ html[data-nv-theme] :focus-visible {
 .notaviva-editor.nv-font-md { font-size: 12pt; }
 .notaviva-editor.nv-font-lg { font-size: 14pt; }
 
-/* Barra de ferramentas: essencial visível, resto no menu Mais. */
+/* Barra de ferramentas: fileira única rolável de lado, essencial visível
+   primeiro e resto no menu Mais. Setinhas ‹ › nas pontas só quando há
+   ferramenta escondida; cores sempre do tema ativo. */
 .nv-toolbar {
-  scrollbar-width: none;
+  background-color: var(--nv-toolbar, #f1f5f9);
 }
-.nv-toolbar::-webkit-scrollbar {
+.nv-toolbar-scroll {
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  cursor: grab;
+}
+.nv-toolbar-scroll:active {
+  cursor: grabbing;
+}
+.nv-toolbar-scroll::-webkit-scrollbar {
   display: none;
+}
+.nv-toolbar-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 20;
+  width: 22px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--nv-line, #cbd5e1);
+  background-color: var(--nv-toolbar, #f1f5f9);
+  color: var(--nv-text, #0f172a);
+  box-shadow: 0 2px 8px var(--nv-shadow, rgba(0, 0, 0, 0.18));
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+.nv-toolbar-arrow:hover {
+  background-color: var(--nv-card-hover, #e2e8f0);
+}
+.nv-toolbar-arrow-left {
+  left: 2px;
+  border-radius: 0 8px 8px 0;
+}
+.nv-toolbar-arrow-right {
+  right: 2px;
+  border-radius: 8px 0 0 8px;
 }
 .nv-more-menu {
   background-color: var(--nv-paper);

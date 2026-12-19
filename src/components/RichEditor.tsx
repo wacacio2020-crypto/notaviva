@@ -352,6 +352,55 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   const [showCalloutBar, setShowCalloutBar] = useState(false);
   const [showEmojiBar, setShowEmojiBar] = useState(false);
   const [showMoreTools, setShowMoreTools] = useState(false);
+  // Barra de formatação em fileira única rolável: setinhas ‹ › só aparecem
+  // quando há ferramenta escondida daquele lado.
+  const toolbarScrollRef = useRef<HTMLDivElement | null>(null);
+  const toolbarCleanupRef = useRef<(() => void) | null>(null);
+  const toolbarDragRef = useRef<{ startX: number; startScroll: number; moved: boolean } | null>(null);
+  const suppressToolbarClickRef = useRef(false);
+  const [toolbarCanScrollLeft, setToolbarCanScrollLeft] = useState(false);
+  const [toolbarCanScrollRight, setToolbarCanScrollRight] = useState(false);
+  const updateToolbarArrows = useCallback(() => {
+    const el = toolbarScrollRef.current;
+    if (!el) return;
+    setToolbarCanScrollLeft(el.scrollLeft > 4);
+    setToolbarCanScrollRight(el.scrollLeft < el.scrollWidth - el.clientWidth - 4);
+  }, []);
+  const setToolbarScrollRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      toolbarCleanupRef.current?.();
+      toolbarCleanupRef.current = null;
+      toolbarScrollRef.current = el;
+      if (!el) return;
+      const update = () => {
+        setToolbarCanScrollLeft(el.scrollLeft > 4);
+        setToolbarCanScrollRight(el.scrollLeft < el.scrollWidth - el.clientWidth - 4);
+      };
+      update();
+      requestAnimationFrame(update);
+      const resizeObserver = new ResizeObserver(update);
+      resizeObserver.observe(el);
+      // Roda do mouse sobre a barra rola de lado (só quando há o que rolar).
+      const onWheel = (event: WheelEvent) => {
+        if (el.scrollWidth <= el.clientWidth + 2) return;
+        const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+        if (!delta) return;
+        event.preventDefault();
+        el.scrollLeft += delta;
+      };
+      el.addEventListener('wheel', onWheel, { passive: false });
+      el.addEventListener('scroll', update, { passive: true });
+      toolbarCleanupRef.current = () => {
+        resizeObserver.disconnect();
+        el.removeEventListener('wheel', onWheel);
+        el.removeEventListener('scroll', update);
+      };
+    },
+    []
+  );
+  useEffect(() => {
+    updateToolbarArrows();
+  });
   void compactToolbar;
   const [showTableBar, setShowTableBar] = useState(false);
   const [tableRows, setTableRows] = useState(3);
@@ -1536,10 +1585,9 @@ export const RichEditor: React.FC<RichEditorProps> = ({
   }
 
   function handleRestoreSnapshot(snapshot: NoteVersionSnapshot) {
-    if (!note) return;
-    if (!isEditing && !note.isLocked) {
-      onSetEditing(true);
-    }
+    if (!note || note.isLocked || note.isTrashed) return;
+    // Restaurar pelo menu não habilita a edição: se estava em
+    // leitura, continua em leitura com o conteúdo restaurado.
     const clean = sanitizeHtml(snapshot.contentHtml || '<p></p>');
     if (editorRef.current) {
       editorRef.current.innerHTML = clean;
@@ -2393,7 +2441,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
                   requestAnimationFrame(() => editorRef.current?.focus());
                 }
               }}
-              title={isEditing ? 'Pausar edição (modo leitura)' : 'Editar esta nota'}
+              title={isEditing ? 'Concluir edição (voltar ao modo leitura)' : 'Habilitar edição desta nota'}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                 isEditing
                   ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white'
@@ -2403,12 +2451,12 @@ export const RichEditor: React.FC<RichEditorProps> = ({
               {isEditing ? (
                 <>
                   <Check className="w-3.5 h-3.5" />
-                  <span>Concluir</span>
+                  <span>Concluir edição</span>
                 </>
               ) : (
                 <>
                   <Pencil className="w-3.5 h-3.5" />
-                  <span>Editar</span>
+                  <span>Habilitar edição</span>
                 </>
               )}
             </button>
@@ -3081,7 +3129,61 @@ export const RichEditor: React.FC<RichEditorProps> = ({
 
       {/* Formatting Toolbar */}
       {canEdit && (
-        <div className="nv-toolbar relative flex flex-wrap items-center gap-1 px-3 sm:px-6 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 shrink-0 print:hidden">
+        <div className="nv-toolbar relative shrink-0 border-b border-slate-200 dark:border-slate-800 print:hidden">
+          {toolbarCanScrollLeft && (
+            <button
+              type="button"
+              data-nv-toolbar-arrow="left"
+              aria-label="Rolar ferramentas para a esquerda"
+              title="Rolar ferramentas para a esquerda"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() =>
+                toolbarScrollRef.current?.scrollBy({
+                  left: -Math.max(160, (toolbarScrollRef.current?.clientWidth || 320) * 0.6),
+                  behavior: 'smooth',
+                })
+              }
+              className="nv-toolbar-arrow nv-toolbar-arrow-left"
+            >
+              ‹
+            </button>
+          )}
+          <div
+            ref={setToolbarScrollRef}
+            className="nv-toolbar-scroll flex flex-nowrap items-center gap-1 overflow-x-auto px-3 sm:px-6 py-2"
+            onPointerDown={(e) => {
+              if (e.pointerType !== 'mouse' || e.button !== 0) return;
+              if ((e.target as HTMLElement).closest('select')) return;
+              const el = toolbarScrollRef.current;
+              if (!el) return;
+              toolbarDragRef.current = { startX: e.clientX, startScroll: el.scrollLeft, moved: false };
+            }}
+            onPointerMove={(e) => {
+              const drag = toolbarDragRef.current;
+              const el = toolbarScrollRef.current;
+              if (!drag || !el) return;
+              const dx = e.clientX - drag.startX;
+              if (Math.abs(dx) > 4) drag.moved = true;
+              if (drag.moved) {
+                e.preventDefault();
+                el.scrollLeft = drag.startScroll - dx;
+              }
+            }}
+            onPointerUp={() => {
+              if (toolbarDragRef.current?.moved) suppressToolbarClickRef.current = true;
+              toolbarDragRef.current = null;
+            }}
+            onPointerCancel={() => {
+              toolbarDragRef.current = null;
+            }}
+            onClickCapture={(e) => {
+              if (suppressToolbarClickRef.current) {
+                suppressToolbarClickRef.current = false;
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            }}
+          >
           <select
             aria-label="Tamanho da letra"
             title="Tamanho da letra (normal: 12)"
@@ -3180,10 +3282,44 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             <span>Mais</span>
           </button>
 
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleImageUpload}
+            className="hidden"
+          />
+          <input
+            ref={attachmentInputRef}
+            type="file"
+            accept=".pdf,.txt,.md,.csv,.json,.doc,.docx,.xls,.xlsx,.zip,application/pdf,text/plain,text/csv"
+            onChange={handleFileAttachmentUpload}
+            className="hidden"
+          />
+          </div>
+          {toolbarCanScrollRight && (
+            <button
+              type="button"
+              data-nv-toolbar-arrow="right"
+              aria-label="Rolar ferramentas para a direita"
+              title="Rolar ferramentas para a direita"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() =>
+                toolbarScrollRef.current?.scrollBy({
+                  left: Math.max(160, (toolbarScrollRef.current?.clientWidth || 320) * 0.6),
+                  behavior: 'smooth',
+                })
+              }
+              className="nv-toolbar-arrow nv-toolbar-arrow-right"
+            >
+              ›
+            </button>
+          )}
           {showMoreTools && (
             <div
               className="nv-more-menu fixed inset-x-2 bottom-2 z-40 grid max-h-[72dvh] grid-cols-2 gap-1 overflow-y-auto rounded-xl border p-2 sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-2 sm:top-full sm:mt-1 sm:max-h-[72vh] sm:w-[min(94vw,620px)] sm:grid-cols-3"
-              onClickCapture={(e) => {
+              // Fecha depois da ação do item (clique sobe do botão para cá).
+              onClick={(e) => {
                 if ((e.target as HTMLElement).closest('button')) setShowMoreTools(false);
               }}
             >
@@ -3348,20 +3484,6 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             </div>
           )}
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleImageUpload}
-            className="hidden"
-          />
-          <input
-            ref={attachmentInputRef}
-            type="file"
-            accept=".pdf,.txt,.md,.csv,.json,.doc,.docx,.xls,.xlsx,.zip,application/pdf,text/plain,text/csv"
-            onChange={handleFileAttachmentUpload}
-            className="hidden"
-          />
         </div>
       )}
 
@@ -4652,10 +4774,10 @@ function ToolbarBtn({
   return (
     <button
       type="button"
-      onMouseDown={(e) => {
-        e.preventDefault();
-        onClick();
-      }}
+      // preventDefault no mousedown preserva a seleção do editor; a ação vai
+      // no clique para arrastar a barra não disparar a ferramenta sem querer.
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onClick}
       title={title}
       aria-label={title}
       className={`rounded-md text-slate-600 hover:text-slate-950 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-800 transition-colors shrink-0 ${label ? 'flex min-h-9 items-center gap-2 px-2 py-1.5 text-left text-xs font-medium' : 'p-1.5'}`}

@@ -7,6 +7,7 @@ export type EditorFontFamily = 'sans' | 'serif' | 'mono';
 export type EditorLineHeight = 'compact' | 'normal' | 'relaxed';
 export type ListDensity = 'detailed' | 'compact';
 export type ListViewLayout = 'list' | 'grid' | 'kanban';
+export type AutoLockMinutes = 0 | 1 | 5 | 15 | 30;
 
 export interface UserPreferences {
   themeId: string;
@@ -17,7 +18,12 @@ export interface UserPreferences {
   viewLayout: ListViewLayout;
   simpleMode: boolean;
   compactToolbar: boolean;
-  autoLockMinutes: 0 | 5 | 15 | 30;
+  autoLockMinutes: AutoLockMinutes;
+  // true só quando o tempo de bloqueio foi escolhido na tela de
+  // configurações (ou inferido: 5/15/30 nunca foram padrão de fábrica).
+  // Sem essa marca, 0/ausente é o padrão antigo de fábrica e migra
+  // para 1 minuto; com a marca, até "Desativado" é respeitado.
+  autoLockExplicit?: boolean;
   sidebarWidth: number;
   listWidth: number;
   editorFontFamily: EditorFontFamily;
@@ -49,7 +55,8 @@ export const DEFAULT_PREFS: UserPreferences = {
   viewLayout: 'list',
   simpleMode: false,
   compactToolbar: false,
-  autoLockMinutes: 0,
+  autoLockMinutes: 1,
+  autoLockExplicit: false,
   sidebarWidth: 256,
   listWidth: 336,
   editorFontFamily: 'sans',
@@ -77,6 +84,17 @@ export function loadUserPreferences(): UserPreferences {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<UserPreferences>;
       const merged = { ...DEFAULT_PREFS, ...parsed };
+      // Bloqueio por inatividade: padrão novo de 1 minuto.
+      // - Escolha marcada (autoLockExplicit) é respeitada, inclusive
+      //   "Desativado" (0) e 1 minuto.
+      // - 5/15/30 sem marca só podem ter vindo de escolha dele, porque
+      //   o padrão antigo de fábrica era 0: respeita e passa a marcar.
+      // - 0, ausente ou inválido sem marca é o padrão antigo de
+      //   fábrica: migra para 1 minuto. (Um "Desativado" escolhido
+      //   antes desta versão não tinha marca e é igualzinho ao padrão
+      //   antigo gravado junto das outras preferências, então migra
+      //   uma vez; se ele escolher "Desativado" de novo, a marca
+      //   guarda a escolha para sempre.)
       if (!parsed.themeId) {
         // Migração dos 4 temas + 5 cores antigos para a grade de 50 temas.
         if (parsed.themeMode === 'sepia') merged.themeId = 'sepia-papel';
@@ -86,6 +104,17 @@ export function loadUserPreferences(): UserPreferences {
         else if (parsed.accentColor === 'amber') merged.themeId = parsed.themeMode === 'light' ? 'ambar' : 'cafe';
         else if (parsed.accentColor === 'slate') merged.themeId = parsed.themeMode === 'light' ? 'prata' : 'grafite';
         else merged.themeId = parsed.themeMode === 'light' ? 'claro-quente' : 'escuro-verde';
+      }
+      const savedAutoLock = parsed.autoLockMinutes;
+      if (parsed.autoLockExplicit && [0, 1, 5, 15, 30].includes(savedAutoLock as number)) {
+        merged.autoLockMinutes = savedAutoLock as AutoLockMinutes;
+        merged.autoLockExplicit = true;
+      } else if (savedAutoLock === 5 || savedAutoLock === 15 || savedAutoLock === 30) {
+        merged.autoLockMinutes = savedAutoLock;
+        merged.autoLockExplicit = true;
+      } else {
+        merged.autoLockMinutes = 1;
+        merged.autoLockExplicit = false;
       }
       return merged;
     }

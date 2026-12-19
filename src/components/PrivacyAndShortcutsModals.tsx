@@ -212,8 +212,8 @@ export const PinConfigModal: React.FC<{
   cloudSynced?: boolean;
   onSavePin?: (pin: string) => Promise<void>;
   onRemovePin?: () => Promise<void>;
-  autoLockMinutes: 0 | 5 | 15 | 30;
-  onChangeAutoLockMinutes: (mins: 0 | 5 | 15 | 30) => void;
+  autoLockMinutes: 0 | 1 | 5 | 15 | 30;
+  onChangeAutoLockMinutes: (mins: 0 | 1 | 5 | 15 | 30) => void;
 }> = ({
   isOpen,
   onClose,
@@ -475,14 +475,15 @@ export const PinConfigModal: React.FC<{
               <select
                 value={autoLockMinutes}
                 onChange={(e) =>
-                  onChangeAutoLockMinutes(Number(e.target.value) as 0 | 5 | 15 | 30)
+                  onChangeAutoLockMinutes(Number(e.target.value) as 0 | 1 | 5 | 15 | 30)
                 }
                 className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
               >
-                <option value={0}>Desativado</option>
+                <option value={1}>Após 1 min (padrão)</option>
                 <option value={5}>Após 5 min</option>
                 <option value={15}>Após 15 min</option>
                 <option value={30}>Após 30 min</option>
+                <option value={0}>Desativado</option>
               </select>
             </div>
           )}

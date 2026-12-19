@@ -271,6 +271,15 @@ export default function App() {
   selectedNoteIdRef.current = selectedNoteId;
   const isEditingRef = useRef(isEditing);
   isEditingRef.current = isEditing;
+  // Nota para a qual a edição foi habilitada. Nota existente abre
+  // sempre em leitura: só a nota nova (ou o botão Habilitar edição
+  // na própria nota) marca este ref; trocar/voltar de nota, bloquear
+  // ou desbloquear fecha a edição.
+  const editingNoteIdRef = useRef<string | null>(null);
+  const handleSetEditing = useCallback((editing: boolean) => {
+    editingNoteIdRef.current = editing ? selectedNoteIdRef.current : null;
+    setIsEditing(editing);
+  }, []);
 
   if (fatalFirestoreError) {
     throw fatalFirestoreError;
@@ -473,6 +482,24 @@ export default function App() {
     saveLastSession({ activeView, selectedNoteId, sortBy });
   }, [activeView, selectedNoteId, sortBy]);
 
+  // Nota existente abre sempre em leitura: ao trocar ou voltar para
+  // outra nota (lista, busca, link interno, restauração, seleção
+  // automática), a edição fecha. A nota nova marca editingNoteIdRef
+  // antes de ser selecionada, então nasce editando sem cair aqui.
+  useEffect(() => {
+    if (editingNoteIdRef.current !== selectedNoteId) {
+      editingNoteIdRef.current = null;
+      setIsEditing(false);
+    }
+  }, [selectedNoteId]);
+
+  // Bloquear o caderno (manual ou por inatividade) fecha a edição;
+  // ao desbloquear, a nota está em leitura.
+  useEffect(() => {
+    editingNoteIdRef.current = null;
+    setIsEditing(false);
+  }, [isPinLocked]);
+
   // Track recently opened notes
   useEffect(() => {
     if (!selectedNoteId) return;
@@ -504,26 +531,39 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [saveState]);
 
-  // Inactivity PIN auto-lock
+  // Bloqueio por inatividade (padrão: 1 minuto; configurável).
+  // Além do temporizador, confere o relógio ao voltar para a aba,
+  // porque o navegador pode atrasar temporizadores em segundo plano.
   useEffect(() => {
     if (prefs.autoLockMinutes <= 0 || isPinLocked || !hasPrivacyPin()) return;
+    const limitMs = prefs.autoLockMinutes * 60_000;
+    let lastActivityAt = Date.now();
     let timer: ReturnType<typeof setTimeout>;
+    const lockNow = () => {
+      if (hasPrivacyPin()) setIsPinLocked(true);
+    };
     const resetTimer = () => {
+      lastActivityAt = Date.now();
       clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (hasPrivacyPin()) setIsPinLocked(true);
-      }, prefs.autoLockMinutes * 60_000);
+      timer = setTimeout(lockNow, limitMs);
+    };
+    const checkElapsed = () => {
+      if (Date.now() - lastActivityAt >= limitMs) lockNow();
     };
     resetTimer();
     const events = ['pointerdown', 'keydown', 'mousemove', 'touchstart'] as const;
     for (const ev of events) {
       window.addEventListener(ev, resetTimer, { passive: true });
     }
+    document.addEventListener('visibilitychange', checkElapsed);
+    window.addEventListener('focus', checkElapsed);
     return () => {
       clearTimeout(timer);
       for (const ev of events) {
         window.removeEventListener(ev, resetTimer);
       }
+      document.removeEventListener('visibilitychange', checkElapsed);
+      window.removeEventListener('focus', checkElapsed);
     };
   }, [prefs.autoLockMinutes, isPinLocked]);
 
@@ -1278,6 +1318,7 @@ export default function App() {
     if (activeView.type === 'trash' || activeView.type === 'archived') {
       setActiveView({ type: 'all' });
     }
+    editingNoteIdRef.current = startEditing ? noteObj.id : null;
     setSelectedNoteId(noteObj.id);
     setIsEditing(startEditing);
     setMobileShowEditor(true);
@@ -1416,7 +1457,7 @@ export default function App() {
       setSearchQuery('');
       setQuickFilter('none');
       setSelectedNoteId(existing.id);
-      setIsEditing(true);
+      setIsEditing(false);
       setMobileShowEditor(true);
       setKanbanShowEditor(true);
       return;
@@ -3213,7 +3254,7 @@ export default function App() {
                 typewriterScroll={prefs.typewriterScroll}
                 simpleMode={prefs.simpleMode}
                 onToggleFocusMode={() => setIsFocusMode((v) => !v)}
-                onSetEditing={setIsEditing}
+                onSetEditing={handleSetEditing}
                 onSelectNote={handleSelectInternalNote}
                 onUpdateNote={handleUpdateNote}
                 onMoveToTrash={handleMoveToTrash}
@@ -3300,7 +3341,9 @@ export default function App() {
         onSavePin={handleSavePinConfig}
         onRemovePin={handleRemovePinConfig}
         autoLockMinutes={prefs.autoLockMinutes}
-        onChangeAutoLockMinutes={(mins) => updatePrefs({ autoLockMinutes: mins })}
+        onChangeAutoLockMinutes={(mins) =>
+          updatePrefs({ autoLockMinutes: mins, autoLockExplicit: true })
+        }
       />
 
       <ShortcutsModal
