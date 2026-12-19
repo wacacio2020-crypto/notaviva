@@ -190,6 +190,12 @@ export default function App() {
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(
     () => initialSession?.selectedNoteId ?? null
   );
+  const [openTabIds, setOpenTabIds] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('notaviva_open_tabs_v1') || '[]') as unknown;
+      return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string').slice(0, 8) : [];
+    } catch { return []; }
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [quickFilter, setQuickFilter] = useState<QuickSearchFilter>('none');
   const [sortBy, setSortBy] = useState<SortOption>(() => initialSession?.sortBy || 'manual');
@@ -808,6 +814,20 @@ export default function App() {
     [vault.notebooks]
   );
 
+  // Abas de notas abertas (novidade aproveitada do código do AI Studio):
+  // trocar de nota abre em leitura, como manda o padrão dele.
+  useEffect(() => {
+    if (!selectedNoteId) return;
+    const note = vault.notes.find((n) => n.id === selectedNoteId);
+    if (!note || note.isTrashed) return;
+    setOpenTabIds((prev) => {
+      const alive = prev.filter((id) => vault.notes.some((n) => n.id === id && !n.isTrashed));
+      const next = alive.includes(selectedNoteId) ? alive : [...alive, selectedNoteId].slice(-8);
+      try { localStorage.setItem('notaviva_open_tabs_v1', JSON.stringify(next)); } catch {}
+      return next.length === prev.length && next.every((id, i) => id === prev[i]) ? prev : next;
+    });
+  }, [selectedNoteId, vault.notes]);
+
   const filteredNotes = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     const todayIso = getLocalDateKey();
@@ -844,12 +864,21 @@ export default function App() {
       if (quickFilter === 'overdue' && getDueDateStatus(note.dueDate)?.tone !== 'overdue') return false;
 
       if (!query) return true;
-      const inTitle = note.title.toLowerCase().includes(query);
-      const inText = note.contentText.toLowerCase().includes(query);
-      const inTags = note.tags.some(
-        (t) => `#${t.toLowerCase()}`.includes(query) || t.toLowerCase().includes(query)
-      );
-      return inTitle || inText || inTags;
+      // Busca avançada: "frase exata", -termo exclui, #etiqueta, vários
+      // termos e sem acento (ex.: reuniao -cancelada #trabalho).
+      const norm = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      const hay = norm(`${note.title}\n${note.contentText}`);
+      const tagsNorm = note.tags.map((t) => norm(t));
+      const tokens = query.match(/-?"[^"]+"|-?#?\S+/g) || [];
+      return tokens.every((raw) => {
+        const exclude = raw.startsWith('-');
+        const term = norm(raw.replace(/^-/, '').replace(/^"|"$/g, ''));
+        if (!term) return true;
+        const found = term.startsWith('#')
+          ? tagsNorm.some((t) => t.includes(term.slice(1)))
+          : hay.includes(term) || tagsNorm.some((t) => t.includes(term));
+        return exclude ? !found : found;
+      });
     });
 
     return [...list].sort((a, b) => {
@@ -1957,7 +1986,7 @@ export default function App() {
 
   async function applyBatchPatch(
     ids: string[],
-    patch: Partial<Pick<Note, 'notebookId' | 'isFavorite' | 'isPinned' | 'isArchived' | 'isLocked' | 'isTrashed'>>
+    patch: Partial<Pick<Note, 'notebookId' | 'isFavorite' | 'isPinned' | 'isArchived' | 'isLocked' | 'isTrashed' | 'priority'>>
   ) {
     if (ids.length === 0) return;
     const now = new Date().toISOString();
@@ -2060,6 +2089,16 @@ export default function App() {
 
   async function handleBatchFavorite(ids: string[]) {
     await applyBatchPatch(ids, { isFavorite: true });
+  }
+
+  async function handleBatchPin(ids: string[]) {
+    await applyBatchPatch(ids, { isPinned: true });
+    setActionToast(`${ids.length} notas fixadas no topo.`);
+  }
+
+  async function handleBatchPriority(ids: string[], priority: NotePriority | null) {
+    await applyBatchPatch(ids, { priority });
+    setActionToast(priority ? `Prioridade aplicada em ${ids.length} notas.` : `Prioridade removida de ${ids.length} notas.`);
   }
 
   async function handleBatchArchive(ids: string[], archive: boolean) {
@@ -2596,14 +2635,21 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dueReminders, isPinLocked]);
 
-  function handleSnoozeReminder(note: Note) {
-    const next = new Date(Date.now() + 60 * 60 * 1000);
+  function handleSnoozeReminder(note: Note, minutes = 60) {
+    const next = minutes === -1
+      ? (() => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d; })()
+      : new Date(Date.now() + minutes * 60 * 1000);
     const pad = (n: number) => String(n).padStart(2, '0');
     const localIso = `${next.getFullYear()}-${pad(next.getMonth() + 1)}-${pad(
       next.getDate()
     )}T${pad(next.getHours())}:${pad(next.getMinutes())}`;
     handleUpdateNote(note.id, { reminderAt: localIso });
-    setActionToast('Lembrete adiado em 1 hora.');
+    setActionToast(minutes === -1 ? 'Lembrete adiado para amanhã às 9h.' : minutes === 10 ? 'Lembrete adiado em 10 minutos.' : 'Lembrete adiado em 1 hora.');
+  }
+
+  function handleCompleteReminder(note: Note) {
+    handleUpdateNote(note.id, { reminderAt: null });
+    setActionToast('Lembrete concluído.');
   }
 
   function handleDismissReminder(note: Note) {
@@ -2755,13 +2801,24 @@ export default function App() {
         run: () => setIsFlashcardsOpen(true),
       },
       {
+        id: 'random-old-note',
+        label: 'Abrir uma nota antiga aleatória',
+        hint: 'Revisitar',
+        run: () => {
+          const pool = vault.notes.filter((n) => !n.isTrashed && !n.isArchived);
+          if (!pool.length) return;
+          const pick = pool[Math.floor(Math.random() * pool.length)];
+          handleSelectInternalNote(pick.id);
+        },
+      },
+      {
         id: 'open-welcome',
         label: 'Abrir guia de boas-vindas',
         hint: 'Ajuda',
         run: () => setShowWelcomeModal(true),
       },
     ],
-    [prefs.viewLayout, activeTheme.mode, prefs.simpleMode, selectedNote]
+    [prefs.viewLayout, activeTheme.mode, prefs.simpleMode, selectedNote, vault.notes]
   );
 
   const isCheckingCloudPin = Boolean(user && cloudPinCheckedForUid !== user.uid);
@@ -2999,13 +3056,10 @@ export default function App() {
             >
               Abrir nota
             </button>
-            <button
-              type="button"
-              onClick={() => handleSnoozeReminder(dueReminders[0])}
-              className="px-2.5 py-1 rounded border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 font-medium"
-            >
-              Adiar 1h
-            </button>
+            <button type="button" onClick={() => handleSnoozeReminder(dueReminders[0], 10)} className="px-2.5 py-1 rounded border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 font-medium">Adiar 10 min</button>
+            <button type="button" onClick={() => handleSnoozeReminder(dueReminders[0], 60)} className="px-2.5 py-1 rounded border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 font-medium">Adiar 1h</button>
+            <button type="button" onClick={() => handleSnoozeReminder(dueReminders[0], -1)} className="px-2.5 py-1 rounded border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 font-medium">Amanhã 9h</button>
+            <button type="button" onClick={() => handleCompleteReminder(dueReminders[0])} className="px-2.5 py-1 rounded border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 font-medium">✓ Concluir</button>
             <button
               type="button"
               onClick={() => handleDismissReminder(dueReminders[0])}
@@ -3184,6 +3238,8 @@ export default function App() {
                     onRestoreAllTrash={handleRestoreAllTrash}
                     onBatchMoveNotebook={handleBatchMoveNotebook}
                     onBatchFavorite={handleBatchFavorite}
+                    onBatchPin={handleBatchPin}
+                    onBatchPriority={handleBatchPriority}
                     onBatchArchive={handleBatchArchive}
                     onBatchMerge={handleBatchMerge}
                     onBatchTrash={handleBatchTrash}
@@ -3238,6 +3294,29 @@ export default function App() {
                 </div>
               )}
 
+              {openTabIds.length > 1 && (
+                <div className="flex items-center gap-1 px-2 py-1 overflow-x-auto shrink-0 print:hidden" role="tablist" aria-label="Notas abertas">
+                  {openTabIds.map((id) => {
+                    const tabNote = vault.notes.find((n) => n.id === id);
+                    if (!tabNote) return null;
+                    const active = id === selectedNoteId;
+                    return (
+                      <span key={id} className={`inline-flex items-center gap-1 max-w-[180px] rounded-lg px-2 py-1 text-xs ${active ? 'nv-tab-active font-semibold' : 'opacity-75'}`}>
+                        <button type="button" role="tab" aria-selected={active} onClick={() => handleSelectInternalNote(id)} className="truncate bg-transparent">
+                          {tabNote.title.trim() || 'Sem título'}
+                        </button>
+                        <button type="button" aria-label={`Fechar aba ${tabNote.title.trim() || 'Sem título'}`} className="bg-transparent shrink-0" onClick={() => {
+                          setOpenTabIds((prev) => {
+                            const next = prev.filter((x) => x !== id);
+                            try { localStorage.setItem('notaviva_open_tabs_v1', JSON.stringify(next)); } catch {}
+                            return next;
+                          });
+                        }}>×</button>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
               <RichEditor
                 note={selectedNote}
                 allNotes={vault.notes}

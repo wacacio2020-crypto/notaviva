@@ -347,7 +347,7 @@ export async function updateFirestoreNote(uid: string, note: Note): Promise<void
 export async function batchUpdateFirestoreNotes(
   uid: string,
   noteIds: string[],
-  patch: Partial<Pick<Note, 'notebookId' | 'isFavorite' | 'isPinned' | 'isArchived' | 'isLocked' | 'isTrashed'>>
+  patch: Partial<Pick<Note, 'notebookId' | 'isFavorite' | 'isPinned' | 'isArchived' | 'isLocked' | 'isTrashed' | 'priority'>>
 ): Promise<void> {
   if (noteIds.length === 0) return;
   const notesPath = `users/${uid}/notes`;
@@ -360,6 +360,7 @@ export async function batchUpdateFirestoreNotes(
   if (patch.isArchived !== undefined) payload.isArchived = Boolean(patch.isArchived);
   if (patch.isLocked !== undefined) payload.isLocked = Boolean(patch.isLocked);
   if (patch.isTrashed !== undefined) payload.isTrashed = Boolean(patch.isTrashed);
+  if (patch.priority !== undefined) payload.priority = patch.priority === 'high' || patch.priority === 'medium' || patch.priority === 'low' ? patch.priority : null;
 
   try {
     for (let i = 0; i < noteIds.length; i += 250) {

@@ -1,5 +1,4 @@
 import {
-  AlarmClock,
   Archive,
   ArchiveRestore,
   ArrowDown,
@@ -10,17 +9,11 @@ import {
   CalendarClock,
   Check,
   CheckSquare,
-  ChevronRight,
-  Clock,
   Columns3,
-  Copy,
   Download,
-  ExternalLink,
   Eye,
   EyeOff,
-  FolderInput,
   GripVertical,
-  HelpCircle,
   LayoutGrid,
   List,
   ListChecks,
@@ -36,8 +29,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { ActiveView, Note, Notebook, NotePriority, SortOption } from '../types';
+import React, { useMemo, useRef, useState } from 'react';
+import type { ActiveView, Note, Notebook, SortOption } from '../types';
 import { exportSelectedNotesZip, getDaysSince } from '../utils/noteExtras';
 import {
   countWords,
@@ -45,13 +38,8 @@ import {
   getChecklistProgress,
   getDueDateStatus,
 } from '../utils/noteHelpers';
-import {
-  computeSnoozeTarget,
-  formatCountdownShort,
-  type ReminderMeta,
-} from '../utils/reminders';
 import type { ListDensity, ListViewLayout } from '../utils/userPrefs';
-import { getNoteBgSwatch, getNoteCoverTheme } from '../utils/noteAppearance';
+import { getNoteBgSwatch } from './EditorToolsModals';
 
 export type QuickSearchFilter = 'none' | 'image' | 'link' | 'untagged' | 'today' | 'overdue' | 'priority';
 
@@ -86,6 +74,8 @@ interface NoteListPaneProps {
   onRestoreAllTrash: () => void;
   onBatchMoveNotebook: (ids: string[], notebookId: string) => void;
   onBatchFavorite: (ids: string[]) => void;
+  onBatchPin: (ids: string[]) => void;
+  onBatchPriority: (ids: string[], priority: 'high' | 'medium' | 'low' | null) => void;
   onBatchArchive: (ids: string[], archive: boolean) => void;
   onBatchMerge: (ids: string[]) => void;
   onBatchTrash: (ids: string[]) => void;
@@ -94,31 +84,7 @@ interface NoteListPaneProps {
   onOpenMobileSidebar: () => void;
   onSaveCurrentSearch?: () => void;
   isCurrentSearchSaved?: boolean;
-  hasPin?: boolean;
-  onQuickLock?: () => void;
-  onOpenInNewTab?: (id: string) => void;
-  onDuplicateNote?: (id: string) => void;
-  onMoveNoteToNotebook?: (id: string, notebookId: string) => void;
-  onArchiveNote?: (id: string, archive: boolean) => void;
-  onDeleteForever?: (id: string) => void;
-  selectedTags?: string[];
-  onToggleMultiTag?: (tag: string) => void;
-  onClearSelectedTags?: () => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
-  snoozedNotesMap?: Record<string, string>;
-  showSnoozed?: boolean;
-  onToggleShowSnoozed?: () => void;
-  onSnoozeNoteUntil?: (noteId: string, untilIso: string | null) => void;
-  pinnedMiniTabs?: string[];
-  onTogglePinMiniTab?: (noteId: string) => void;
-  onBatchReminder?: (ids: string[], reminderAt: string) => void;
-  onBatchPin?: (ids: string[]) => void;
-  onBatchPriority?: (ids: string[], priority: NotePriority | null) => void;
-  onBatchAddTag?: (ids: string[], tag: string) => void;
-  triageMode?: boolean;
-  onTriageAction?: (noteId: string, action: 'keep' | 'archive' | 'trash' | 'snooze1d') => void;
-  onExitTriage?: () => void;
-  reminderMetaMap?: Record<string, ReminderMeta>;
 }
 
 export const NoteListPane: React.FC<NoteListPaneProps> = ({
@@ -152,6 +118,8 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   onRestoreAllTrash,
   onBatchMoveNotebook,
   onBatchFavorite,
+  onBatchPin,
+  onBatchPriority,
   onBatchArchive,
   onBatchMerge,
   onBatchTrash,
@@ -160,31 +128,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   onOpenMobileSidebar,
   onSaveCurrentSearch,
   isCurrentSearchSaved = false,
-  hasPin = false,
-  onQuickLock,
-  onOpenInNewTab,
-  onDuplicateNote,
-  onMoveNoteToNotebook,
-  onArchiveNote,
-  onDeleteForever,
-  selectedTags = [],
-  onToggleMultiTag,
-  onClearSelectedTags,
   searchInputRef,
-  snoozedNotesMap = {},
-  showSnoozed = false,
-  onToggleShowSnoozed,
-  onSnoozeNoteUntil,
-  pinnedMiniTabs = [],
-  onTogglePinMiniTab,
-  onBatchReminder,
-  onBatchPin,
-  onBatchPriority,
-  onBatchAddTag,
-  triageMode = false,
-  onTriageAction,
-  onExitTriage,
-  reminderMetaMap = {},
 }) => {
   const [draggedNoteId, setDraggedNoteId] = useState<string | null>(null);
   const [dragOverNoteId, setDragOverNoteId] = useState<string | null>(null);
@@ -192,89 +136,8 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [batchTagDraft, setBatchTagDraft] = useState('');
   const [fileDropActive, setFileDropActive] = useState(false);
-  const [showSearchTips, setShowSearchTips] = useState(false);
   const [swipeUi, setSwipeUi] = useState<{ noteId: string; offsetX: number } | null>(null);
-  const [contextMenu, setContextMenu] = useState<{
-    noteId: string;
-    x: number;
-    y: number;
-  } | null>(null);
-  const [showMoveMenu, setShowMoveMenu] = useState(false);
-
-  const contextMenuRef = useRef<HTMLDivElement>(null);
-  const snoozedCount = Object.keys(snoozedNotesMap).length;
-
-  useEffect(() => {
-    const triageHandler = onTriageAction;
-    if (!triageMode || !triageHandler || notes.length === 0) return;
-    const currentTriageNote = notes.find((n) => n.id === selectedNoteId) || notes[0];
-    if (!currentTriageNote) return;
-    const triageNoteId = currentTriageNote.id;
-
-    function handleTriageKey(ev: KeyboardEvent) {
-      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-      const target = ev.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      const k = ev.key.toLowerCase();
-      if (k === 'k' || k === 'arrowright') {
-        ev.preventDefault();
-        triageHandler?.(triageNoteId, 'keep');
-      } else if (k === 'a') {
-        ev.preventDefault();
-        triageHandler?.(triageNoteId, 'archive');
-      } else if (k === 's') {
-        ev.preventDefault();
-        triageHandler?.(triageNoteId, 'snooze1d');
-      } else if (k === 'l') {
-        ev.preventDefault();
-        triageHandler?.(triageNoteId, 'trash');
-      }
-    }
-
-    window.addEventListener('keydown', handleTriageKey);
-    return () => window.removeEventListener('keydown', handleTriageKey);
-  }, [notes, onTriageAction, selectedNoteId, triageMode]);
-
-  useEffect(() => {
-    if (!contextMenu) return;
-    const handlePointerDown = (ev: MouseEvent) => {
-      if (contextMenuRef.current && !contextMenuRef.current.contains(ev.target as Node)) {
-        setContextMenu(null);
-        setShowMoveMenu(false);
-      }
-    };
-    const handleKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        setContextMenu(null);
-        setShowMoveMenu(false);
-      }
-    };
-    const handleScroll = (ev: Event) => {
-      if (contextMenuRef.current && contextMenuRef.current.contains(ev.target as Node)) {
-        return;
-      }
-      setContextMenu(null);
-      setShowMoveMenu(false);
-    };
-    window.addEventListener('mousedown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('scroll', handleScroll, true);
-    return () => {
-      window.removeEventListener('mousedown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('scroll', handleScroll, true);
-    };
-  }, [contextMenu]);
 
   const swipeTouchRef = useRef<{
     noteId: string;
@@ -285,34 +148,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   } | null>(null);
   const suppressSwipeClickRef = useRef(false);
 
-  useEffect(() => {
-    setConfirmEmptyTrash(false);
-    setSelectMode(false);
-    setSelectedIds([]);
-  }, [activeView]);
-
-  useEffect(() => {
-    if (!selectMode && !showSearchTips) return;
-    const handleKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key !== 'Escape') return;
-      if (showSearchTips) {
-        setShowSearchTips(false);
-        return;
-      }
-      if (selectMode) {
-        setSelectMode(false);
-        setSelectedIds([]);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectMode, showSearchTips]);
-
-  const contextTargetNote = contextMenu
-    ? notes.find((n) => n.id === contextMenu.noteId) ?? null
-    : null;
-
-  const notebookMap = useMemo(() => new Map(notebooks.map((nb) => [nb.id, nb])), [notebooks]);
+  const notebookMap = new Map(notebooks.map((nb) => [nb.id, nb]));
   const canReorder =
     activeView.type !== 'trash' &&
     activeView.type !== 'due' &&
@@ -354,7 +190,6 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   else if (activeView.type === 'recent') viewTitle = 'Recentes';
   else if (activeView.type === 'archived') viewTitle = 'Arquivo';
   else if (activeView.type === 'trash') viewTitle = 'Lixeira';
-  else if (selectedTags.length > 0) viewTitle = selectedTags.map((t) => `#${t}`).join(' + ');
   else if (activeView.type === 'tag') viewTitle = `#${activeView.tag}`;
   else if (activeView.type === 'notebook') {
     viewTitle = notebookMap.get(activeView.notebookId)?.name || 'Caderno';
@@ -463,7 +298,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
           setFileDropActive(false);
         }
       }}
-      className={`nv-pane-list relative flex flex-col h-full shrink-0 bg-white dark:bg-slate-950 border-r-0 md:border-r border-slate-200 dark:border-slate-800 ${
+      className={`relative flex flex-col h-full shrink-0 bg-white dark:bg-slate-950 border-r-0 md:border-r border-slate-200 dark:border-slate-800 ${
         isGridMode ? 'w-full md:w-[460px] lg:w-[540px]' : 'nv-responsive-list'
       }`}
     >
@@ -497,7 +332,6 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                 type="button"
                 onClick={() => onChangeViewLayout(isGridMode ? 'list' : 'grid')}
                 title={isGridMode ? 'Alternar para lista vertical' : 'Alternar para grade de cartões'}
-                aria-label={isGridMode ? 'Alternar para lista vertical' : 'Alternar para grade de cartões'}
                 className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 {isGridMode ? <List className="w-3.5 h-3.5" /> : <LayoutGrid className="w-3.5 h-3.5" />}
@@ -506,7 +340,6 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                 type="button"
                 onClick={() => onChangeViewLayout('kanban')}
                 title="Abrir Quadro Kanban"
-                aria-label="Abrir Quadro Kanban"
                 className="p-1.5 rounded-md text-slate-500 hover:text-emerald-600 dark:text-slate-400 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <Columns3 className="w-3.5 h-3.5" />
@@ -515,7 +348,6 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                 type="button"
                 onClick={onToggleDensity}
                 title={listDensity === 'compact' ? 'Modo detalhado (com prévia)' : 'Modo compacto (apenas títulos)'}
-                aria-label={listDensity === 'compact' ? 'Alternar para modo detalhado' : 'Alternar para modo compacto'}
                 className={`p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 ${
                   listDensity === 'compact'
                     ? 'text-emerald-600 dark:text-emerald-400'
@@ -528,7 +360,6 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                 type="button"
                 onClick={onTogglePrivacyBlur}
                 title={privacyBlur ? 'Mostrar prévias normalmente' : 'Ofuscar prévias (Modo Privacidade)'}
-                aria-label={privacyBlur ? 'Mostrar prévias normalmente' : 'Ofuscar prévias das notas'}
                 className={`p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 ${
                   privacyBlur
                     ? 'text-emerald-600 dark:text-emerald-400'
@@ -542,22 +373,6 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
           <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 ml-1">
             {notes.length}
           </span>
-          {onQuickLock && (
-            <button
-              type="button"
-              onClick={onQuickLock}
-              title={hasPin ? 'Trancar agora (Ctrl+Shift+L)' : 'Configurar PIN para trancar rápido'}
-              aria-label={hasPin ? 'Trancar agora' : 'Configurar PIN'}
-              className={`ml-0.5 inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                hasPin
-                  ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800/70'
-                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Lock className="w-3 h-3 shrink-0" />
-              <span className="hidden sm:inline">{hasPin ? 'Trancar' : 'PIN'}</span>
-            </button>
-          )}
         </div>
       </div>
 
@@ -565,172 +380,46 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
       <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
         <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  if (searchQuery) {
-                    e.preventDefault();
-                    onSearchChange('');
-                  } else if (showSearchTips) {
-                    e.preventDefault();
-                    setShowSearchTips(false);
-                  }
-                  return;
-                }
-                if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && notes.length > 0) {
-                  e.preventDefault();
-                  const curIdx = selectedNoteId
-                    ? notes.findIndex((n) => n.id === selectedNoteId)
-                    : -1;
-                  const nextIdx =
-                    e.key === 'ArrowDown'
-                      ? curIdx < 0 || curIdx >= notes.length - 1
-                        ? 0
-                        : curIdx + 1
-                      : curIdx <= 0
-                      ? notes.length - 1
-                      : curIdx - 1;
-                  const nextNote = notes[nextIdx];
-                  if (nextNote) {
-                    onSelectNote(nextNote.id);
-                    requestAnimationFrame(() => {
-                      document
-                        .querySelector<HTMLElement>(`[data-note-card-id="${nextNote.id}"]`)
-                        ?.scrollIntoView({ block: 'nearest' });
-                    });
-                  }
-                }
-              }}
-              placeholder='Buscar notas (ex: tag:trabalho "frase" -rascunho)...'
-              className="w-full pl-9 pr-20 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 transition-colors"
-            />
-            <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
-              {(searchQuery.trim() || quickFilter !== 'none') && onSaveCurrentSearch && !simpleMode && (
-                <button
-                  type="button"
-                  onClick={onSaveCurrentSearch}
-                  title={
-                    isCurrentSearchSaved
-                      ? 'Busca salva na barra lateral'
-                      : 'Salvar esta busca na barra lateral'
-                  }
-                  aria-label="Salvar busca na barra lateral"
-                  className={`p-1 rounded transition-colors ${
-                    isCurrentSearchSaved
-                      ? 'text-amber-500'
-                      : 'text-slate-400 hover:text-amber-500'
-                  }`}
-                >
-                  <Bookmark className={`w-3.5 h-3.5 ${isCurrentSearchSaved ? 'fill-amber-500' : ''}`} />
-                </button>
-              )}
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => onSearchChange('')}
-                  aria-label="Limpar busca"
-                  className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-              {!simpleMode && (
-                <button
-                  type="button"
-                  onClick={() => setShowSearchTips((v) => !v)}
-                  title="Operadores de busca avançada"
-                  aria-label="Dicas de busca avançada"
-                  className={`p-1 rounded transition-colors ${
-                    showSearchTips
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <HelpCircle className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {showSearchTips && !simpleMode && (
-            <div className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 text-[11px] space-y-1.5">
-              <div className="flex items-center justify-between text-slate-600 dark:text-slate-300 font-semibold">
-                <span>Filtros rápidos na busca (clique para testar):</span>
-                <button
-                  type="button"
-                  onClick={() => setShowSearchTips(false)}
-                  aria-label="Fechar dicas de busca"
-                  className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {[
-                  { token: 'tag:', hint: 'Por etiqueta' },
-                  { token: 'caderno:', hint: 'Por caderno' },
-                  { token: '"frase exata"', hint: 'Frase exata' },
-                  { token: '-palavra', hint: 'Excluir palavra' },
-                  { token: 'sem:tag', hint: 'Sem etiquetas' },
-                  { token: 'has:checklist', hint: 'Com tarefas' },
-                  { token: 'prioridade:alta', hint: 'Prioridade alta (alta/media/baixa)' },
-                  { token: 'favorita', hint: 'Notas favoritas' },
-                  { token: 'atrasada', hint: 'Prazo ou lembrete vencido' },
-                  { token: 'prazo:hoje', hint: 'Vencem hoje' },
-                  { token: 'atualizada:7d', hint: 'Editadas nos últimos 7 dias' },
-                  { token: 'has:audio', hint: 'Com áudio gravado' },
-                  { token: 'has:table', hint: 'Com tabela' },
-                  { token: 'cifrada', hint: 'Notas criptografadas' },
-                ].map((op) => (
-                  <button
-                    key={op.token}
-                    type="button"
-                    title={op.hint}
-                    onClick={() => {
-                      const prefix = searchQuery.trim() ? `${searchQuery.trim()} ` : '';
-                      onSearchChange(`${prefix}${op.token}`);
-                      searchInputRef.current?.focus();
-                    }}
-                    className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 font-mono text-slate-700 dark:text-slate-200 hover:border-emerald-500 whitespace-nowrap"
-                  >
-                    {op.token}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-        {/* Multi-Tag Combined AND Filter Bar */}
-        {selectedTags.length > 0 && activeView.type !== 'trash' && (
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-slate-500 dark:text-slate-400 font-semibold">Tags (E):</span>
-            {selectedTags.map((tag) => (
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Buscar notas (Ctrl+K)..."
+            className="w-full pl-9 pr-14 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-emerald-600 transition-colors"
+          />
+          <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+            {(searchQuery.trim() || quickFilter !== 'none') && onSaveCurrentSearch && !simpleMode && (
               <button
-                key={tag}
                 type="button"
-                onClick={() => onToggleMultiTag?.(tag)}
-                title={`Remover #${tag}`}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-400 text-emerald-800 dark:bg-emerald-950/60 dark:border-emerald-700 dark:text-emerald-300 font-semibold"
+                onClick={onSaveCurrentSearch}
+                title={
+                  isCurrentSearchSaved
+                    ? 'Busca salva na barra lateral'
+                    : 'Salvar esta busca na barra lateral'
+                }
+                aria-label="Salvar busca na barra lateral"
+                className={`p-1 rounded transition-colors ${
+                  isCurrentSearchSaved
+                    ? 'text-amber-500'
+                    : 'text-slate-400 hover:text-amber-500'
+                }`}
               >
-                <span>#{tag}</span>
-                <X className="w-3 h-3" />
+                <Bookmark className={`w-3.5 h-3.5 ${isCurrentSearchSaved ? 'fill-amber-500' : ''}`} />
               </button>
-            ))}
-            {onClearSelectedTags && (
+            )}
+            {searchQuery && (
               <button
                 type="button"
-                onClick={onClearSelectedTags}
-                className="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 underline ml-1"
+                onClick={() => onSearchChange('')}
+                aria-label="Limpar busca"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
               >
-                Limpar
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
-        )}
+        </div>
 
         {/* Quick Search Filter Chips */}
         {activeView.type !== 'trash' && !simpleMode && (
@@ -742,7 +431,7 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                   key={chip.id}
                   type="button"
                   onClick={() => onQuickFilterChange(active ? 'none' : chip.id)}
-                  className={`px-2 py-0.5 rounded text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                  className={`px-2 py-0.5 rounded text-[11px] font-medium border transition-colors ${
                     active
                       ? 'bg-emerald-50 border-emerald-500 text-emerald-800 dark:bg-emerald-950/60 dark:border-emerald-700 dark:text-emerald-300'
                       : 'border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -752,20 +441,6 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                 </button>
               );
             })}
-            {snoozedCount > 0 && onToggleShowSnoozed && (
-              <button
-                type="button"
-                onClick={onToggleShowSnoozed}
-                title="Mostrar ou ocultar notas adiadas (Soneca)"
-                className={`px-2 py-0.5 rounded text-[11px] font-medium border transition-colors whitespace-nowrap ${
-                  showSnoozed
-                    ? 'bg-amber-50 border-amber-400 text-amber-800 dark:bg-amber-950/50 dark:border-amber-700 dark:text-amber-300'
-                    : 'border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                Adiadas ({snoozedCount})
-              </button>
-            )}
           </div>
         )}
 
@@ -964,6 +639,11 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                     >
                       Favoritar
                     </button>
+                    <button type="button" onClick={() => { onBatchPin(visibleSelectedIds); setSelectMode(false); setSelectedIds([]); }} className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 font-medium">📌 Fixar</button>
+                    <select defaultValue="" aria-label="Prioridade das selecionadas" onChange={(e) => { if (!e.target.value) return; onBatchPriority(visibleSelectedIds, e.target.value === 'none' ? null : (e.target.value as 'high' | 'medium' | 'low')); setSelectMode(false); setSelectedIds([]); }} className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 max-w-[135px]">
+                      <option value="" disabled>Prioridade...</option>
+                      <option value="high">Alta</option><option value="medium">Média</option><option value="low">Baixa</option><option value="none">Sem prioridade</option>
+                    </select>
                     <button
                       type="button"
                       onClick={() => {
@@ -1013,104 +693,6 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                       <Download className="w-3 h-3" />
                       <span>.zip</span>
                     </button>
-                    {onBatchReminder && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onBatchReminder(visibleSelectedIds, computeSnoozeTarget('1h'));
-                            setSelectMode(false);
-                            setSelectedIds([]);
-                          }}
-                          title="Agendar lembrete em +1 hora para selecionadas"
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 font-medium whitespace-nowrap"
-                        >
-                          <Bell className="w-3 h-3" />
-                          <span>Lemb. +1h</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onBatchReminder(visibleSelectedIds, computeSnoozeTarget('tomorrow9'));
-                            setSelectMode(false);
-                            setSelectedIds([]);
-                          }}
-                          title="Agendar lembrete para Amanhã 09h para selecionadas"
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 font-medium whitespace-nowrap"
-                        >
-                          <Clock className="w-3 h-3" />
-                          <span>Amanhã 09h</span>
-                        </button>
-                      </>
-                    )}
-                    {onBatchPin && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onBatchPin(visibleSelectedIds);
-                          setSelectMode(false);
-                          setSelectedIds([]);
-                        }}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 font-medium whitespace-nowrap"
-                      >
-                        <Pin className="w-3 h-3" />
-                        <span>Fixar</span>
-                      </button>
-                    )}
-                    {onBatchPriority && (
-                      <select
-                        defaultValue=""
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (!val) return;
-                          onBatchPriority(
-                            visibleSelectedIds,
-                            val === 'none' ? null : (val as NotePriority)
-                          );
-                          setSelectMode(false);
-                          setSelectedIds([]);
-                        }}
-                        aria-label="Definir prioridade em lote"
-                        className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 max-w-[125px]"
-                      >
-                        <option value="" disabled>
-                          Prioridade...
-                        </option>
-                        <option value="high">Alta</option>
-                        <option value="medium">Média</option>
-                        <option value="low">Baixa</option>
-                        <option value="none">Remover</option>
-                      </select>
-                    )}
-                    {onBatchAddTag && (
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          const clean = batchTagDraft.trim().replace(/^#/, '');
-                          if (!clean) return;
-                          onBatchAddTag(visibleSelectedIds, clean);
-                          setBatchTagDraft('');
-                          setSelectMode(false);
-                          setSelectedIds([]);
-                        }}
-                        className="inline-flex items-center gap-1"
-                      >
-                        <input
-                          type="text"
-                          value={batchTagDraft}
-                          onChange={(e) => setBatchTagDraft(e.target.value)}
-                          placeholder="+ #etiqueta"
-                          className="w-24 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 text-[11px] focus:outline-none focus:border-emerald-600"
-                        />
-                        <button
-                          type="submit"
-                          disabled={!batchTagDraft.trim()}
-                          className="px-2 py-1 rounded bg-emerald-600 disabled:opacity-40 text-white font-semibold whitespace-nowrap"
-                        >
-                          Tag
-                        </button>
-                      </form>
-                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -1140,70 +722,6 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
             )}
           </div>
         )}
-        {/* Inbox Zero Triage Banner */}
-        {triageMode && onTriageAction && notes.length > 0 && (() => {
-          const currentIndex = Math.max(0, notes.findIndex((n) => n.id === selectedNoteId));
-          const currentTriageNote = notes[currentIndex] || notes[0];
-          const progressPct = Math.round(((currentIndex + 1) / notes.length) * 100);
-          return (
-            <div className="p-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 space-y-2 text-[11px]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-emerald-800 dark:text-emerald-200 truncate font-mono tabular-nums">
-                  Triagem Inbox Zero · {currentIndex + 1}/{notes.length}
-                </span>
-                {onExitTriage && (
-                  <button
-                    type="button"
-                    onClick={onExitTriage}
-                    className="text-slate-500 hover:text-slate-800 dark:hover:text-white font-semibold"
-                  >
-                    Sair
-                  </button>
-                )}
-              </div>
-              <div className="w-full h-1 rounded-full bg-emerald-200/70 dark:bg-emerald-900 overflow-hidden">
-                <div className="h-full bg-emerald-600 transition-all" style={{ width: `${progressPct}%` }} />
-              </div>
-              <p className="text-slate-700 dark:text-slate-200 font-medium truncate">
-                {currentTriageNote.title.trim() || 'Nota sem título'}
-              </p>
-              <div className="flex flex-wrap gap-1">
-                <button
-                  type="button"
-                  onClick={() => onTriageAction(currentTriageNote.id, 'keep')}
-                  title="Atalho: K"
-                  className="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-semibold whitespace-nowrap"
-                >
-                  Manter (K)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onTriageAction(currentTriageNote.id, 'archive')}
-                  title="Atalho: A"
-                  className="px-2 py-1 rounded bg-emerald-600 text-white font-semibold whitespace-nowrap"
-                >
-                  Arquivar (A)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onTriageAction(currentTriageNote.id, 'snooze1d')}
-                  title="Atalho: S"
-                  className="px-2 py-1 rounded bg-amber-600 text-white font-semibold whitespace-nowrap"
-                >
-                  Adiar 24h (S)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onTriageAction(currentTriageNote.id, 'trash')}
-                  title="Atalho: L"
-                  className="px-2 py-1 rounded bg-red-600 text-white font-semibold whitespace-nowrap"
-                >
-                  Lixeira (L)
-                </button>
-              </div>
-            </div>
-          );
-        })()}
       </div>
 
       {/* Notes List / Grid */}
@@ -1266,14 +784,12 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
             const dueBadge = getDueDateStatus(note.dueDate);
             const trashDays = activeView.type === 'trash' ? getDaysSince(note.updatedAt) : null;
             const isCheckedBatch = visibleSelectedIds.includes(note.id);
-            const coverTheme = getNoteCoverTheme(note.coverColor);
-            const canDragCard = !selectMode && activeView.type !== 'trash';
             const draggedNote = draggedNoteId ? notes.find((n) => n.id === draggedNoteId) : null;
             const samePinGroup = draggedNote
               ? Boolean(draggedNote.isPinned) === Boolean(note.isPinned)
               : false;
             const isDragOver =
-              canReorder && dragOverNoteId === note.id && draggedNoteId !== note.id && samePinGroup;
+              dragOverNoteId === note.id && draggedNoteId !== note.id && samePinGroup;
             const hasPinnedNotes =
               !isGridMode && activeView.type !== 'trash' && notes.some((n) => n.isPinned);
             const hasUnpinnedNotes =
@@ -1405,12 +921,10 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                       swipeTouchRef.current = null;
                       setSwipeUi(null);
                     }}
-                    draggable={canDragCard}
+                    draggable={canReorder && !selectMode}
                     onDragStart={(e) => {
-                      if (!canDragCard) return;
                       setDraggedNoteId(note.id);
                       e.dataTransfer.effectAllowed = 'move';
-                      e.dataTransfer.setData('application/x-notaviva-note', note.id);
                       e.dataTransfer.setData('text/plain', note.id);
                     }}
                     onDragOver={(e) => {
@@ -1430,19 +944,6 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                       setDraggedNoteId(null);
                       setDragOverNoteId(null);
                     }}
-                    onContextMenu={(e) => {
-                      if (selectMode) return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      const menuWidth = 228;
-                      const menuHeight = 330;
-                      setShowMoveMenu(false);
-                      setContextMenu({
-                        noteId: note.id,
-                        x: Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth)),
-                        y: Math.max(8, Math.min(e.clientY, window.innerHeight - menuHeight)),
-                      });
-                    }}
                     onClick={() => {
                       if (suppressSwipeClickRef.current) return;
                       if (selectMode) {
@@ -1453,34 +954,16 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                     }}
                     role="button"
                     tabIndex={0}
-                    data-note-card-id={note.id}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         if (selectMode) toggleSelectId(note.id);
                         else onSelectNote(note.id);
-                      } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && notes.length > 1) {
-                        e.preventDefault();
-                        const nextIdx =
-                          e.key === 'ArrowDown'
-                            ? Math.min(notes.length - 1, index + 1)
-                            : Math.max(0, index - 1);
-                        const nextNote = notes[nextIdx];
-                        if (nextNote && nextNote.id !== note.id) {
-                          if (!selectMode) onSelectNote(nextNote.id);
-                          requestAnimationFrame(() => {
-                            const nextEl = document.querySelector<HTMLElement>(
-                              `[data-note-card-id="${nextNote.id}"]`
-                            );
-                            nextEl?.focus();
-                            nextEl?.scrollIntoView({ block: 'nearest' });
-                          });
-                        }
                       }
                     }}
                     className={`group relative flex items-stretch gap-2 cursor-pointer transition-[background-color,transform] duration-150 ${
                       isGridMode
-                        ? `rounded-xl border overflow-hidden p-3 ${coverTheme ? 'pt-3.5' : ''}`
+                        ? 'rounded-xl border p-3'
                         : listDensity === 'compact'
                         ? 'px-2.5 py-2'
                         : 'px-2.5 py-3.5'
@@ -1500,12 +983,6 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                         : 'bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-900/60'
                     }`}
                   >
-                  {isGridMode && coverTheme && (
-                    <div
-                      aria-hidden="true"
-                      className={`absolute top-0 inset-x-0 h-1 ${coverTheme.barClass}`}
-                    />
-                  )}
                   {selectMode && (
                     <div
                       className="flex items-center justify-center shrink-0 pl-1"
@@ -1570,23 +1047,12 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                             : 'text-slate-900 dark:text-slate-100'
                         }`}
                       >
-                        {!isGridMode && coverTheme && (
-                          <span
-                            aria-hidden="true"
-                            className={`w-2 h-2 rounded-full shrink-0 ${coverTheme.barClass}`}
-                          />
-                        )}
                         {note.bgColor && (
                           <span
                             title="Cor personalizada da nota"
                             className="w-2.5 h-2.5 rounded-full border border-black/15 dark:border-white/25 shrink-0"
                             style={{ backgroundColor: getNoteBgSwatch(note.bgColor) || undefined }}
                           />
-                        )}
-                        {note.icon && (
-                          <span className="text-sm leading-none shrink-0" aria-hidden="true">
-                            {note.icon}
-                          </span>
                         )}
                         {note.isLocked && (
                           <Lock className="w-3 h-3 text-amber-500 shrink-0" />
@@ -1718,48 +1184,23 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
                           <span>{dueBadge.label}</span>
                         </span>
                       )}
-                      {note.reminderAt && (() => {
-                        const remMeta = reminderMetaMap[note.id];
-                        const isOverdue = new Date(note.reminderAt).getTime() <= Date.now();
-                        const cd = formatCountdownShort(note.reminderAt);
-                        return (
-                          <>
-                            <span
-                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 font-mono tabular-nums ${
-                                isOverdue
-                                  ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
-                                  : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
-                              }`}
-                            >
-                              <Bell className="w-2.5 h-2.5" />
-                              <span>
-                                {new Date(note.reminderAt).toLocaleString('pt-BR', {
-                                  day: '2-digit',
-                                  month: '2-digit',
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })}
-                                {cd ? ` · ${cd}` : ''}
-                              </span>
-                            </span>
-                            {remMeta?.snoozeCount ? (
-                              <span
-                                className={`px-1 py-0.5 rounded text-[10px] font-semibold shrink-0 tabular-nums ${
-                                  remMeta.snoozeCount >= 3
-                                    ? 'bg-amber-200 text-amber-900 dark:bg-amber-950/70 dark:text-amber-300'
-                                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                                }`}
-                              >
-                                Adiado {remMeta.snoozeCount}x
-                              </span>
-                            ) : null}
-                          </>
-                        );
-                      })()}
-                      {snoozedNotesMap[note.id] && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 shrink-0">
-                          <AlarmClock className="w-2.5 h-2.5" />
-                          <span>Oculta</span>
+                      {note.reminderAt && (
+                        <span
+                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                            new Date(note.reminderAt).getTime() <= Date.now()
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                              : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                          }`}
+                        >
+                          <Bell className="w-2.5 h-2.5" />
+                          <span>
+                            {new Date(note.reminderAt).toLocaleString('pt-BR', {
+                              day: '2-digit',
+                              month: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
                         </span>
                       )}
                     </div>
@@ -1771,250 +1212,6 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
           })
         )}
       </div>
-
-      {contextMenu && contextTargetNote && (
-        <div
-          ref={contextMenuRef}
-          role="menu"
-          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
-          className="fixed z-50 w-56 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl py-1.5 text-xs text-slate-700 dark:text-slate-200"
-        >
-          {!contextTargetNote.isTrashed ? (
-            <>
-              {onOpenInNewTab && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onOpenInNewTab(contextTargetNote.id);
-                    setContextMenu(null);
-                  }}
-                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 font-medium"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>Abrir em nova aba</span>
-                </button>
-              )}
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onTogglePin(contextTargetNote.id);
-                  setContextMenu(null);
-                }}
-                className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
-              >
-                <Pin className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                <span>{contextTargetNote.isPinned ? 'Desafixar nota' : 'Fixar no topo'}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onToggleFavorite(contextTargetNote.id);
-                  setContextMenu(null);
-                }}
-                className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
-              >
-                <Star
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    contextTargetNote.isFavorite ? 'text-amber-500 fill-amber-500' : 'text-slate-500'
-                  }`}
-                />
-                <span>
-                  {contextTargetNote.isFavorite ? 'Remover dos favoritos' : 'Favoritar nota'}
-                </span>
-              </button>
-              {onDuplicateNote && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onDuplicateNote(contextTargetNote.id);
-                    setContextMenu(null);
-                  }}
-                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
-                >
-                  <Copy className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                  <span>Duplicar nota</span>
-                </button>
-              )}
-              {onMoveNoteToNotebook && notebooks.length > 0 && (
-                <div className="border-y border-slate-100 dark:border-slate-800 my-1 py-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowMoveMenu((v) => !v)}
-                    className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2"
-                  >
-                    <span className="flex items-center gap-2">
-                      <FolderInput className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                      <span>Mover para caderno</span>
-                    </span>
-                    <ChevronRight
-                      className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
-                        showMoveMenu ? 'rotate-90' : ''
-                      }`}
-                    />
-                  </button>
-                  {showMoveMenu && (
-                    <div className="max-h-40 overflow-y-auto pl-4 pr-1 py-0.5 space-y-0.5 bg-slate-50/70 dark:bg-slate-950/50">
-                      {notebooks.map((nb) => {
-                        const isCurrent = nb.id === contextTargetNote.notebookId;
-                        return (
-                          <button
-                            key={nb.id}
-                            type="button"
-                            disabled={isCurrent}
-                            onClick={() => {
-                              onMoveNoteToNotebook(contextTargetNote.id, nb.id);
-                              setContextMenu(null);
-                              setShowMoveMenu(false);
-                            }}
-                            className={`w-full px-2.5 py-1 text-left rounded flex items-center justify-between gap-2 ${
-                              isCurrent
-                                ? 'text-emerald-700 dark:text-emerald-400 font-semibold opacity-80'
-                                : 'hover:bg-slate-200/70 dark:hover:bg-slate-800'
-                            }`}
-                          >
-                            <span className="truncate">
-                              {nb.icon ? `${nb.icon} ` : ''}
-                              {nb.name}
-                            </span>
-                            {isCurrent && <Check className="w-3 h-3 shrink-0" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-              {onArchiveNote && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onArchiveNote(contextTargetNote.id, !contextTargetNote.isArchived);
-                    setContextMenu(null);
-                  }}
-                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
-                >
-                  {contextTargetNote.isArchived ? (
-                    <>
-                      <ArchiveRestore className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                      <span>Desarquivar</span>
-                    </>
-                  ) : (
-                    <>
-                      <Archive className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                      <span>Arquivar nota</span>
-                    </>
-                  )}
-                </button>
-              )}
-              {onTogglePinMiniTab && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onTogglePinMiniTab(contextTargetNote.id);
-                    setContextMenu(null);
-                  }}
-                  className="w-full px-3 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
-                >
-                  <Pin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>
-                    {pinnedMiniTabs.includes(contextTargetNote.id)
-                      ? 'Remover atalho fixo'
-                      : 'Fixar atalho na barra (até 3)'}
-                  </span>
-                </button>
-              )}
-              {onSnoozeNoteUntil && (
-                <div className="border-t border-slate-100 dark:border-slate-800 my-1 pt-1">
-                  <div className="px-3 py-0.5 text-[10px] font-semibold uppercase text-slate-400">
-                    Ocultar nota (Soneca)
-                  </div>
-                  <div className="flex items-center gap-1 px-2.5 py-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSnoozeNoteUntil(contextTargetNote.id, new Date(Date.now() + 3 * 3600_000).toISOString());
-                        setContextMenu(null);
-                      }}
-                      className="flex-1 px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:border-emerald-500 text-[11px] font-medium"
-                    >
-                      +3h
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSnoozeNoteUntil(contextTargetNote.id, new Date(Date.now() + 24 * 3600_000).toISOString());
-                        setContextMenu(null);
-                      }}
-                      className="flex-1 px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:border-emerald-500 text-[11px] font-medium"
-                    >
-                      +1 dia
-                    </button>
-                    {snoozedNotesMap[contextTargetNote.id] && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSnoozeNoteUntil(contextTargetNote.id, null);
-                          setContextMenu(null);
-                        }}
-                        className="px-1.5 py-1 rounded border border-amber-300 text-amber-700 text-[11px] font-medium"
-                      >
-                        Reexibir
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onSwipeTrash(contextTargetNote.id);
-                  setContextMenu(null);
-                }}
-                className="w-full px-3 py-1.5 text-left hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 flex items-center gap-2 font-medium"
-              >
-                <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                <span>Mover para Lixeira</span>
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onSwipeRestore(contextTargetNote.id);
-                  setContextMenu(null);
-                }}
-                className="w-full px-3 py-1.5 text-left hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 flex items-center gap-2 font-medium"
-              >
-                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                <span>Restaurar nota</span>
-              </button>
-              {onDeleteForever && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onDeleteForever(contextTargetNote.id);
-                    setContextMenu(null);
-                  }}
-                  className="w-full px-3 py-1.5 text-left hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 flex items-center gap-2 font-medium"
-                >
-                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>Excluir definitivamente</span>
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      )}
     </section>
   );
 };

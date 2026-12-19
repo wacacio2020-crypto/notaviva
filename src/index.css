@@ -757,3 +757,6 @@ html[data-nv-theme] .bg-blue-500,
 html[data-nv-theme] .bg-blue-600 {
   color: var(--nv-on-accent);
 }
+
+/* Aba da nota aberta: cor do tema ativo, sem cor fixa */
+.nv-tab-active { background-color: var(--nv-accent-soft); color: var(--nv-text); }
