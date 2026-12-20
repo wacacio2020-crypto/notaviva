@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { Notebook, Note } from '../types';
 import {
   clearCompletedRemindersHistory,
@@ -151,6 +152,8 @@ export const RemindersHubModal: React.FC<RemindersHubModalProps> = ({
   const [digestCopied, setDigestCopied] = useState(false);
   const [testNotice, setTestNotice] = useState<string | null>(null);
   const [dragNoteId, setDragNoteId] = useState<string | null>(null);
+
+  useEscapeKey(isOpen, onClose);
 
   // Quick checklist reminder creator state
   const [newTaskText, setNewTaskText] = useState('');
@@ -1187,6 +1190,8 @@ export const CriticalReminderModal: React.FC<CriticalReminderModalProps> = ({
   onOpenNote,
   onDismiss,
 }) => {
+  useEscapeKey(Boolean(note), onDismiss);
+
   if (!note) return null;
   const title = presenterPrivacy ? '🔒 Lembrete Crítico Privado' : note.title.trim() || 'Lembrete Crítico';
   return (

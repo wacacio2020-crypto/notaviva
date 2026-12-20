@@ -44,8 +44,10 @@ import { DEFAULT_PREFS, extractSyncedPreferences } from '../userPrefs';
 import {
   clearEmergencyDraft,
   computeSm2Next,
+  isBackupOverdue,
   loadAllEmergencyDrafts,
   loadEmergencyDraft,
+  markBackupCompleted,
   saveEmergencyDraft,
 } from '../workspacePowerTools';
 
@@ -391,9 +393,65 @@ describe('Security Rules & Schema Alignment Invariants', () => {
       'src/components/DesktopAndSyncModal.tsx',
       'src/components/MediaGalleryModal.tsx',
       'src/components/ProductivityToolsModal.tsx',
+      'src/components/Category3Modals.tsx',
+      'src/components/MediaAndImageToolsModal.tsx',
+      'src/components/RemindersHubModal.tsx',
     ]) {
       const src = readFileSync(resolve(process.cwd(), modalFile), 'utf8');
       expect(src).toContain('useEscapeKey');
     }
+  });
+
+  it('checks backup overdue status without scanning the vault and caches related-note tokens', () => {
+    installMemoryStorage();
+    expect(isBackupOverdue()).toBe(true);
+    markBackupCompleted();
+    expect(isBackupOverdue()).toBe(false);
+
+    const appSrc = readFileSync(resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    const editorSrc = readFileSync(resolve(process.cwd(), 'src/components/RichEditor.tsx'), 'utf8');
+
+    expect(appSrc).toContain('() => isBackupOverdue()');
+    expect(appSrc).not.toContain('buildVaultAuditReport(');
+    expect(editorSrc).toContain('relatedKeywordsCacheRef');
+  });
+
+  it('debounces local draft/vault writes, smooths search, paginates note list, and binds Escape to remaining modals', () => {
+    const appSrc = readFileSync(resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    const listSrc = readFileSync(resolve(process.cwd(), 'src/components/NoteListPane.tsx'), 'utf8');
+
+    expect(appSrc).toContain('flushLocalDraftWrites');
+    expect(appSrc).toContain('scheduleLocalDraftWrites');
+    expect(appSrc).toContain('debouncedSearchQuery');
+
+    expect(listSrc).toContain('visibleLimit');
+    expect(listSrc).toContain('visibleNotes.map');
+
+    for (const modalFile of [
+      'src/components/EditorToolsModals.tsx',
+      'src/components/WorkspaceExtrasModals.tsx',
+      'src/components/WorkspacePowerModals.tsx',
+    ]) {
+      const src = readFileSync(resolve(process.cwd(), modalFile), 'utf8');
+      expect(src).toContain('useEscapeKey');
+    }
+  });
+
+  it('keeps focus timer stable while typing, pauses when hidden, and caches sanitized HTML in editor tools', () => {
+    const appSrc = readFileSync(resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+    const advSrc = readFileSync(resolve(process.cwd(), 'src/components/AdvancedWorkspaceModals.tsx'), 'utf8');
+    const editorSrc = readFileSync(resolve(process.cwd(), 'src/components/RichEditor.tsx'), 'utf8');
+    const toolsSrc = readFileSync(resolve(process.cwd(), 'src/components/EditorToolsModals.tsx'), 'utf8');
+
+    expect(appSrc).toContain('if (document.hidden) return;');
+    expect(appSrc).toContain('vaultRef.current.notes.find((n) => n.id === selectedNoteId)');
+    expect(appSrc).not.toContain('[user, localSessionAllowed, isPinLocked, selectedNoteId, vault.notes]');
+
+    expect(advSrc).toContain('useEscapeKey(isOpen, onClose)');
+    expect(advSrc).toContain('const tagSets = visible.map((n) => new Set(n.tags));');
+
+    expect(editorSrc).toContain('splitReferenceNoteHtml');
+    expect(toolsSrc).toContain('safeFloatingHtml');
+    expect(toolsSrc).toContain('leftSafeHtml');
   });
 });

@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { Note } from '../types';
 import {
   NOTE_BG_THEMES,
@@ -72,6 +73,8 @@ export const DrawingPadModal: React.FC<DrawingPadModalProps> = ({
     const timer = requestAnimationFrame(() => resetCanvas());
     return () => cancelAnimationFrame(timer);
   }, [isOpen]);
+
+  useEscapeKey(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -340,7 +343,7 @@ export const CompareNotesModal: React.FC<CompareNotesModalProps> = ({
   );
 
   const comparison = useMemo(() => {
-    if (!targetNote) return null;
+    if (!isOpen || !targetNote) return null;
     const leftLines = splitCleanLines(currentNote.contentHtml);
     const rightLines = splitCleanLines(targetNote.contentHtml);
     const leftSet = new Set(leftLines);
@@ -372,7 +375,19 @@ export const CompareNotesModal: React.FC<CompareNotesModalProps> = ({
       rightOnlyCount: rightLines.filter((l) => !leftSet.has(l)).length,
       rows,
     };
-  }, [currentNote, targetNote, onlyDiffs]);
+  }, [currentNote, isOpen, targetNote, onlyDiffs]);
+
+  const leftSafeHtml = useMemo(
+    () => (isOpen ? sanitizeHtml(currentNote.contentHtml || '<p></p>') : ''),
+    [currentNote.contentHtml, isOpen]
+  );
+
+  const rightSafeHtml = useMemo(
+    () => (isOpen && targetNote ? sanitizeHtml(targetNote.contentHtml || '<p></p>') : ''),
+    [isOpen, targetNote]
+  );
+
+  useEscapeKey(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -500,7 +515,7 @@ export const CompareNotesModal: React.FC<CompareNotesModalProps> = ({
                 <div
                   className="p-4 notaviva-editor nv-font-sm text-slate-800 dark:text-slate-200 max-h-[55vh] overflow-y-auto"
                   dangerouslySetInnerHTML={{
-                    __html: sanitizeHtml(currentNote.contentHtml || '<p></p>'),
+                    __html: leftSafeHtml,
                   }}
                 />
               </div>
@@ -517,7 +532,7 @@ export const CompareNotesModal: React.FC<CompareNotesModalProps> = ({
                 <div
                   className="p-4 notaviva-editor nv-font-sm text-slate-800 dark:text-slate-200 max-h-[55vh] overflow-y-auto"
                   dangerouslySetInnerHTML={{
-                    __html: sanitizeHtml(targetNote.contentHtml || '<p></p>'),
+                    __html: rightSafeHtml,
                   }}
                 />
               </div>
@@ -600,7 +615,12 @@ export const MindMapModal: React.FC<MindMapModalProps> = ({
   note,
   onJumpToHeading,
 }) => {
-  const nodes = useMemo(() => extractMindMapTree(note.contentHtml), [note.contentHtml]);
+  const nodes = useMemo(
+    () => (isOpen ? extractMindMapTree(note.contentHtml) : []),
+    [isOpen, note.contentHtml]
+  );
+
+  useEscapeKey(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -788,6 +808,8 @@ export const SocialCountersModal: React.FC<SocialCountersModalProps> = ({
     setCopied(false);
   }, [isOpen, initialSelectionText, note.contentText]);
 
+  useEscapeKey(isOpen, onClose);
+
   if (!isOpen) return null;
 
   const charCount = draft.length;
@@ -945,6 +967,8 @@ export const TranslateNoteModal: React.FC<TranslateNoteModalProps> = ({
     setErrorMsg(null);
     setCopied(false);
   }, [isOpen, initialSelectionText, note.contentText]);
+
+  useEscapeKey(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -1148,6 +1172,11 @@ export const FloatingNoteWindow: React.FC<FloatingNoteWindowProps> = ({
     setPos({ x: 0, y: 0 });
   }, [note?.id]);
 
+  const safeFloatingHtml = useMemo(
+    () => (note && !note.isLocked ? sanitizeHtml(note.contentHtml || '<p>Sem conteúdo</p>') : ''),
+    [note?.contentHtml, note?.isLocked]
+  );
+
   if (!note) return null;
 
   const surfaceClass = getNoteBgSurfaceClass(note.bgColor);
@@ -1232,7 +1261,7 @@ export const FloatingNoteWindow: React.FC<FloatingNoteWindowProps> = ({
             <div
               className="notaviva-editor nv-font-sm text-slate-800 dark:text-slate-100"
               dangerouslySetInnerHTML={{
-                __html: sanitizeHtml(note.contentHtml || '<p>Sem conteúdo</p>'),
+                __html: safeFloatingHtml,
               }}
             />
           )}

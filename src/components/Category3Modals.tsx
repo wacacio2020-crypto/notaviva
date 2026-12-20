@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { Note } from '../types';
 import { buildNoteCardPngBlob, exportNoteAsPng } from '../utils/noteExtras';
 
@@ -169,6 +170,8 @@ export const OcrExtractModal: React.FC<{
     return () => window.removeEventListener('paste', onWindowPaste);
   }, [isOpen, handleImageBlob]);
 
+  useEscapeKey(isOpen, onClose);
+
   if (!isOpen) return null;
 
   async function handleCopyText() {
@@ -183,11 +186,15 @@ export const OcrExtractModal: React.FC<{
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60"
+      onClick={onClose}
+    >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-ocr-title"
+        onClick={(e) => e.stopPropagation()}
         className="w-full max-w-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 shrink-0">
@@ -432,6 +439,8 @@ export const ShareNoteModal: React.FC<{
     return `${title}\nCaderno: ${notebookName}${tagsStr}\n\n${body}`.trim();
   }, [note, notebookName]);
 
+  useEscapeKey(isOpen, onClose);
+
   if (!isOpen) return null;
 
   const hasWebShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
@@ -502,11 +511,15 @@ export const ShareNoteModal: React.FC<{
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60"
+      onClick={onClose}
+    >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-share-title"
+        onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 shrink-0">

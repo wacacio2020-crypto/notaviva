@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 
 interface BlurRect {
   x: number;
@@ -46,6 +47,8 @@ export const ImageQuickEditorModal: React.FC<ImageQuickEditorModalProps> = ({
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
   const [dragCurrent, setDragCurrent] = useState<{ x: number; y: number } | null>(null);
   const [loaded, setLoaded] = useState(false);
+
+  useEscapeKey(isOpen, onClose);
 
   useEffect(() => {
     if (!isOpen || !imageSrc) {

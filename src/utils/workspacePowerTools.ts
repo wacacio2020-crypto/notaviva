@@ -634,6 +634,22 @@ export function markBackupCompleted(): void {
   }
 }
 
+export function getDaysSinceLastBackup(): number | null {
+  try {
+    const raw = localStorage.getItem(LAST_BACKUP_KEY);
+    if (!raw) return null;
+    const diff = Date.now() - new Date(raw).getTime();
+    return Number.isFinite(diff) ? Math.max(0, Math.floor(diff / (1000 * 60 * 60 * 24))) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isBackupOverdue(): boolean {
+  const days = getDaysSinceLastBackup();
+  return days === null || days >= 30;
+}
+
 export function buildVaultAuditReport(notes: Note[], notebooks: Notebook[]): VaultSecurityAuditReport {
   const hasPin = hasPrivacyPin();
   const hasBiometric = hasBiometricEnrollment();
@@ -686,17 +702,7 @@ export function buildVaultAuditReport(notes: Note[], notebooks: Notebook[]): Vau
   }
 
   const privateNotebooksCount = notebooks.filter((nb) => nb.isPrivate).length;
-  let daysSinceBackup: number | null = null;
-  try {
-    const raw = localStorage.getItem(LAST_BACKUP_KEY);
-    if (raw) {
-      const diff = Date.now() - new Date(raw).getTime();
-      daysSinceBackup = Math.max(0, Math.floor(diff / (1000 * 60 * 60 * 24)));
-    }
-  } catch {
-    daysSinceBackup = null;
-  }
-
+  const daysSinceBackup = getDaysSinceLastBackup();
   const backupOverdue = daysSinceBackup === null || daysSinceBackup >= 30;
   let score = 40;
   if (hasPin) score += 25;

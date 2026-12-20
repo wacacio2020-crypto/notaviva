@@ -9,16 +9,37 @@ export type ListDensity = 'detailed' | 'compact';
 export type ListViewLayout = 'list' | 'grid' | 'kanban';
 export type AutoLockMinutes = 0 | 1 | 5 | 15 | 30;
 
+export type TrashAutoEmptyDays = 0 | 7 | 15 | 30;
+
+export const AUTO_LOCK_OPTIONS: Array<{ value: AutoLockMinutes; label: string }> = [
+  { value: 0, label: 'Desativado' },
+  { value: 1, label: '1 minuto' },
+  { value: 5, label: '5 minutos' },
+  { value: 15, label: '15 minutos' },
+  { value: 30, label: '30 minutos' },
+];
+
+export const TRASH_AUTO_EMPTY_OPTIONS: Array<{ value: TrashAutoEmptyDays; label: string }> = [
+  { value: 0, label: 'Desativada' },
+  { value: 7, label: '7 dias' },
+  { value: 15, label: '15 dias' },
+  { value: 30, label: '30 dias' },
+];
+
 export interface UserPreferences {
   themeId: string;
   themeMode: AppThemeMode;
   accentColor: AccentColorId;
+  colorTheme: string | null;
   listDensity: ListDensity;
   privacyBlur: boolean;
+  autoPrivacyCurtain: boolean;
   viewLayout: ListViewLayout;
   simpleMode: boolean;
   compactToolbar: boolean;
   autoLockMinutes: AutoLockMinutes;
+  trashAutoEmptyDays: TrashAutoEmptyDays;
+  protectTrashWithPin: boolean;
   // true só quando o tempo de bloqueio foi escolhido na tela de
   // configurações (ou inferido: 5/15/30 nunca foram padrão de fábrica).
   // Sem essa marca, 0/ausente é o padrão antigo de fábrica e migra
@@ -32,7 +53,13 @@ export interface UserPreferences {
   typewriterScroll: boolean;
   printIncludeMeta: boolean;
   printHideDoneChecklist: boolean;
+  notificationsEnabled: boolean;
 }
+
+export type SyncedUserPreferences = Omit<
+  UserPreferences,
+  'sidebarWidth' | 'listWidth' | 'themeId' | 'autoLockExplicit'
+>;
 
 export interface LastSessionState {
   activeView: ActiveView;
@@ -50,12 +77,16 @@ export const DEFAULT_PREFS: UserPreferences = {
   themeId: 'escuro-verde',
   themeMode: 'dark',
   accentColor: 'emerald',
+  colorTheme: null,
   listDensity: 'detailed',
   privacyBlur: false,
+  autoPrivacyCurtain: false,
   viewLayout: 'list',
   simpleMode: false,
   compactToolbar: false,
   autoLockMinutes: 1,
+  trashAutoEmptyDays: 0,
+  protectTrashWithPin: false,
   autoLockExplicit: false,
   sidebarWidth: 256,
   listWidth: 336,
@@ -65,6 +96,7 @@ export const DEFAULT_PREFS: UserPreferences = {
   typewriterScroll: false,
   printIncludeMeta: true,
   printHideDoneChecklist: false,
+  notificationsEnabled: false,
 };
 
 export const ACCENT_PALETTES: Record<
@@ -134,6 +166,30 @@ export function saveUserPreferences(prefs: UserPreferences): void {
   } catch {
     // Ignore storage quota issues
   }
+}
+
+export function extractSyncedPreferences(prefs: UserPreferences): SyncedUserPreferences {
+  return {
+    themeMode: prefs.themeMode,
+    accentColor: prefs.accentColor,
+    colorTheme: prefs.colorTheme ?? null,
+    listDensity: prefs.listDensity,
+    privacyBlur: Boolean(prefs.privacyBlur),
+    autoPrivacyCurtain: Boolean(prefs.autoPrivacyCurtain),
+    viewLayout: prefs.viewLayout,
+    simpleMode: Boolean(prefs.simpleMode),
+    compactToolbar: Boolean(prefs.compactToolbar),
+    autoLockMinutes: prefs.autoLockMinutes,
+    trashAutoEmptyDays: prefs.trashAutoEmptyDays ?? 0,
+    protectTrashWithPin: Boolean(prefs.protectTrashWithPin),
+    editorFontFamily: prefs.editorFontFamily,
+    editorLineHeight: prefs.editorLineHeight,
+    spellcheck: Boolean(prefs.spellcheck),
+    typewriterScroll: Boolean(prefs.typewriterScroll),
+    printIncludeMeta: Boolean(prefs.printIncludeMeta),
+    printHideDoneChecklist: Boolean(prefs.printHideDoneChecklist),
+    notificationsEnabled: Boolean(prefs.notificationsEnabled),
+  };
 }
 
 export function loadLastSession(): LastSessionState | null {
@@ -222,6 +278,16 @@ export function saveCustomTemplate(tpl: CustomUserTemplate): CustomUserTemplate[
 
 export function deleteCustomTemplate(id: string): CustomUserTemplate[] {
   const next = loadCustomTemplates().filter((t) => t.id !== id);
+  try {
+    localStorage.setItem(CUSTOM_TEMPLATES_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
+
+export function replaceCustomTemplates(templates: CustomUserTemplate[]): CustomUserTemplate[] {
+  const next = Array.isArray(templates) ? templates.slice(0, 15) : [];
   try {
     localStorage.setItem(CUSTOM_TEMPLATES_KEY, JSON.stringify(next));
   } catch {

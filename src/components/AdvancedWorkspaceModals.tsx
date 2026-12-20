@@ -24,6 +24,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { ActiveView, Note, Notebook } from '../types';
 import { sanitizeHtml } from '../utils/noteHelpers';
 
@@ -90,6 +91,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   }, [query]);
 
   const uniqueTags = useMemo(() => {
+    if (!isOpen) return [];
     const counts = new Map<string, number>();
     for (const n of notes) {
       if (n.isTrashed) continue;
@@ -99,9 +101,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       }
     }
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
-  }, [notes]);
+  }, [isOpen, notes]);
 
   const entries = useMemo(() => {
+    if (!isOpen) return [];
     const q = cleanQuery;
     const list: Array<{
       key: string;
@@ -189,7 +192,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     }
 
     return list.slice(0, 40);
-  }, [cleanQuery, commands, effectiveScope, notebooks, notes, onClose, onSelectNote, onSelectView, uniqueTags]);
+  }, [cleanQuery, commands, effectiveScope, isOpen, notebooks, notes, onClose, onSelectNote, onSelectView, uniqueTags]);
 
   if (!isOpen) return null;
 
@@ -591,6 +594,16 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
   const [zoom, setZoom] = useState(1);
 
   const graph = useMemo(() => {
+    if (!isOpen) {
+      return {
+        W: 720,
+        H: 480,
+        nodes: [] as Array<{ id: string; title: string; color: string; x: number; y: number }>,
+        nodeIndex: new Map<string, { id: string; title: string; color: string; x: number; y: number }>(),
+        edges: [] as Array<{ from: string; to: string; kind: 'link' | 'tag' }>,
+      };
+    }
+
     const active = notes.filter((n) => !n.isTrashed && !n.isArchived).slice(0, 60);
     const q = filterText.trim().toLowerCase();
     const visible = q
@@ -634,9 +647,20 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
     }
 
     if (showTagEdges) {
+      const tagSets = visible.map((n) => new Set(n.tags));
       for (let i = 0; i < visible.length; i++) {
+        const tagsA = tagSets[i];
+        if (tagsA.size === 0) continue;
         for (let j = i + 1; j < visible.length; j++) {
-          const shared = visible[i].tags.some((t) => visible[j].tags.includes(t));
+          const tagsB = tagSets[j];
+          if (tagsB.size === 0) continue;
+          let shared = false;
+          for (const t of tagsA) {
+            if (tagsB.has(t)) {
+              shared = true;
+              break;
+            }
+          }
           if (shared) {
             edges.push({ from: visible[i].id, to: visible[j].id, kind: 'tag' });
           }
@@ -645,16 +669,22 @@ export const KnowledgeGraphModal: React.FC<KnowledgeGraphModalProps> = ({
     }
 
     return { W, H, nodes, nodeIndex, edges };
-  }, [filterText, notebooks, notes, showTagEdges]);
+  }, [filterText, isOpen, notebooks, notes, showTagEdges]);
+
+  useEscapeKey(isOpen, onClose);
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65"
+      onClick={onClose}
+    >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Grafo de Conhecimento"
+        onClick={(e) => e.stopPropagation()}
         className="w-full max-w-4xl rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
@@ -817,6 +847,8 @@ export const EncryptNoteModal: React.FC<EncryptNoteModalProps> = ({
     }
   }, [isOpen, biometricsAvailable]);
 
+  useEscapeKey(isOpen, onClose);
+
   if (!isOpen) return null;
 
   async function handleSubmit(e: React.FormEvent) {
@@ -842,11 +874,15 @@ export const EncryptNoteModal: React.FC<EncryptNoteModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65"
+      onClick={onClose}
+    >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Criptografia de Nota"
+        onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800">

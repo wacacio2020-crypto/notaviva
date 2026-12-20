@@ -5,6 +5,7 @@ import {
   hasBiometricLoginCredentials,
   isBiometricsSupported,
 } from '../utils/biometrics';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import { hasPrivacyPin } from '../utils/noteExtras';
 
 export function GreenNotebookEmblem({ className = 'w-10 h-10' }: { className?: string }) {
@@ -684,6 +685,7 @@ export const WelcomeOnboardingModal: React.FC<WelcomeOnboardingModalProps> = ({
   onStartEmpty,
   onClose,
 }) => {
+  useEscapeKey(isOpen, onClose);
   if (!isOpen) return null;
 
   return (

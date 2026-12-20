@@ -1812,3 +1812,67 @@ export function applyNotaVivaTheme(theme: NotaVivaTheme): void {
     .querySelector('meta[name="theme-color"]')
     ?.setAttribute('content', theme.side);
 }
+
+export type ThemeCategory = 'nature' | 'ocean' | 'warm' | 'minimal' | 'jewel';
+
+export const THEME_CATEGORY_LABELS: Array<{ id: ThemeCategory; label: string }> = [
+  { id: 'nature', label: 'Natureza' },
+  { id: 'ocean', label: 'Oceano & Céu' },
+  { id: 'warm', label: 'Quentes & Papel' },
+  { id: 'minimal', label: 'Minimalistas' },
+  { id: 'jewel', label: 'Joias & Destaque' },
+];
+
+export interface AppThemeDefinition {
+  id: string;
+  name: string;
+  subtitle: string;
+  category: ThemeCategory;
+  isDark: boolean;
+  bgCanvas: string;
+  bgSidebar: string;
+  bgElevated: string;
+  border: string;
+  accent: string;
+  accentHover: string;
+  accentText: string;
+  accentSoft: string;
+}
+
+function inferThemeCategory(id: string): ThemeCategory {
+  if (/verde|menta|floresta|oliva|esmeralda|jade|musgo|samambaia|eucalipto/.test(id)) {
+    return 'nature';
+  }
+  if (/oceano|ceu|marinho|indigo|ciano|petroleo|turquesa|neon/.test(id)) {
+    return 'ocean';
+  }
+  if (/sepia|quente|pessego|areia|cafe|coral|ambar|limao|terracota|caramelo|chocolate|creme|pergaminho|jornal/.test(id)) {
+    return 'warm';
+  }
+  if (/lavanda|rosa|ameixa|vinho|blush|magenta|fucsia|rubi|lilas|violeta/.test(id)) {
+    return 'jewel';
+  }
+  return 'minimal';
+}
+
+export const CURATED_THEMES: AppThemeDefinition[] = NOTAVIVA_THEMES.map((t) => ({
+  id: t.id,
+  name: t.name,
+  subtitle: t.mode === 'dark' ? 'Paleta escura equilibrada' : 'Paleta clara suave',
+  category: inferThemeCategory(t.id),
+  isDark: t.mode === 'dark',
+  bgCanvas: t.bg,
+  bgSidebar: t.side,
+  bgElevated: t.card,
+  border: t.line,
+  accent: t.accent,
+  accentHover: t.focus,
+  accentText: t.accentText,
+  accentSoft: t.accentSoft,
+}));
+
+export function getAppThemeById(id?: string | null): AppThemeDefinition | null {
+  if (!id) return null;
+  return CURATED_THEMES.find((t) => t.id === id) ?? null;
+}
+

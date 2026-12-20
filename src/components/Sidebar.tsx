@@ -78,10 +78,11 @@ interface SidebarProps {
   onOpenAppearanceModal: () => void;
   onOpenWhatsNewModal: () => void;
   onOpenDailyNote: () => void;
+  onOpenQuickCapture?: () => void;
   onOpenCommandPalette: () => void;
   onOpenKnowledgeGraph: () => void;
   onOpenFlashcards: () => void;
-  onOpenPonte: () => void;
+  onOpenPonte?: () => void;
   savedSearches: SavedSearchItem[];
   onApplySavedSearch: (item: SavedSearchItem) => void;
   onDeleteSavedSearch: (id: string) => void;
@@ -91,6 +92,35 @@ interface SidebarProps {
   simpleMode?: boolean;
   onToggleSimpleMode: () => void;
   onToggleTheme: () => void;
+  onOpenThemePicker?: () => void;
+  onOpenMediaGallery?: () => void;
+  selectedTags?: string[];
+  onToggleMultiTag?: (tag: string) => void;
+  onClearSelectedTags?: () => void;
+  activeColorThemeName?: string | null;
+  onDropMoveNoteToNotebook?: (noteId: string, notebookId: string) => void;
+  onDropFavoriteNote?: (noteId: string) => void;
+  onDropArchiveNote?: (noteId: string) => void;
+  onDropTrashNote?: (noteId: string) => void;
+  uiLocale?: string;
+  dueRemindersCount?: number;
+  backupOverdue?: boolean;
+  pinnedMiniTabs?: string[];
+  onOpenNoteById?: (id: string) => void;
+  onUnpinMiniTab?: (id: string) => void;
+  smartFolders?: Array<{ id: string; name: string; query: string }>;
+  onApplySmartFolder?: (folder: { id: string; name: string; query: string }) => void;
+  onDeleteSmartFolder?: (id: string) => void;
+  onCreateSmartFolder?: (name: string, query: string) => void;
+  onOpenRemindersHub?: () => void;
+  onOpenAuditModal?: () => void;
+  onOpenDuplicatesModal?: () => void;
+  onOpenTimelineModal?: () => void;
+  onOpenSnippetsShortcuts?: () => void;
+  onStartTriage?: () => void;
+  onOpenRandomOldNote?: () => void;
+  presenterPrivacyMode?: boolean;
+  onTogglePresenterPrivacy?: () => void;
   isOpenMobile: boolean;
   onCloseMobile: () => void;
 }
@@ -1031,18 +1061,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )
         )}
 
-        <button
-          type="button"
-          onClick={() => {
-            onOpenPonte();
-            onCloseMobile();
-          }}
-          title="Ponte entre cadernos: editou num, muda nos outros"
-          className="w-full flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-600 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap"
-        >
-          <span aria-hidden="true">🌉</span>
-          <span className="truncate">Ponte entre cadernos</span>
-        </button>
+        {onOpenPonte && (
+          <button
+            type="button"
+            onClick={() => {
+              onOpenPonte();
+              onCloseMobile();
+            }}
+            title="Ponte entre cadernos: editou num, muda nos outros"
+            className="w-full flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-600 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap"
+          >
+            <span aria-hidden="true">🌉</span>
+            <span className="truncate">Ponte entre cadernos</span>
+          </button>
+        )}
 
         <PWAInstallButton compact />
 

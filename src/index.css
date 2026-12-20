@@ -671,15 +671,51 @@ html[data-nv-theme] :focus-visible {
   background-color: var(--nv-toolbar, #f1f5f9);
 }
 .nv-toolbar-scroll {
-  scrollbar-width: none;
+  overflow-x: scroll;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.52) rgba(148, 163, 184, 0.16);
+  scrollbar-color: color-mix(in srgb, var(--nv-text, #64748b) 42%, transparent)
+    color-mix(in srgb, var(--nv-line, #cbd5e1) 35%, transparent);
   overscroll-behavior-x: contain;
   cursor: grab;
 }
 .nv-toolbar-scroll:active {
   cursor: grabbing;
 }
+.dark .nv-toolbar-scroll {
+  scrollbar-color: rgba(148, 163, 184, 0.48) rgba(30, 41, 59, 0.55);
+  scrollbar-color: color-mix(in srgb, var(--nv-text, #94a3b8) 45%, transparent)
+    color-mix(in srgb, var(--nv-line, #334155) 55%, transparent);
+}
 .nv-toolbar-scroll::-webkit-scrollbar {
-  display: none;
+  height: 7px;
+  display: block;
+}
+.nv-toolbar-scroll::-webkit-scrollbar-track {
+  background: rgba(148, 163, 184, 0.16);
+  background: color-mix(in srgb, var(--nv-line, #cbd5e1) 35%, transparent);
+  border-radius: 9999px;
+}
+.dark .nv-toolbar-scroll::-webkit-scrollbar-track {
+  background: rgba(30, 41, 59, 0.55);
+  background: color-mix(in srgb, var(--nv-line, #334155) 55%, transparent);
+}
+.nv-toolbar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.52);
+  background: color-mix(in srgb, var(--nv-text, #64748b) 42%, transparent);
+  border-radius: 9999px;
+}
+.dark .nv-toolbar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.48);
+  background: color-mix(in srgb, var(--nv-text, #94a3b8) 45%, transparent);
+}
+.nv-toolbar-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(71, 85, 105, 0.72);
+  background: color-mix(in srgb, var(--nv-text, #475569) 62%, transparent);
+}
+.dark .nv-toolbar-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(203, 213, 225, 0.65);
+  background: color-mix(in srgb, var(--nv-text, #cbd5e1) 65%, transparent);
 }
 .nv-toolbar-arrow {
   position: absolute;

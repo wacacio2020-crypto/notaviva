@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import type { Note, Notebook } from '../types';
 import { loadSnippets, saveSnippets, type SnippetItem } from '../utils/editorPowerTools';
 import { htmlToPlainText, sanitizeHtml } from '../utils/noteHelpers';
@@ -67,6 +68,8 @@ export const TeleprompterModal: React.FC<{
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
   }, [isOpen, scrolling, speed]);
+
+  useEscapeKey(Boolean(isOpen && note), onClose);
 
   if (!isOpen || !note) return null;
 
@@ -183,6 +186,8 @@ export const DuplicateNotesModal: React.FC<{
     () => (isOpen ? findDuplicateNoteClusters(notes) : []),
     [isOpen, notes]
   );
+
+  useEscapeKey(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -305,6 +310,8 @@ export const VaultSecurityAuditModal: React.FC<{
   onTrashNote?: (id: string) => void;
 }> = ({ isOpen, onClose, notes, notebooks, onExportBackup, onOpenNote, onOpenPinConfig, onTrashNote }) => {
   const report = useMemo(() => (isOpen ? buildVaultAuditReport(notes, notebooks) : null), [isOpen, notes, notebooks]);
+
+  useEscapeKey(Boolean(isOpen && report), onClose);
 
   if (!isOpen || !report) return null;
 
@@ -514,6 +521,8 @@ export const SnippetsAndShortcutsModal: React.FC<{
       setSnippets(loadSnippets());
     }
   }, [isOpen]);
+
+  useEscapeKey(isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -792,6 +801,8 @@ export const TimelineAndStreakModal: React.FC<{
       }))
       .filter((x): x is { note: Note; sec: number } => Boolean(x.note));
   }, [timeMap, notes]);
+
+  useEscapeKey(isOpen, onClose);
 
   if (!isOpen) return null;
 
