@@ -1660,7 +1660,7 @@ async function dryRun() {
 }
 
 /* ---------------- ligar / desligar ---------------- */
-async function enable() {
+async function enable(skipConfirm = false) {
   if (!unlocked()) {
     toast('Desbloqueie o NotaViva com o PIN primeiro.');
     return;
@@ -1682,12 +1682,14 @@ async function enable() {
     toast('Faça o ensaio sem gravar primeiro, para ver o que vai viajar.');
     return;
   }
-  const ok = window.confirm(
-    'Ligar a ponte neste aparelho?\n\n' +
-      'As notas sem senha do NotaViva vão para a casa comum e passam a conversar com os outros cadernos. ' +
-      'Nada é apagado aqui. Nota com senha fica fora. Desligar depois é um toque e não apaga nada.'
-  );
-  if (!ok) return;
+  if (!skipConfirm) {
+    const ok = window.confirm(
+      'Ligar a ponte neste aparelho?\n\n' +
+        'As notas sem senha do NotaViva vão para a casa comum e passam a conversar com os outros cadernos. ' +
+        'Nada é apagado aqui. Nota com senha fica fora. Desligar depois é um toque e não apaga nada.'
+    );
+    if (!ok) return;
+  }
   store.enabled = true;
   if (!store.migratedAt) store.migratedAt = nowIso();
   saveStore();
@@ -1798,10 +1800,12 @@ export const Ponte = {
     if (counts) toast('🌉 Ponte sincronizada.');
     notifyPanel();
   },
-  async confirmPendingDeletes() {
-    const ok = window.confirm(
-      'Confirmar que essas notas foram excluídas de verdade aqui? Elas sairão também dos outros cadernos.'
-    );
+  async confirmPendingDeletes(skipConfirm = false) {
+    const ok = skipConfirm
+      ? true
+      : window.confirm(
+          'Confirmar que essas notas foram excluídas de verdade aqui? Elas sairão também dos outros cadernos.'
+        );
     if (ok) await syncNow('exclusoes-confirmadas', true);
     notifyPanel();
   },

@@ -164,6 +164,25 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
     return detectMediaFormat(target.label, target.mimeType || target.src);
   }, [target]);
 
+  const highlightedDocHtml = useMemo(() => {
+    if (!parsed || (parsed.kind !== 'odt' && parsed.kind !== 'docx' && parsed.kind !== 'markdown')) {
+      return '';
+    }
+    return highlightHtmlQuery(parsed.html, searchQuery);
+  }, [parsed, searchQuery]);
+
+  const highlightedChapterHtml = useMemo(() => {
+    if (!parsed || parsed.kind !== 'epub' || parsed.chapters.length === 0) return '';
+    const safeIdx = Math.min(activeChapterIdx, Math.max(0, parsed.chapters.length - 1));
+    return highlightHtmlQuery(parsed.chapters[safeIdx]?.html || '', searchQuery);
+  }, [parsed, activeChapterIdx, searchQuery]);
+
+  const highlightedSlideHtml = useMemo(() => {
+    if (!parsed || parsed.kind !== 'odp' || parsed.slides.length === 0) return '';
+    const safeIdx = Math.min(activeSlideIdx, Math.max(0, parsed.slides.length - 1));
+    return highlightHtmlQuery(parsed.slides[safeIdx]?.html || '', searchQuery);
+  }, [parsed, activeSlideIdx, searchQuery]);
+
   useEffect(() => {
     return () => {
       for (const u of tempBlobUrlsRef.current) {
@@ -716,7 +735,7 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
             <article className="max-w-3xl mx-auto bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-10 shadow-xs">
               <div
                 className="notaviva-editor text-sm sm:text-[15px] leading-relaxed text-slate-900 dark:text-slate-100"
-                dangerouslySetInnerHTML={{ __html: highlightHtmlQuery(parsed.html, searchQuery) }}
+                dangerouslySetInnerHTML={{ __html: highlightedDocHtml }}
               />
             </article>
           ) : parsed?.kind === 'epub' ? (
@@ -769,7 +788,7 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
                     <div
                       className="notaviva-editor text-sm sm:text-[15px] leading-relaxed text-slate-900 dark:text-slate-100"
                       dangerouslySetInnerHTML={{
-                        __html: highlightHtmlQuery(chapter.html, searchQuery),
+                        __html: highlightedChapterHtml,
                       }}
                     />
                   </article>
@@ -844,7 +863,7 @@ export const MediaReaderModal: React.FC<MediaReaderModalProps> = ({
                     <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-10 min-h-[340px] flex flex-col justify-center">
                       <div
                         className="notaviva-editor text-base leading-relaxed text-slate-900 dark:text-slate-100"
-                        dangerouslySetInnerHTML={{ __html: highlightHtmlQuery(slide.html, searchQuery) }}
+                        dangerouslySetInnerHTML={{ __html: highlightedSlideHtml }}
                       />
                     </div>
 

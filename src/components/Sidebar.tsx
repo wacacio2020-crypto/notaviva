@@ -12,11 +12,16 @@ import {
   ClipboardPaste,
   Cloud,
   Command,
+  Copy,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   FileUp,
+  FolderSearch,
   Hash,
   History,
+  Images,
   Inbox,
   Keyboard,
   Layers,
@@ -33,12 +38,15 @@ import {
   Pin,
   Plus,
   RefreshCw,
+  ShieldCheck,
+  Shuffle,
   SlidersHorizontal,
   Sparkles,
   Star,
   Sun,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import React, { useMemo, useRef, useState } from 'react';
@@ -155,6 +163,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenAppearanceModal,
   onOpenWhatsNewModal,
   onOpenDailyNote,
+  onOpenQuickCapture,
   onOpenCommandPalette,
   onOpenKnowledgeGraph,
   onOpenFlashcards,
@@ -168,6 +177,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
   simpleMode = false,
   onToggleSimpleMode,
   onToggleTheme,
+  onOpenThemePicker,
+  onOpenMediaGallery,
+  selectedTags = [],
+  onToggleMultiTag,
+  onClearSelectedTags,
+  activeColorThemeName = null,
+  dueRemindersCount = 0,
+  backupOverdue = false,
+  pinnedMiniTabs = [],
+  onOpenNoteById,
+  onUnpinMiniTab,
+  smartFolders = [],
+  onApplySmartFolder,
+  onDeleteSmartFolder,
+  onCreateSmartFolder,
+  onOpenRemindersHub,
+  onOpenAuditModal,
+  onOpenDuplicatesModal,
+  onOpenTimelineModal,
+  onOpenSnippetsShortcuts,
+  onStartTriage,
+  onOpenRandomOldNote,
+  presenterPrivacyMode = false,
+  onTogglePresenterPrivacy,
   isOpenMobile,
   onCloseMobile,
 }) => {
@@ -179,6 +212,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [avatarLoadError, setAvatarLoadError] = useState(false);
   const [showTemplatesMenu, setShowTemplatesMenu] = useState(false);
   const [showMoreTools, setShowMoreTools] = useState(false);
+  const [creatingSmartFolder, setCreatingSmartFolder] = useState(false);
+  const [smartFolderName, setSmartFolderName] = useState('');
+  const [smartFolderQuery, setSmartFolderQuery] = useState('');
   const textImportInputRef = useRef<HTMLInputElement>(null);
 
   const activeNotes = notes.filter((n) => !n.isTrashed && !n.isArchived);
@@ -267,6 +303,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const entries = Object.entries(counts).sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));
     return entries;
   }, [activeNotes]);
+
+  const pinnedMiniTabNotes = useMemo(() => {
+    if (!pinnedMiniTabs.length) return [];
+    const byId = new Map(notes.map((n) => [n.id, n]));
+    return pinnedMiniTabs
+      .map((id) => byId.get(id))
+      .filter((n): n is Note => Boolean(n && !n.isTrashed));
+  }, [notes, pinnedMiniTabs]);
+
+  function handleCreateSmartFolderSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const name = smartFolderName.trim();
+    const query = smartFolderQuery.trim();
+    if (!name || !query || !onCreateSmartFolder) return;
+    onCreateSmartFolder(name, query);
+    setSmartFolderName('');
+    setSmartFolderQuery('');
+    setCreatingSmartFolder(false);
+  }
 
   function handleCreateSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -373,31 +428,47 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {!simpleMode && (
-          <div className="grid grid-cols-2 gap-1.5 mt-2">
-            <button
-              type="button"
-              onClick={() => {
-                onOpenDailyNote();
-                onCloseMobile();
-              }}
-              title="Abrir ou criar automaticamente a nota diária de hoje"
-              className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
-            >
-              <CalendarPlus className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              <span className="truncate">Nota de Hoje</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onCloseMobile();
-                onOpenCommandPalette();
-              }}
-              title="Paleta de comandos (Ctrl+Shift+P)"
-              className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
-            >
-              <Command className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-              <span className="truncate">Comandos</span>
-            </button>
+          <div className="space-y-1.5 mt-2">
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenDailyNote();
+                  onCloseMobile();
+                }}
+                title="Abrir ou criar automaticamente a nota diária de hoje"
+                className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
+              >
+                <CalendarPlus className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="truncate">Nota de Hoje</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onCloseMobile();
+                  onOpenCommandPalette();
+                }}
+                title="Paleta de comandos (Ctrl+Shift+P)"
+                className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
+              >
+                <Command className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span className="truncate">Comandos</span>
+              </button>
+            </div>
+            {onOpenQuickCapture && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenQuickCapture();
+                  onCloseMobile();
+                }}
+                title="Captura rápida de ideia ou tarefa"
+                className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
+              >
+                <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <span className="truncate">Captura rápida</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -640,7 +711,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <Bell className="w-4 h-4 shrink-0 opacity-80" />
                   <span className="truncate">Lembretes</span>
                 </span>
-                <span className="text-xs font-mono tabular-nums opacity-70">{remindersCount}</span>
+                <span className="flex items-center gap-1 shrink-0">
+                  {dueRemindersCount > 0 && (
+                    <span
+                      title={`${dueRemindersCount} lembrete(s) vencendo`}
+                      className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[10px] font-bold font-mono tabular-nums leading-none"
+                    >
+                      {dueRemindersCount}
+                    </span>
+                  )}
+                  <span className="text-xs font-mono tabular-nums opacity-70">{remindersCount}</span>
+                </span>
               </button>
 
               <button
@@ -678,6 +759,50 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </nav>
 
+        {/* Pinned Mini Tabs */}
+        {!simpleMode && pinnedMiniTabNotes.length > 0 && onOpenNoteById && (
+          <div>
+            <div className="flex items-center justify-between px-3 mb-1.5">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Fixadas
+              </span>
+            </div>
+            <div className="space-y-0.5">
+              {pinnedMiniTabNotes.map((note) => (
+                <div
+                  key={note.id}
+                  className="group flex items-center justify-between px-3 py-1.5 rounded-lg text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/70 transition-colors"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenNoteById(note.id);
+                      onCloseMobile();
+                    }}
+                    className="flex items-center gap-2 flex-1 min-w-0 text-left"
+                  >
+                    <Pin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="truncate font-medium">
+                      {note.title.trim() || 'Sem título'}
+                    </span>
+                  </button>
+                  {onUnpinMiniTab && (
+                    <button
+                      type="button"
+                      onClick={() => onUnpinMiniTab(note.id)}
+                      title="Desafixar nota"
+                      aria-label="Desafixar nota"
+                      className="opacity-60 md:opacity-0 md:group-hover:opacity-100 p-1 rounded text-slate-400 hover:text-red-600 shrink-0"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Saved Searches Section */}
         {!simpleMode && savedSearches.length > 0 && (
           <div>
@@ -712,6 +837,97 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   >
                     <X className="w-3 h-3" />
                   </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Smart Folders Section */}
+        {!simpleMode && (smartFolders.length > 0 || onCreateSmartFolder) && (
+          <div>
+            <div className="flex items-center justify-between px-3 mb-1.5">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Pastas inteligentes
+              </span>
+              {onCreateSmartFolder && (
+                <button
+                  type="button"
+                  onClick={() => setCreatingSmartFolder((v) => !v)}
+                  title="Nova pasta inteligente"
+                  aria-label="Criar pasta inteligente"
+                  className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            {creatingSmartFolder && onCreateSmartFolder && (
+              <form
+                onSubmit={handleCreateSmartFolderSubmit}
+                className="mx-1 mb-2 p-2.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5"
+              >
+                <input
+                  type="text"
+                  value={smartFolderName}
+                  onChange={(e) => setSmartFolderName(e.target.value)}
+                  placeholder="Nome da pasta..."
+                  autoFocus
+                  className="w-full px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
+                />
+                <input
+                  type="text"
+                  value={smartFolderQuery}
+                  onChange={(e) => setSmartFolderQuery(e.target.value)}
+                  placeholder="Busca (ex: #trabalho)"
+                  className="w-full px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-600"
+                />
+                <div className="flex items-center justify-end gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setCreatingSmartFolder(false)}
+                    className="px-2 py-1 text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-2.5 py-1 text-xs font-medium rounded bg-emerald-600 text-white hover:bg-emerald-700"
+                  >
+                    Criar
+                  </button>
+                </div>
+              </form>
+            )}
+            <div className="space-y-0.5">
+              {smartFolders.map((folder) => (
+                <div
+                  key={folder.id}
+                  className="group flex items-center justify-between px-3 py-1.5 rounded-lg text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/70 transition-colors"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onApplySmartFolder?.(folder);
+                      onCloseMobile();
+                    }}
+                    title={`Filtrar: ${folder.query}`}
+                    className="flex items-center gap-2 flex-1 min-w-0 text-left"
+                  >
+                    <FolderSearch className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                    <span className="truncate font-medium">{folder.name}</span>
+                  </button>
+                  {onDeleteSmartFolder && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteSmartFolder(folder.id)}
+                      title="Remover pasta inteligente"
+                      aria-label="Remover pasta inteligente"
+                      className="opacity-60 md:opacity-0 md:group-hover:opacity-100 p-1 rounded text-slate-400 hover:text-red-600 shrink-0"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -911,24 +1127,49 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                 Etiquetas
               </span>
-              <button
-                type="button"
-                onClick={onOpenTagManager}
-                title="Renomear ou limpar etiquetas em massa"
-                className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800"
-              >
-                <SlidersHorizontal className="w-3 h-3" />
-              </button>
+              <div className="flex items-center gap-1">
+                {selectedTags.length > 0 && onClearSelectedTags && (
+                  <button
+                    type="button"
+                    onClick={onClearSelectedTags}
+                    title="Limpar filtro de etiquetas combinadas"
+                    className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300"
+                  >
+                    Limpar ({selectedTags.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onOpenTagManager}
+                  title="Renomear ou limpar etiquetas em massa"
+                  className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800"
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                </button>
+              </div>
             </div>
             <div className="flex flex-wrap gap-1.5 px-1.5">
               {tagTree.map(([tag, count]) => {
-                const isSelected = activeView.type === 'tag' && activeView.tag === tag;
+                const isSelected =
+                  (activeView.type === 'tag' && activeView.tag === tag) ||
+                  selectedTags.includes(tag);
                 const isNested = tag.includes('/');
                 return (
                   <button
                     key={tag}
                     type="button"
-                    onClick={() => selectAndClose({ type: 'tag', tag })}
+                    onClick={(e) => {
+                      if (onToggleMultiTag && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+                        onToggleMultiTag(tag);
+                        return;
+                      }
+                      selectAndClose({ type: 'tag', tag });
+                    }}
+                    title={
+                      onToggleMultiTag
+                        ? 'Clique para filtrar · Ctrl+clique para combinar etiquetas'
+                        : `Filtrar por #${tag}`
+                    }
                     className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs transition-colors max-w-full ${
                       isNested ? 'ml-2' : ''
                     } ${
@@ -987,7 +1228,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMoreTools ? 'rotate-180' : ''}`} />
             </button>
             {showMoreTools && (
-              <div className="grid grid-cols-2 gap-1.5 mt-1.5">
+              <div className="grid grid-cols-2 gap-1.5 mt-1.5 max-h-60 overflow-y-auto pr-0.5">
                 {[
                   { label: 'Rascunho', icon: NotebookPen, run: onOpenScratchpad },
                   { label: 'Flashcards', icon: Layers, run: onOpenFlashcards },
@@ -995,19 +1236,61 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   { label: 'Estatísticas', icon: BarChart3, run: () => onOpenInsightsModal('stats') },
                   { label: 'Calendário', icon: CalendarDays, run: () => onOpenInsightsModal('calendar') },
                   { label: 'Aparência', icon: Palette, run: onOpenAppearanceModal },
+                  ...(onOpenThemePicker
+                    ? [{ label: 'Temas', icon: Palette, run: onOpenThemePicker, title: activeColorThemeName ? `Tema ativo: ${activeColorThemeName}` : 'Escolher paleta de tema' }]
+                    : []),
+                  ...(onOpenMediaGallery
+                    ? [{ label: 'Mídia', icon: Images, run: onOpenMediaGallery }]
+                    : []),
+                  ...(onOpenRemindersHub
+                    ? [{ label: 'Lembretes Hub', icon: Bell, run: onOpenRemindersHub, badge: dueRemindersCount }]
+                    : []),
+                  ...(onStartTriage
+                    ? [{ label: 'Triagem', icon: ListChecks, run: onStartTriage }]
+                    : []),
+                  ...(onOpenAuditModal
+                    ? [{ label: 'Auditoria', icon: ShieldCheck, run: onOpenAuditModal }]
+                    : []),
+                  ...(onOpenDuplicatesModal
+                    ? [{ label: 'Duplicadas', icon: Copy, run: onOpenDuplicatesModal }]
+                    : []),
+                  ...(onOpenTimelineModal
+                    ? [{ label: 'Linha tempo', icon: History, run: onOpenTimelineModal }]
+                    : []),
+                  ...(onOpenSnippetsShortcuts
+                    ? [{ label: 'Snippets', icon: Command, run: onOpenSnippetsShortcuts }]
+                    : []),
+                  ...(onOpenRandomOldNote
+                    ? [{ label: 'Nota antiga', icon: Shuffle, run: onOpenRandomOldNote }]
+                    : []),
+                  ...(onTogglePresenterPrivacy
+                    ? [{ label: presenterPrivacyMode ? 'Mostrar tela' : 'Privacidade', icon: presenterPrivacyMode ? Eye : EyeOff, run: onTogglePresenterPrivacy, active: presenterPrivacyMode }]
+                    : []),
                   { label: 'Novidades', icon: Sparkles, run: onOpenWhatsNewModal },
-                ].map(({ label, icon: Icon, run }) => (
+                ].map(({ label, icon: Icon, run, title, badge, active }) => (
                   <button
                     key={label}
                     type="button"
+                    title={title}
                     onClick={() => {
                       run();
                       onCloseMobile();
                     }}
-                    className="flex items-center gap-1.5 px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 text-xs font-medium hover:border-emerald-500"
+                    className={`flex items-center justify-between gap-1 px-2 py-2 rounded-lg border text-xs font-medium ${
+                      active
+                        ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-emerald-500'
+                    }`}
                   >
-                    <Icon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span className="truncate">{label}</span>
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <Icon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span className="truncate">{label}</span>
+                    </span>
+                    {badge && badge > 0 ? (
+                      <span className="px-1 py-0.5 rounded bg-amber-500 text-white text-[9px] font-bold leading-none shrink-0">
+                        {badge}
+                      </span>
+                    ) : null}
                   </button>
                 ))}
               </div>
@@ -1096,10 +1379,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onOpenDesktopModal('android');
               onCloseMobile();
             }}
-            className="flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-600 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap"
+            title={backupOverdue ? 'Backup em atraso — toque para fazer backup' : 'Apps e Backup'}
+            className={`relative flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg border bg-white dark:bg-slate-950 hover:border-emerald-600 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap ${
+              backupOverdue
+                ? 'border-amber-400 dark:border-amber-600'
+                : 'border-slate-200 dark:border-slate-700'
+            }`}
           >
             <MonitorDown className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span className="truncate">Apps & Backup</span>
+            {backupOverdue && (
+              <span
+                aria-label="Backup em atraso"
+                className="w-2 h-2 rounded-full bg-amber-500 shrink-0"
+              />
+            )}
           </button>
         </div>
         <div className="pt-0.5 text-center text-[10px] text-slate-500 dark:text-slate-400">

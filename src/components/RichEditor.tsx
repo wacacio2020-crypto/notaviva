@@ -964,6 +964,50 @@ export const RichEditor: React.FC<RichEditorProps> = ({
     ? sessionDecryptedHtml ?? (note.contentHtml || '<p></p>')
     : '<p></p>';
   const canEdit = Boolean(note && isEditing && !note.isTrashed && !note.isLocked && !isSealedEncryptedView);
+  const toolbarScrollRef = useRef<HTMLDivElement>(null);
+  const [toolbarArrows, setToolbarArrows] = useState<{ left: boolean; right: boolean }>({
+    left: false,
+    right: false,
+  });
+
+  const updateToolbarArrows = useCallback(() => {
+    const el = toolbarScrollRef.current;
+    if (!el) {
+      setToolbarArrows((prev) => (prev.left || prev.right ? { left: false, right: false } : prev));
+      return;
+    }
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    const left = el.scrollLeft > 4;
+    const right = maxScroll > 4 && el.scrollLeft < maxScroll - 4;
+    setToolbarArrows((prev) =>
+      prev.left === left && prev.right === right ? prev : { left, right }
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!canEdit) return;
+    const el = toolbarScrollRef.current;
+    if (!el) return;
+    const raf = window.requestAnimationFrame(updateToolbarArrows);
+    const onScroll = () => updateToolbarArrows();
+    el.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', updateToolbarArrows);
+    const ro =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateToolbarArrows) : null;
+    ro?.observe(el);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      el.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', updateToolbarArrows);
+      ro?.disconnect();
+    };
+  }, [canEdit, compactToolbar, updateToolbarArrows]);
+
+  const scrollToolbarBy = useCallback((delta: number) => {
+    const el = toolbarScrollRef.current;
+    if (!el) return;
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  }, []);
 
   // Track text selection stats, floating bubble menu, contextual table toolbar, active block & checklist context
   useEffect(() => {
@@ -4749,7 +4793,33 @@ export const RichEditor: React.FC<RichEditorProps> = ({
 
       {/* Formatting Toolbar */}
       {canEdit && (
-        <div className="nv-toolbar-scroll relative flex items-center gap-1 px-4 sm:px-6 pt-2 pb-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 overflow-x-scroll shrink-0 print:hidden">
+        <div className="nv-toolbar relative shrink-0 border-b border-slate-200 dark:border-slate-800 print:hidden">
+          {toolbarArrows.left && (
+            <button
+              type="button"
+              onClick={() => scrollToolbarBy(-220)}
+              aria-label="Rolar barra de formatação para a esquerda"
+              title="Rolar para a esquerda"
+              className="nv-toolbar-arrow nv-toolbar-arrow-left"
+            >
+              ‹
+            </button>
+          )}
+          {toolbarArrows.right && (
+            <button
+              type="button"
+              onClick={() => scrollToolbarBy(220)}
+              aria-label="Rolar barra de formatação para a direita"
+              title="Rolar para a direita"
+              className="nv-toolbar-arrow nv-toolbar-arrow-right"
+            >
+              ›
+            </button>
+          )}
+          <div
+            ref={toolbarScrollRef}
+            className="nv-toolbar-scroll relative flex items-center gap-1 px-4 sm:px-6 pt-2 pb-2.5 bg-slate-50/70 dark:bg-slate-900/50 overflow-x-scroll"
+          >
           <span
             title="Bloco atual"
             className="px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-200 shrink-0 mr-1"
@@ -5076,6 +5146,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({
             onChange={handleInsertVideoOrAudioFile}
             className="hidden"
           />
+          </div>
         </div>
       )}
 

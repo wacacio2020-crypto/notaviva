@@ -31,8 +31,10 @@ import { type KanbanStatusKey } from './components/KanbanBoard';
 import { type MiniMediaPlayerTarget } from './components/MediaAndImageToolsModal';
 import { NoteListPane, type QuickSearchFilter } from './components/NoteListPane';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PontePanel } from './components/PontePanel';
 import type { CompleteReminderOptions } from './components/RemindersHubModal';
 import { Sidebar } from './components/Sidebar';
+import { Ponte } from './ponte';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { toggleChecklistItemInHtml } from './utils/checklistHelpers';
 import { getNoteCoverTheme } from './utils/noteAppearance';
@@ -46,6 +48,7 @@ import {
   deleteFirestoreNotebook,
   deleteFirestoreSecurityPin,
   emptyTrashFirestoreNotes,
+  fetchAllUserVault,
   listFirestoreNoteVersions,
   migrateLocalVaultToFirestore,
   reorderFirestoreNotes,
@@ -154,7 +157,13 @@ import {
   type ReminderSettings,
 } from './utils/reminders';
 import { noteMatchesParsedSearch, parseSearchQuery } from './utils/searchParser';
-import { getAppThemeById, type AppThemeDefinition } from './utils/themes';
+import {
+  applyNotaVivaTheme,
+  clearNotaVivaTheme,
+  getAppThemeById,
+  getNotaVivaTheme,
+  type AppThemeDefinition,
+} from './utils/themes';
 import {
   ACCENT_PALETTES,
   type CustomUserTemplate,
@@ -482,6 +491,7 @@ export default function App() {
   } | null>(null);
   const [e2eeLockSignal, setE2eeLockSignal] = useState(0);
   const [isQuickCaptureOpen, setIsQuickCaptureOpen] = useState(false);
+  const [showPontePanel, setShowPontePanel] = useState(false);
 
   // Super Reminders & Workspace Power Tools states
   const [reminderMetaMap, setReminderMetaMap] = useState<Record<string, ReminderMeta>>(() =>
@@ -719,36 +729,20 @@ export default function App() {
     }
   }, [isPinLocked, isPrivacyCurtainVisible]);
 
-  // Apply themeMode, curated colorTheme & custom accent palette to <html>
+  // Apply themeMode, curated colorTheme (full 50-theme palette) & custom accent palette to <html>
   useEffect(() => {
     const root = document.documentElement;
     root.classList.remove('dark', 'theme-sepia', 'theme-contrast');
 
     const curated = getAppThemeById(prefs.colorTheme);
     if (curated) {
-      if (curated.isDark) {
-        root.classList.add('dark');
-      }
       root.setAttribute('data-nv-custom-theme', 'true');
-      root.setAttribute('data-nv-theme', curated.id);
-      root.style.setProperty('--nv-bg-canvas', curated.bgCanvas);
-      root.style.setProperty('--nv-bg-sidebar', curated.bgSidebar);
-      root.style.setProperty('--nv-bg-elevated', curated.bgElevated);
-      root.style.setProperty('--nv-border-subtle', curated.border);
-      root.style.setProperty('--nv-accent', curated.accent);
-      root.style.setProperty('--nv-accent-hover', curated.accentHover);
-      root.style.setProperty('--nv-accent-text', curated.accentText);
-      root.style.setProperty('--nv-accent-soft', curated.accentSoft);
+      applyNotaVivaTheme(getNotaVivaTheme(curated.id));
       return;
     }
 
     root.removeAttribute('data-nv-custom-theme');
-    root.removeAttribute('data-nv-theme');
-    root.style.removeProperty('--nv-bg-canvas');
-    root.style.removeProperty('--nv-bg-sidebar');
-    root.style.removeProperty('--nv-bg-elevated');
-    root.style.removeProperty('--nv-border-subtle');
-    root.style.removeProperty('--nv-accent-text');
+    clearNotaVivaTheme();
 
     if (prefs.themeMode === 'dark') {
       root.classList.add('dark');
@@ -763,6 +757,152 @@ export default function App() {
     root.style.setProperty('--nv-accent-hover', palette.hoverHex);
     root.style.setProperty('--nv-accent-soft', palette.softBg);
   }, [prefs.themeMode, prefs.accentColor, prefs.colorTheme]);
+
+  // Ponte entre cadernos: refs live + inicialização única
+  const ponteUserRef = useRef(user);
+  ponteUserRef.current = user;
+  const ponteLocalAllowedRef = useRef(localSessionAllowed);
+  ponteLocalAllowedRef.current = localSessionAllowed;
+  const ponteIsPinLockedRef = useRef(isPinLocked);
+  ponteIsPinLockedRef.current = isPinLocked;
+  const ponteSelectedNoteIdRef = useRef(selectedNoteId);
+  ponteSelectedNoteIdRef.current = selectedNoteId;
+  const ponteIsEditingRef = useRef(isEditing);
+  ponteIsEditingRef.current = isEditing;
+  const ponteInitializedRef = useRef(false);
+
+  useEffect(() => {
+    if (ponteInitializedRef.current) return;
+    ponteInitializedRef.current = true;
+    Ponte.init({
+      getVault: () => vaultRef.current,
+      isUnlocked: () =>
+        !ponteIsPinLockedRef.current &&
+        (Boolean(ponteUserRef.current) || ponteLocalAllowedRef.current),
+      toast: (msg) => setActionToast(msg),
+      selectedNoteId: () => ponteSelectedNoteIdRef.current,
+      isEditing: () => ponteIsEditingRef.current,
+      ownEmail: () => ponteUserRef.current?.email ?? null,
+      fetchInventory: async () => {
+        const currentUser = ponteUserRef.current;
+        if (!currentUser) return null;
+        return fetchAllUserVault(currentUser.uid);
+      },
+      upsertNote: async (note) => {
+        const currentUser = ponteUserRef.current;
+        const exists = vaultRef.current.notes.some((n) => n.id === note.id);
+        setVault((prev) => {
+          const idx = prev.notes.findIndex((n) => n.id === note.id);
+          const nextNotes =
+            idx >= 0
+              ? prev.notes.map((n, i) => (i === idx ? note : n))
+              : [note, ...prev.notes];
+          const nextVault: VaultData = {
+            ...prev,
+            notes: nextNotes,
+            lastSyncedAt: new Date().toISOString(),
+          };
+          if (!currentUser) saveLocalVault(nextVault);
+          return nextVault;
+        });
+        if (currentUser) {
+          if (exists) {
+            await updateFirestoreNote(currentUser.uid, note);
+          } else {
+            await createFirestoreNote(currentUser.uid, note);
+          }
+        }
+      },
+      removeNote: async (id) => {
+        const currentUser = ponteUserRef.current;
+        setVault((prev) => {
+          const nextVault: VaultData = {
+            ...prev,
+            notes: prev.notes.filter((n) => n.id !== id),
+            lastSyncedAt: new Date().toISOString(),
+          };
+          if (!currentUser) saveLocalVault(nextVault);
+          return nextVault;
+        });
+        if (currentUser) {
+          await deleteFirestoreNoteForever(currentUser.uid, id);
+        }
+      },
+      upsertNotebook: async (nb) => {
+        const currentUser = ponteUserRef.current;
+        const exists = vaultRef.current.notebooks.some((b) => b.id === nb.id);
+        setVault((prev) => {
+          const idx = prev.notebooks.findIndex((b) => b.id === nb.id);
+          const nextBooks =
+            idx >= 0
+              ? prev.notebooks.map((b, i) => (i === idx ? nb : b))
+              : [...prev.notebooks, nb];
+          const nextVault: VaultData = {
+            ...prev,
+            notebooks: nextBooks,
+            lastSyncedAt: new Date().toISOString(),
+          };
+          if (!currentUser) saveLocalVault(nextVault);
+          return nextVault;
+        });
+        if (currentUser) {
+          if (exists) {
+            await updateFirestoreNotebook(
+              currentUser.uid,
+              nb.id,
+              nb.name,
+              nb.color,
+              nb.icon ?? '',
+              Boolean(nb.isPinned),
+              nb.parentId ?? null,
+              nb.isPrivate
+            );
+          } else {
+            await createFirestoreNotebook(currentUser.uid, nb);
+          }
+        }
+      },
+      removeNotebook: async (id, fallbackId) => {
+        const currentUser = ponteUserRef.current;
+        const now = new Date().toISOString();
+        const affectedNotes = vaultRef.current.notes.filter((n) => n.notebookId === id);
+        const childNotebookIds = vaultRef.current.notebooks
+          .filter((nb) => nb.parentId === id)
+          .map((nb) => nb.id);
+        setVault((prev) => {
+          const nextVault: VaultData = {
+            ...prev,
+            notebooks: prev.notebooks
+              .filter((nb) => nb.id !== id)
+              .map((nb) => (nb.parentId === id ? { ...nb, parentId: null, updatedAt: now } : nb)),
+            notes: prev.notes.map((n) =>
+              n.notebookId === id ? { ...n, notebookId: fallbackId, updatedAt: now } : n
+            ),
+            lastSyncedAt: now,
+          };
+          if (!currentUser) saveLocalVault(nextVault);
+          return nextVault;
+        });
+        if (currentUser) {
+          await deleteFirestoreNotebook(
+            currentUser.uid,
+            id,
+            affectedNotes,
+            fallbackId,
+            childNotebookIds
+          );
+        }
+      },
+    });
+  }, []);
+
+  useEffect(() => {
+    Ponte.notifyLockChange();
+  }, [isPinLocked, user, localSessionAllowed]);
+
+  useEffect(() => {
+    Ponte.notifyVaultChanged();
+  }, [vault]);
 
   // Persist last active session (view, note, sort)
   useEffect(() => {
@@ -5221,6 +5361,7 @@ export default function App() {
               onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
               onOpenKnowledgeGraph={() => setIsKnowledgeGraphOpen(true)}
               onOpenFlashcards={() => setIsFlashcardsOpen(true)}
+              onOpenPonte={() => setShowPontePanel(true)}
               savedSearches={savedSearches}
               onApplySavedSearch={handleApplySavedSearch}
               onDeleteSavedSearch={handleDeleteSavedSearch}
@@ -6319,6 +6460,12 @@ export default function App() {
           />
         )}
       </Suspense>
+
+      <PontePanel
+        open={showPontePanel}
+        onClose={() => setShowPontePanel(false)}
+        toast={setActionToast}
+      />
 
       <OfflineIndicator />
     </div>

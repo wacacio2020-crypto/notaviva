@@ -4,7 +4,6 @@ import {
   doc,
   getDocs,
   limit,
-  orderBy,
   startAfter,
   onSnapshot,
   query,
@@ -553,8 +552,12 @@ export async function emptyTrashFirestoreNotes(uid: string, trashedNoteIds: stri
   if (trashedNoteIds.length === 0) return;
   const notesPath = `users/${uid}/notes`;
   try {
-    for (const rawId of trashedNoteIds) {
-      await deleteNoteVersionsSubcollection(uid, sanitizeId(rawId));
+    for (let i = 0; i < trashedNoteIds.length; i += 10) {
+      await Promise.all(
+        trashedNoteIds
+          .slice(i, i + 10)
+          .map((rawId) => deleteNoteVersionsSubcollection(uid, sanitizeId(rawId)))
+      );
     }
     for (let i = 0; i < trashedNoteIds.length; i += 250) {
       const batch = writeBatch(db);
@@ -698,21 +701,22 @@ export async function listFirestoreNoteVersions(
     const q = query(
       collection(db, versPath),
       where('ownerId', '==', uid),
-      orderBy('createdAt', 'desc'),
       limit(30)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: String(data.id || d.id),
-        savedAt: typeof data.savedAt === 'string' ? data.savedAt : timestampToIso(data.createdAt),
-        title: String(data.title ?? ''),
-        contentHtml: sanitizeHtml(String(data.contentHtml || '<p></p>')),
-        contentText: String(data.contentText ?? ''),
-        source: 'cloud' as const,
-      };
-    });
+    return snap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          id: String(data.id || d.id),
+          savedAt: typeof data.savedAt === 'string' ? data.savedAt : timestampToIso(data.createdAt),
+          title: String(data.title ?? ''),
+          contentHtml: sanitizeHtml(String(data.contentHtml || '<p></p>')),
+          contentText: String(data.contentText ?? ''),
+          source: 'cloud' as const,
+        };
+      })
+      .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, versPath);
     return [];

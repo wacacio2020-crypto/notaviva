@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useEscapeKey } from '../hooks/useEscapeKey';
 import { Ponte, type PonteSnapshot } from '../ponte';
 import { buildBackupZipBlob } from '../utils/emailExport';
 
@@ -15,20 +16,26 @@ const primaryClass =
 
 export const PontePanel: React.FC<PontePanelProps> = ({ open, onClose, toast }) => {
   const [snap, setSnap] = useState<PonteSnapshot>(() => Ponte.snapshot());
+  const [confirmAction, setConfirmAction] = useState<'backup' | 'enable' | 'deletes' | null>(null);
+
+  useEscapeKey(open, () => {
+    if (confirmAction) setConfirmAction(null);
+    else onClose();
+  });
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setConfirmAction(null);
+      return;
+    }
     setSnap(Ponte.snapshot());
     return Ponte.subscribe(() => setSnap(Ponte.snapshot()));
-  }, [open ]);
+  }, [open]);
 
   if (!open) return null;
 
-  const doBackup = async () => {
-    const ok = window.confirm(
-      'O backup é um arquivo comum, sem senha: quem tiver o arquivo lê suas notas. Guarde em lugar seguro. Baixar mesmo assim?'
-    );
-    if (!ok) return;
+  const executeBackup = async () => {
+    setConfirmAction(null);
     const { blob, filename } = await buildBackupZipBlob(await Ponte.backupVault());
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -39,6 +46,10 @@ export const PontePanel: React.FC<PontePanelProps> = ({ open, onClose, toast }) 
     a.remove();
     URL.revokeObjectURL(url);
     Ponte.markBackupDone();
+  };
+
+  const doBackup = () => {
+    setConfirmAction('backup');
   };
 
   const doDryRun = async () => {
@@ -130,7 +141,7 @@ export const PontePanel: React.FC<PontePanelProps> = ({ open, onClose, toast }) 
                   ? 'Conecte a ponte, faça o backup e o ensaio primeiro.'
                   : undefined
               }
-              onClick={() => void Ponte.enable()}
+              onClick={() => setConfirmAction('enable')}
             >
               🌉 Ligar a ponte neste aparelho
             </button>
@@ -148,7 +159,7 @@ export const PontePanel: React.FC<PontePanelProps> = ({ open, onClose, toast }) 
               <button
                 type="button"
                 className={btnClass}
-                onClick={() => void Ponte.confirmPendingDeletes()}
+                onClick={() => setConfirmAction('deletes')}
               >
                 🗑️ Confirmar as {snap.pendingDeletes} exclusões pendentes
               </button>
@@ -166,6 +177,40 @@ export const PontePanel: React.FC<PontePanelProps> = ({ open, onClose, toast }) 
               Desligar a ponte neste aparelho
             </button>
           </>
+        )}
+
+        {confirmAction && (
+          <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-950 dark:text-amber-100 space-y-2">
+            <p className="leading-relaxed">
+              {confirmAction === 'backup'
+                ? 'O backup é um arquivo comum, sem senha: quem tiver o arquivo lê suas notas. Guarde em lugar seguro. Baixar mesmo assim?'
+                : confirmAction === 'enable'
+                ? 'Ligar a ponte neste aparelho? As notas sem senha do NotaViva vão para a casa comum e passam a conversar com os outros cadernos. Nada é apagado aqui e desligar depois é um toque.'
+                : 'Confirmar que essas notas foram excluídas de verdade aqui? Elas sairão também dos outros cadernos.'}
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                className="px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700 font-medium hover:bg-amber-100 dark:hover:bg-amber-900/40"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const action = confirmAction;
+                  setConfirmAction(null);
+                  if (action === 'backup') void executeBackup();
+                  else if (action === 'enable') void Ponte.enable(true);
+                  else if (action === 'deletes') void Ponte.confirmPendingDeletes(true);
+                }}
+                className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+              >
+                Confirmar
+              </button>
+            </div>
+          </div>
         )}
 
         {snap.userEmail && (

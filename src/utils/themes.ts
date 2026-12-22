@@ -1813,6 +1813,33 @@ export function applyNotaVivaTheme(theme: NotaVivaTheme): void {
     ?.setAttribute('content', theme.side);
 }
 
+export function clearNotaVivaTheme(): void {
+  const root = document.documentElement;
+  root.removeAttribute('data-nv-theme');
+  root.removeAttribute('data-nv-theme-mode');
+  root.style.colorScheme = '';
+  const nvKeys = [
+    '--nv-bg', '--nv-side', '--nv-side-text', '--nv-side-muted', '--nv-side-hover',
+    '--nv-list', '--nv-card', '--nv-card-hover', '--nv-editor', '--nv-paper',
+    '--nv-toolbar', '--nv-input', '--nv-text', '--nv-muted', '--nv-line',
+    '--nv-accent', '--nv-accent-hover', '--nv-accent-soft', '--nv-on-accent',
+    '--nv-tag-bg', '--nv-tag-text', '--nv-focus', '--nv-warn-bg', '--nv-warn-text',
+    '--nv-danger-bg', '--nv-danger-text', '--nv-success-bg', '--nv-success-text', '--nv-shadow',
+  ];
+  for (const key of nvKeys) {
+    root.style.removeProperty(key);
+  }
+  const colorFamilies = [
+    'slate', 'emerald', 'green', 'amber', 'yellow', 'orange', 'red', 'rose',
+    'sky', 'blue', 'indigo', 'violet', 'purple', 'fuchsia', 'pink',
+  ];
+  for (const family of colorFamilies) {
+    for (const step of [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]) {
+      root.style.removeProperty(`--color-${family}-${step}`);
+    }
+  }
+}
+
 export type ThemeCategory = 'nature' | 'ocean' | 'warm' | 'minimal' | 'jewel';
 
 export const THEME_CATEGORY_LABELS: Array<{ id: ThemeCategory; label: string }> = [
