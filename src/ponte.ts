@@ -64,7 +64,42 @@ const PONTE_CONFIG = {
   appId: '1:789954540262:web:febdd1797cd8fd44694127',
 };
 const PONTE_KEY = 'notaviva-ponte-v1';
-const ALLOWED_EMAIL = 'wacacio2020@gmail.com';
+// Conta dona: guardada só como impressão digital (SHA-256), sem o e-mail escrito.
+const OWNER_HASH = '9d2d3d5a3a5b9ad7aabaf3b2d273c81418dc28e3da4ee28fd26d75729b10903e';
+function sha256Hex(text: string): string {
+  const K: number[] = [], H: number[] = [];
+  let n = 2, found = 0, i = 0, j = 0;
+  const frac = (x: number) => ((x - Math.floor(x)) * 4294967296) | 0;
+  while (found < 64) {
+    for (i = 2; i * i <= n; i++) if (n % i === 0) break;
+    if (i * i > n) {
+      if (found < 8) H[found] = frac(Math.pow(n, 1 / 2));
+      K[found++] = frac(Math.pow(n, 1 / 3));
+    }
+    n++;
+  }
+  const bytes = Array.from(new TextEncoder().encode(text)), bits = bytes.length * 8;
+  bytes.push(128);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  for (i = 7; i >= 0; i--) bytes.push(Math.floor(bits / Math.pow(2, i * 8)) % 256);
+  const rot = (x: number, r: number) => (x >>> r) | (x << (32 - r));
+  for (let o = 0; o < bytes.length; o += 64) {
+    const w: number[] = [], v = H.slice();
+    for (i = 0; i < 64; i++) {
+      j = o + i * 4;
+      w[i] = i < 16
+        ? (bytes[j] << 24) | (bytes[j + 1] << 16) | (bytes[j + 2] << 8) | bytes[j + 3]
+        : (w[i - 16] + (rot(w[i - 15], 7) ^ rot(w[i - 15], 18) ^ (w[i - 15] >>> 3)) +
+           w[i - 7] + (rot(w[i - 2], 17) ^ rot(w[i - 2], 19) ^ (w[i - 2] >>> 10))) | 0;
+      const t1 = (v[7] + (rot(v[4], 6) ^ rot(v[4], 11) ^ rot(v[4], 25)) + ((v[4] & v[5]) ^ (~v[4] & v[6])) + K[i] + w[i]) | 0;
+      const t2 = ((rot(v[0], 2) ^ rot(v[0], 13) ^ rot(v[0], 22)) + ((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]))) | 0;
+      v.pop(); v.unshift((t1 + t2) | 0); v[4] = (v[4] + t1) | 0;
+    }
+    for (i = 0; i < 8; i++) H[i] = (H[i] + v[i]) | 0;
+  }
+  return H.map((x) => ('00000000' + (x >>> 0).toString(16)).slice(-8)).join('');
+}
+const isOwnerEmail = (email: string | null | undefined) => sha256Hex(String(email || '').toLowerCase()) === OWNER_HASH;
 const LIMITE_NOTAVIVA = 250000; // teto do contentHtml no banco do NotaViva
 const LIMITE_TITULO = 300; // teto do título no banco do NotaViva
 
@@ -634,7 +669,7 @@ function realBackend() {
     async signIn() {
       const f = load();
       const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account', login_hint: ALLOWED_EMAIL });
+      provider.setCustomParameters({ prompt: 'select_account' });
       const cred = await signInWithPopup(f.auth, provider);
       return cred.user;
     },
@@ -727,8 +762,7 @@ function startAuthWatch() {
   authStarted = true;
   backend().onAuth(async (user: any) => {
     if (user) {
-      const email = String(user.email || '').toLowerCase();
-      if (email !== ALLOWED_EMAIL) {
+      if (!isOwnerEmail(user.email)) {
         try {
           await backend().signOut();
         } catch {
@@ -1670,7 +1704,7 @@ async function enable(skipConfirm = false) {
     return;
   }
   const own = X?.ownEmail ? X.ownEmail() : null;
-  if (own && own.toLowerCase() !== ALLOWED_EMAIL) {
+  if (own && !isOwnerEmail(own)) {
     toast('⚠️ O NotaViva está conectado com outra conta. A ponte só liga com a sua conta Google nos dois lados, para não misturar notas.');
     return;
   }
