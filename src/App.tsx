@@ -75,6 +75,7 @@ import {
   unlockBiometricLoginCredentials,
   verifyBiometrics,
 } from './utils/biometrics';
+import { partitionDeleteAllNotes } from './utils/deleteAllNotes';
 import type { MediaReaderTarget } from './utils/documentReader';
 import {
   buildBackupZipBlob,
@@ -3347,6 +3348,40 @@ export default function App() {
     await applyBatchPatch(ids, { isTrashed: false });
   }
 
+  // "Excluir todas as notas": manda para a lixeira (mesma exclusão de sempre,
+  // com sincronização e ponte) todas as notas fora da lixeira, menos as
+  // protegidas não desbloqueadas. Recalcula na hora, nunca confia em contagem
+  // antiga da tela.
+  async function handleDeleteAllNotes(): Promise<{ deleted: number; protectedKept: number }> {
+    const partition = partitionDeleteAllNotes(
+      vaultRef.current.notes,
+      privateNotebookIds,
+      unlockedPrivateNotebooks
+    );
+    if (partition.deletableIds.length === 0) {
+      return { deleted: 0, protectedKept: partition.protectedIds.length };
+    }
+    if (selectedNoteId && partition.deletableIds.includes(selectedNoteId)) {
+      setIsEditing(false);
+      setMobileShowEditor(false);
+      setSelectedNoteId(null);
+    }
+    await applyBatchPatch(partition.deletableIds, {
+      isTrashed: true,
+      isFavorite: false,
+      isPinned: false,
+    });
+    setActionToast(
+      partition.protectedIds.length > 0
+        ? `${partition.deletableIds.length} nota(s) movida(s) para a lixeira. ${partition.protectedIds.length} protegida(s) ficaram.`
+        : `${partition.deletableIds.length} nota(s) movida(s) para a lixeira.`
+    );
+    return {
+      deleted: partition.deletableIds.length,
+      protectedKept: partition.protectedIds.length,
+    };
+  }
+
   function cleanupDeletedNotesLocalArtifacts(deletedIds: string[]) {
     if (deletedIds.length === 0) return;
     const deletedSet = new Set(deletedIds);
@@ -5550,6 +5585,20 @@ export default function App() {
                     onBatchMerge={handleBatchMerge}
                     onBatchTrash={handleBatchTrash}
                     onBatchRestore={handleBatchRestore}
+                    deleteAllCounts={(() => {
+                      const p = partitionDeleteAllNotes(
+                        vault.notes,
+                        privateNotebookIds,
+                        unlockedPrivateNotebooks
+                      );
+                      return {
+                        deletable: p.deletableIds.length,
+                        protectedKept: p.protectedIds.length,
+                        alreadyTrashed: p.alreadyTrashedCount,
+                      };
+                    })()}
+                    onDeleteAllNotes={handleDeleteAllNotes}
+                    onExportBackupBeforeDelete={handleExportAuditBackup}
                     onDropImportFiles={handleImportTextFiles}
                     onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
                     onSaveCurrentSearch={handleSaveCurrentSearch}

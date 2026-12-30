@@ -90,6 +90,9 @@ interface NoteListPaneProps {
   onBatchMerge: (ids: string[]) => void;
   onBatchTrash: (ids: string[]) => void;
   onBatchRestore: (ids: string[]) => void;
+  deleteAllCounts?: { deletable: number; protectedKept: number; alreadyTrashed: number };
+  onDeleteAllNotes?: () => Promise<{ deleted: number; protectedKept: number }>;
+  onExportBackupBeforeDelete?: () => Promise<void>;
   onDropImportFiles: (files: FileList) => void;
   onOpenMobileSidebar: () => void;
   onSaveCurrentSearch?: () => void;
@@ -156,6 +159,9 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   onBatchMerge,
   onBatchTrash,
   onBatchRestore,
+  deleteAllCounts,
+  onDeleteAllNotes,
+  onExportBackupBeforeDelete,
   onDropImportFiles,
   onOpenMobileSidebar,
   onSaveCurrentSearch,
@@ -190,6 +196,10 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
   const [dragOverNoteId, setDragOverNoteId] = useState<string | null>(null);
   const [touchReorderMode, setTouchReorderMode] = useState(false);
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
+  const [showDeleteAll, setShowDeleteAll] = useState(false);
+  const [deleteAllWord, setDeleteAllWord] = useState('');
+  const [deleteAllBusy, setDeleteAllBusy] = useState(false);
+  const [deleteAllBackupDone, setDeleteAllBackupDone] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [batchTagDraft, setBatchTagDraft] = useState('');
@@ -906,6 +916,22 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
             )}
           </div>
         </div>
+
+        {onDeleteAllNotes && activeView.type !== 'trash' && (
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteAllWord('');
+              setDeleteAllBackupDone(false);
+              setShowDeleteAll(true);
+            }}
+            title="Excluir todas as notas (vão para a lixeira)"
+            className="w-full inline-flex items-center justify-center gap-1.5 px-2 py-1 rounded border border-red-300 dark:border-red-900 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-[11px] font-semibold transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Excluir todas as notas</span>
+          </button>
+        )}
 
         {/* Global Tasks Progress Summary Bar */}
         {globalTasksStats && (
@@ -2061,6 +2087,114 @@ export const NoteListPane: React.FC<NoteListPaneProps> = ({
               )}
             </>
           )}
+        </div>
+      )}
+      {showDeleteAll && onDeleteAllNotes && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Excluir todas as notas"
+          onClick={() => {
+            if (!deleteAllBusy) setShowDeleteAll(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-xl bg-white dark:bg-slate-900 border border-red-300 dark:border-red-900 shadow-2xl p-5 space-y-3 text-sm text-slate-800 dark:text-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-base font-bold text-red-700 dark:text-red-400 flex items-center gap-2">
+              <Trash2 className="w-5 h-5" /> Excluir todas as notas
+            </h2>
+            {(deleteAllCounts?.deletable ?? 0) === 0 ? (
+              <p>
+                Não há notas para excluir
+                {(deleteAllCounts?.protectedKept ?? 0) > 0
+                  ? `: ${deleteAllCounts?.protectedKept} nota(s) protegida(s) ficam fora sem desbloquear.`
+                  : '.'}
+              </p>
+            ) : (
+              <>
+                <p>
+                  <strong>{deleteAllCounts?.deletable} nota(s)</strong> vão para a{' '}
+                  <strong>lixeira</strong> (dá para restaurar de lá, até esvaziar a lixeira).
+                  {(deleteAllCounts?.protectedKept ?? 0) > 0 && (
+                    <>
+                      {' '}
+                      <strong>{deleteAllCounts?.protectedKept} nota(s) protegida(s)</strong>{' '}
+                      (trancada, com senha ou em caderno privado não desbloqueado){' '}
+                      <strong>não</strong> serão excluídas.
+                    </>
+                  )}
+                  {(deleteAllCounts?.alreadyTrashed ?? 0) > 0 && (
+                    <> As {deleteAllCounts?.alreadyTrashed} que já estão na lixeira ficam como estão.</>
+                  )}
+                </p>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  Atenção: com a sincronização e a ponte ligadas, essa exclusão pode se espalhar
+                  para os outros aparelhos e cadernos ligados. Faça um backup antes se quiser
+                  guardar uma cópia.
+                </p>
+                {onExportBackupBeforeDelete && (
+                  <button
+                    type="button"
+                    disabled={deleteAllBusy}
+                    onClick={async () => {
+                      await onExportBackupBeforeDelete();
+                      setDeleteAllBackupDone(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {deleteAllBackupDone ? 'Backup baixado ✓' : 'Baixar backup antes'}
+                  </button>
+                )}
+                <label className="block text-xs font-semibold">
+                  Para confirmar, digite EXCLUIR:
+                  <input
+                    type="text"
+                    autoFocus
+                    value={deleteAllWord}
+                    onChange={(e) => setDeleteAllWord(e.target.value)}
+                    placeholder="EXCLUIR"
+                    className="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:outline-none focus:border-red-500"
+                  />
+                </label>
+              </>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deleteAllBusy}
+                onClick={() => setShowDeleteAll(false)}
+                className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              {(deleteAllCounts?.deletable ?? 0) > 0 && (
+                <button
+                  type="button"
+                  disabled={deleteAllBusy || deleteAllWord.trim() !== 'EXCLUIR'}
+                  onClick={async () => {
+                    setDeleteAllBusy(true);
+                    try {
+                      await onDeleteAllNotes();
+                      setShowDeleteAll(false);
+                      setSelectMode(false);
+                      setSelectedIds([]);
+                    } finally {
+                      setDeleteAllBusy(false);
+                    }
+                  }}
+                  className="px-3 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-40 text-white text-xs font-bold"
+                >
+                  {deleteAllBusy
+                    ? 'Excluindo...'
+                    : `Excluir ${deleteAllCounts?.deletable} nota(s)`}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </section>
